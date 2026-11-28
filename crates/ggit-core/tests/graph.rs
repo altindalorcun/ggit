@@ -171,6 +171,12 @@ fn fixture_ties() -> TestRepo {
     t
 }
 
+/// `git clone --depth 2` of [`fixture_walk`]: the boundary cuts through the
+/// last merge, leaving several shallow (parentless) commits.
+fn fixture_shallow() -> TestRepo {
+    fixture_walk().shallow_clone_to(2)
+}
+
 // ---------- walk ----------
 
 #[test]
@@ -208,6 +214,25 @@ fn walk_excludes_stash() {
 fn walk_ties_match_git() {
     let t = fixture_ties();
     assert_eq!(walk_ids(&t), oracle(&t, &["--all"]));
+}
+
+#[test]
+fn walk_of_shallow_clone_matches_git() {
+    let t = fixture_shallow();
+    assert!(t.path().join(".git").join("shallow").exists());
+    let repo = open(t.path()).unwrap();
+    let commits = walk_all(&repo).unwrap();
+    let ids: Vec<_> = commits.iter().map(|c| c.id.clone()).collect();
+    assert_eq!(ids, oracle(&t, &["--all"]));
+    // Parents as git reports them: none beyond the shallow boundary.
+    for c in &commits {
+        let expected = t.git(&["log", "-1", "--format=%P", &c.id]);
+        let expected: Vec<_> = expected.split_whitespace().collect();
+        assert_eq!(c.parents, expected, "parents of {}", c.id);
+    }
+    assert!(commits.iter().filter(|c| c.parents.is_empty()).count() >= 2);
+    let g = layout(&commits);
+    check_layout_invariants("shallow", &commits, &g);
 }
 
 #[test]
@@ -364,6 +389,55 @@ fn two_roots() {
     assert_eq!(g.max_lanes, 2);
 }
 
+fn info(id: &str, parents: &[&str]) -> CommitInfo {
+    CommitInfo {
+        id: id.into(),
+        parents: parents.iter().map(|p| p.to_string()).collect(),
+        summary: id.into(),
+        author_name: "T".into(),
+        author_email: "t@e".into(),
+        author_time: 0,
+    }
+}
+
+#[test]
+fn layout_ignores_unknown_parents() {
+    // `a` merges a parent that is not in the slice; `b`'s only parent is unknown.
+    let commits = [info("a", &["b", "missing"]), info("b", &["gone"])];
+    let g = layout(&commits);
+    assert_eq!(g.max_lanes, 1);
+    assert_eq!(
+        g.rows[0].edges,
+        vec![Edge {
+            from_lane: 0,
+            to_lane: 0,
+            color: 0,
+            kind: EdgeKind::Pass
+        }]
+    );
+    assert!(g.rows[1].edges.is_empty());
+    check_layout_invariants("unknown", &commits, &g);
+
+    // Unknown first parent: the known second parent continues the commit's lane.
+    let commits = [info("a", &["missing", "b"]), info("x", &[]), info("b", &[])];
+    let g = layout(&commits);
+    assert!(merges(&g.rows[0].edges).is_empty());
+    assert_eq!(g.rows[0].edges[0].kind, EdgeKind::Pass);
+    check_layout_invariants("unknown-first", &commits, &g);
+    assert!(reaches(&g, 0, 2));
+}
+
+#[test]
+fn layout_ignores_parent_listed_above_child() {
+    let commits = [info("a", &[]), info("b", &["a"]), info("c", &["b", "a"])];
+    let g = layout(&commits);
+    assert!(g.rows[0].edges.is_empty());
+    assert!(g.rows[1].edges.is_empty());
+    assert!(g.rows[2].edges.is_empty());
+    assert_eq!(g.max_lanes, 1);
+    check_layout_invariants("upward", &commits, &g);
+}
+
 #[test]
 fn layout_of_empty_input() {
     let g = layout(&[]);
@@ -422,6 +496,41 @@ fn reaches(g: &GraphLayout, i: usize, j: usize) -> bool {
         })
 }
 
+/// Asserts that drawn lines are continuous: every segment starts at the
+/// commit dot or where a segment of the row above ended, and every segment
+/// ends at the next commit dot or continues in the next row.
+fn check_continuity(name: &str, g: &GraphLayout) {
+    for (i, r) in g.rows.iter().enumerate() {
+        for e in &r.edges {
+            if e.from_lane == r.lane {
+                continue;
+            }
+            let fed = i > 0 && g.rows[i - 1].edges.iter().any(|p| p.to_lane == e.from_lane);
+            assert!(
+                fed,
+                "{name}: row {i} edge {e:?} starts in an empty slot: {:#?}",
+                &g.rows[i.saturating_sub(1)..=i]
+            );
+        }
+        if i == 0 {
+            continue;
+        }
+        for p in &g.rows[i - 1].edges {
+            if p.to_lane == r.lane {
+                continue;
+            }
+            assert!(
+                r.edges.iter().any(|e| e.from_lane == p.to_lane),
+                "{name}: row {} edge {p:?} dead-ends at row {i}: {:#?}",
+                i - 1,
+                &g.rows[i - 1..=i]
+            );
+        }
+    }
+}
+
+/// Layout invariants; parents absent from `commits` or listed above their
+/// child are expected to get no line and are skipped.
 fn check_layout_invariants(name: &str, commits: &[CommitInfo], g: &GraphLayout) {
     let row: HashMap<&str, usize> = commits
         .iter()
@@ -437,12 +546,31 @@ fn check_layout_invariants(name: &str, commits: &[CommitInfo], g: &GraphLayout) 
             assert!(e.color < 8);
         }
         for p in &c.parents {
-            let j = row[p.as_str()];
-            assert!(j > i, "{name}: parent above child");
+            let Some(&j) = row.get(p.as_str()).filter(|&&j| j > i) else {
+                continue;
+            };
             assert!(
                 reaches(g, i, j),
                 "{name}: edge from row {i} does not reach parent row {j}: {:#?}",
                 &g.rows[i..=j]
+            );
+        }
+    }
+    check_continuity(name, g);
+}
+
+/// For walk output: every parent is present and below its child.
+fn assert_parents_below(name: &str, commits: &[CommitInfo]) {
+    let row: HashMap<&str, usize> = commits
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.id.as_str(), i))
+        .collect();
+    for (i, c) in commits.iter().enumerate() {
+        for p in &c.parents {
+            assert!(
+                row.get(p.as_str()).is_some_and(|&j| j > i),
+                "{name}: parent {p} of row {i}"
             );
         }
     }
@@ -458,9 +586,11 @@ fn every_parent_edge_lands_on_parent_lane() {
         ("octopus", fixture_octopus().0),
         ("two_roots", fixture_two_roots()),
         ("ties", fixture_ties()),
+        ("shallow", fixture_shallow()),
     ];
     for (name, t) in &fixtures {
         let (commits, g) = walk_and_layout(t);
+        assert_parents_below(name, &commits);
         check_layout_invariants(name, &commits, &g);
     }
 }

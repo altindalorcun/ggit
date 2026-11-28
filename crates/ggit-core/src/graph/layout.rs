@@ -138,6 +138,9 @@ pub fn layout(commits: &[CommitInfo]) -> GraphLayout {
                 .filter(|&j| j > i),
         );
         let mut merges = Vec::new();
+        // Slots opened in this row for additional parents: only the merge
+        // edge enters them, so they get no `pass` edge here.
+        let mut opened: Vec<usize> = Vec::new();
         let mut parents = parent_rows.iter().copied();
         if let Some(first) = parents.next() {
             lanes[lane] = Some(Lane {
@@ -154,6 +157,7 @@ pub fn layout(commits: &[CommitInfo]) -> GraphLayout {
                         expect: p,
                         color: lane_color(l),
                     });
+                    opened.push(l);
                     l
                 }
             };
@@ -170,6 +174,7 @@ pub fn layout(commits: &[CommitInfo]) -> GraphLayout {
         let mut edges: Vec<Edge> = lanes
             .iter()
             .enumerate()
+            .filter(|(l, _)| !opened.contains(l))
             .filter_map(|(l, slot)| {
                 slot.map(|s| Edge {
                     from_lane: lane_u16(l),

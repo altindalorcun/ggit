@@ -41,6 +41,22 @@ impl TestRepo {
         clone
     }
 
+    /// `git clone --depth <depth>` of this repository via a `file://` URL
+    /// (a plain path would ignore `--depth`).
+    pub fn shallow_clone_to(&self, depth: u32) -> TestRepo {
+        let clone = TestRepo::bare_fixture();
+        let src = self.path().to_string_lossy().replace('\\', "/");
+        let url = if src.starts_with('/') {
+            format!("file://{src}")
+        } else {
+            format!("file:///{src}")
+        };
+        let dst = clone.path().to_string_lossy().into_owned();
+        let depth = depth.to_string();
+        clone.git(&["clone", "-q", "--depth", &depth, &url, &dst]);
+        clone
+    }
+
     pub fn path(&self) -> &Path {
         self.dir.path()
     }
