@@ -1,0 +1,295 @@
+/*
+ * ggit design tokens.
+ *
+ * Theme resolution: system preference by default; `<html data-theme="light|dark">`
+ * overrides it. The dark block is therefore declared twice (media query + attribute):
+ * keep the two copies identical.
+ *
+ * Accent values come from assets/brand/BRAND.md (gold-700 family in light,
+ * gold-400 family in dark). Neutrals are Apple system greys. Lane and diff
+ * colors were tuned for >= 3:1 contrast on every surface and checked under
+ * protanopia / deuteranopia / tritanopia simulation (see the Task 0.3 report).
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg-window: #ffffff;
+  --bg-sidebar: #f5f5f7;
+  --bg-panel: #fbfbfd;
+  --bg-elevated: #ffffff;
+  --bg-control: #ffffff;
+  --bg-hover: rgb(0 0 0 / 0.05);
+  --bg-pressed: rgb(0 0 0 / 0.09);
+  --bg-selected: #fbf3e0; /* gold-50 */
+  --bg-scrim: rgb(0 0 0 / 0.22);
+
+  /* Materials: translucent chrome with content scrolling underneath */
+  --bg-toolbar: rgb(255 255 255 / 0.72);
+  --material-blur: blur(24px) saturate(180%);
+
+  /* Text */
+  --text-primary: #1d1d1f;
+  --text-secondary: #6e6e73; /* 5.07:1 on window, 4.54:1 on #f2f2f7 */
+  --text-tertiary: #8a8a8e; /* 3.44:1 - placeholders, disabled, decorative meta only */
+
+  /* Lines */
+  --separator: #e5e5ea;
+  --border-control: rgb(0 0 0 / 0.14);
+
+  /* Accent (brand gold) */
+  --accent: #9a6b12;
+  --accent-hover: #87600f;
+  --accent-pressed: #74520d;
+  --accent-contrast: #ffffff;
+
+  /* Semantic */
+  --danger: #c4281c;
+  --danger-solid: #c4281c; /* button fill; white label 5.73:1 */
+  --warning: #a05a00;
+  --success: #1e7b34;
+  --focus-ring: #9a6b12;
+
+  /*
+   * Graph lanes. Order matters: neighbours differ on the blue-yellow axis and in
+   * lightness, so adjacent lanes stay distinct under every common CVD.
+   * blue, coral, violet, teal, crimson, sky, plum, green.
+   */
+  --lane-0: #0555b7;
+  --lane-1: #d86236;
+  --lane-2: #925ac9;
+  --lane-3: #0d736a;
+  --lane-4: #b6143f;
+  --lane-5: #1292c0;
+  --lane-6: #8a1264;
+  --lane-7: #0e8c41;
+
+  /* Diff: teal-green vs red-orange so they split blue/yellow under red-green CVD */
+  --diff-add-bg: #d6f0ee;
+  --diff-del-bg: #fde4d6;
+  --diff-add-text: #06705f;
+  --diff-del-text: #b5321a;
+
+  /* Shape */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 12px;
+
+  /* Space: 4px grid */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+
+  /* Type */
+  --font-ui:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Ubuntu, Cantarell,
+    sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", Consolas, monospace;
+
+  --text-xs: 10px;
+  --text-sm: 11px;
+  --text-md: 13px; /* macOS body */
+  --text-lg: 15px;
+  --text-xl: 20px;
+
+  /* Size-specific tracking: small text opens up, body ~0, larger sizes tighten */
+  --tracking-xs: 0.012em;
+  --tracking-sm: 0.006em;
+  --tracking-md: 0em;
+  --tracking-lg: -0.009em;
+  --tracking-xl: -0.019em;
+
+  /* Leading tracks size inversely; dense for an information-heavy UI */
+  --leading-xs: 1.4;
+  --leading-sm: 1.36;
+  --leading-md: 1.38;
+  --leading-lg: 1.33;
+  --leading-xl: 1.2;
+
+  /* Elevation: hairline + key + ambient. Larger surfaces read as thicker. */
+  --shadow-popover:
+    0 0 0 0.5px rgb(0 0 0 / 0.12), 0 2px 6px rgb(0 0 0 / 0.08), 0 8px 24px -4px rgb(0 0 0 / 0.12);
+  --shadow-dialog:
+    0 0 0 0.5px rgb(0 0 0 / 0.14), 0 8px 20px rgb(0 0 0 / 0.1), 0 24px 64px -12px rgb(0 0 0 / 0.24);
+
+  /* Motion (CSS side; JS springs live in motion.ts) */
+  --duration-press: 100ms;
+  --duration-fade: 150ms;
+  --duration-popover: 250ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* Critically damped spring (bounce 0) sampled as a CSS easing curve */
+  --ease-spring: linear(
+    0,
+    0.079,
+    0.236,
+    0.403,
+    0.551,
+    0.671,
+    0.764,
+    0.833,
+    0.883,
+    0.919,
+    0.944,
+    0.962,
+    0.974,
+    0.983,
+    0.988,
+    0.992,
+    0.995,
+    0.997,
+    0.998,
+    1
+  );
+  --press-scale: 0.97;
+  --popover-scale: 0.96;
+}
+
+/* Dark is its own palette, not inverted light: elevated surfaces get lighter. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --bg-window: #1c1c1e;
+    --bg-sidebar: #242426;
+    --bg-panel: #202022;
+    --bg-elevated: #2c2c2e;
+    --bg-control: rgb(255 255 255 / 0.1);
+    --bg-hover: rgb(255 255 255 / 0.07);
+    --bg-pressed: rgb(255 255 255 / 0.12);
+    --bg-selected: rgb(224 178 74 / 0.16);
+    --bg-scrim: rgb(0 0 0 / 0.45);
+
+    --bg-toolbar: rgb(36 36 38 / 0.72);
+
+    --text-primary: #f5f5f7;
+    --text-secondary: #aeaeb2;
+    --text-tertiary: #8e8e93;
+
+    --separator: #3a3a3c;
+    --border-control: rgb(255 255 255 / 0.12);
+
+    --accent: #e0b24a;
+    --accent-hover: #ebc266;
+    --accent-pressed: #c99b38;
+    --accent-contrast: #1c1c1e;
+
+    --danger: #ff6961;
+    --danger-solid: #d7362b;
+    --warning: #ffb340;
+    --success: #3dd068;
+    --focus-ring: #e0b24a;
+
+    --lane-0: #4d94fb;
+    --lane-1: #ff936d;
+    --lane-2: #d2aefd;
+    --lane-3: #4cd7c8;
+    --lane-4: #f3576f;
+    --lane-5: #a8e1fd;
+    --lane-6: #d861aa;
+    --lane-7: #7fe998;
+
+    --diff-add-bg: #173b3b;
+    --diff-del-bg: #4a261b;
+    --diff-add-text: #4fd1be;
+    --diff-del-text: #ff8f6b;
+
+    --shadow-popover:
+      0 0 0 0.5px rgb(255 255 255 / 0.1), 0 2px 6px rgb(0 0 0 / 0.3),
+      0 8px 24px -4px rgb(0 0 0 / 0.45);
+    --shadow-dialog:
+      0 0 0 0.5px rgb(255 255 255 / 0.12), 0 8px 20px rgb(0 0 0 / 0.35),
+      0 24px 64px -12px rgb(0 0 0 / 0.6);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-window: #1c1c1e;
+  --bg-sidebar: #242426;
+  --bg-panel: #202022;
+  --bg-elevated: #2c2c2e;
+  --bg-control: rgb(255 255 255 / 0.1);
+  --bg-hover: rgb(255 255 255 / 0.07);
+  --bg-pressed: rgb(255 255 255 / 0.12);
+  --bg-selected: rgb(224 178 74 / 0.16);
+  --bg-scrim: rgb(0 0 0 / 0.45);
+
+  --bg-toolbar: rgb(36 36 38 / 0.72);
+
+  --text-primary: #f5f5f7;
+  --text-secondary: #aeaeb2;
+  --text-tertiary: #8e8e93;
+
+  --separator: #3a3a3c;
+  --border-control: rgb(255 255 255 / 0.12);
+
+  --accent: #e0b24a;
+  --accent-hover: #ebc266;
+  --accent-pressed: #c99b38;
+  --accent-contrast: #1c1c1e;
+
+  --danger: #ff6961;
+  --danger-solid: #d7362b;
+  --warning: #ffb340;
+  --success: #3dd068;
+  --focus-ring: #e0b24a;
+
+  --lane-0: #4d94fb;
+  --lane-1: #ff936d;
+  --lane-2: #d2aefd;
+  --lane-3: #4cd7c8;
+  --lane-4: #f3576f;
+  --lane-5: #a8e1fd;
+  --lane-6: #d861aa;
+  --lane-7: #7fe998;
+
+  --diff-add-bg: #173b3b;
+  --diff-del-bg: #4a261b;
+  --diff-add-text: #4fd1be;
+  --diff-del-text: #ff8f6b;
+
+  --shadow-popover:
+    0 0 0 0.5px rgb(255 255 255 / 0.1), 0 2px 6px rgb(0 0 0 / 0.3),
+    0 8px 24px -4px rgb(0 0 0 / 0.45);
+  --shadow-dialog:
+    0 0 0 0.5px rgb(255 255 255 / 0.12), 0 8px 20px rgb(0 0 0 / 0.35),
+    0 24px 64px -12px rgb(0 0 0 / 0.6);
+}
+
+/*
+ * Theme-agnostic accessibility overrides, derived from the active theme's tokens.
+ * `:root:root:root` (0,3,0) outranks the theme selectors above (0,2,0).
+ */
+
+@media (prefers-contrast: more) {
+  :root:root:root {
+    --separator: color-mix(in srgb, var(--text-primary) 45%, transparent);
+    --border-control: color-mix(in srgb, var(--text-primary) 55%, transparent);
+    --text-secondary: color-mix(in srgb, var(--text-primary) 82%, var(--bg-window));
+    --text-tertiary: color-mix(in srgb, var(--text-primary) 68%, var(--bg-window));
+    --bg-toolbar: var(--bg-window);
+    --material-blur: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root:root:root {
+    --bg-toolbar: var(--bg-window);
+    --material-blur: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:root:root {
+    --press-scale: 1;
+    --popover-scale: 1;
+    --ease-spring: ease-out;
+  }
+}

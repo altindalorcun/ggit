@@ -1,0 +1,134 @@
+import clsx from "clsx";
+import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import type { Variants } from "motion/react";
+import { useEffect, useState } from "react";
+import { create } from "zustand";
+import { spring, useReducedMotionSafe } from "../../motion";
+import styles from "./Toast.module.css";
+
+export type ToastKind = "success" | "error" | "info";
+
+export interface ToastOptions {
+  kind?: ToastKind;
+  /** Milliseconds before auto-dismiss. Defaults: 4 s, errors 8 s. Paused while hovered/focused. */
+  duration?: number;
+}
+
+interface ToastEntry {
+  id: number;
+  message: string;
+  kind: ToastKind;
+  duration: number;
+}
+
+/** At most this many toasts on screen; older ones make way. */
+const MAX_VISIBLE = 3;
+
+const useToastStore = create<{ toasts: ToastEntry[] }>(() => ({ toasts: [] }));
+let nextId = 1;
+
+/** Show a subtle completion toast. Returns its id (for `toast.dismiss(id)`). */
+export function toast(message: string, { kind = "info", duration }: ToastOptions = {}): number {
+  const id = nextId++;
+  const entry = { id, message, kind, duration: duration ?? (kind === "error" ? 8000 : 4000) };
+  useToastStore.setState((s) => ({ toasts: [...s.toasts, entry].slice(-MAX_VISIBLE) }));
+  return id;
+}
+
+/** Dismiss one toast, or all of them when called without an id. */
+toast.dismiss = (id?: number): void => {
+  useToastStore.setState((s) => ({
+    toasts: id === undefined ? [] : s.toasts.filter((t) => t.id !== id),
+  }));
+};
+
+const ICONS = { success: CircleCheck, error: CircleAlert, info: Info } as const;
+
+// Rises from and returns to the bottom edge: same path in and out.
+const toastVariants: Variants = {
+  hidden: { opacity: 0, y: 12, scale: 0.98 },
+  visible: { opacity: 1, y: 0, scale: 1, transition: spring.default },
+  exit: { opacity: 0, y: 12, scale: 0.98, transition: spring.snappy },
+};
+
+function ToastRow({
+  entry,
+  dismissLabel,
+  variants,
+}: {
+  entry: ToastEntry;
+  dismissLabel: string;
+  variants: Variants;
+}) {
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    if (paused) return;
+    const timer = setTimeout(() => toast.dismiss(entry.id), entry.duration);
+    return () => clearTimeout(timer);
+  }, [paused, entry.id, entry.duration]);
+
+  const Icon = ICONS[entry.kind];
+
+  return (
+    <motion.li
+      layout
+      className={styles.item}
+      variants={variants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      onPointerEnter={() => setPaused(true)}
+      onPointerLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+    >
+      <div className={styles.toast} role={entry.kind === "error" ? "alert" : undefined}>
+        <Icon
+          aria-hidden="true"
+          size={16}
+          strokeWidth={2}
+          className={clsx(styles.icon, styles[entry.kind])}
+        />
+        <span className={styles.message}>{entry.message}</span>
+        <button
+          type="button"
+          className={styles.dismiss}
+          aria-label={dismissLabel}
+          onClick={() => toast.dismiss(entry.id)}
+        >
+          <X aria-hidden="true" size={12} strokeWidth={2} />
+        </button>
+      </div>
+    </motion.li>
+  );
+}
+
+export interface ToasterProps {
+  /** Accessible name for each toast's close button (localized by the caller). */
+  dismissLabel: string;
+}
+
+/** Mount once near the app root. */
+export function Toaster({ dismissLabel }: ToasterProps) {
+  const toasts = useToastStore((s) => s.toasts);
+  const variants = useReducedMotionSafe(toastVariants);
+
+  return (
+    <div className={styles.viewport} aria-live="polite" aria-relevant="additions text">
+      <ol className={styles.list}>
+        <AnimatePresence initial={false}>
+          {toasts.map((entry) => (
+            <ToastRow
+              key={entry.id}
+              entry={entry}
+              dismissLabel={dismissLabel}
+              variants={variants}
+            />
+          ))}
+        </AnimatePresence>
+      </ol>
+    </div>
+  );
+}

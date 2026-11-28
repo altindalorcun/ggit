@@ -1,0 +1,22 @@
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: 1;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.key {
+  font: inherit;
+  min-width: 1ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.separator {
+  opacity: 0.7;
+}

@@ -1,0 +1,88 @@
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--bg-scrim);
+}
+
+.positioner {
+  position: fixed;
+  inset: 0;
+  z-index: 41;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  /* Clicks outside the panel fall through to the scrim (which dismisses) */
+  pointer-events: none;
+}
+
+.panel {
+  pointer-events: auto;
+  width: min(440px, 100%);
+  max-height: calc(100vh - 2 * var(--space-8));
+  overflow: auto;
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-dialog);
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+/* While exiting, never swallow input meant for what is underneath */
+.scrim[data-state="closed"],
+.panel[data-state="closed"] {
+  pointer-events: none;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: var(--tracking-lg);
+  line-height: var(--leading-lg);
+}
+
+.description {
+  margin: var(--space-2) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: var(--leading-md);
+  user-select: text;
+}
+
+.body {
+  margin-top: var(--space-4);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+
+@media (prefers-contrast: more) {
+  .panel {
+    box-shadow:
+      0 0 0 1px var(--border-control),
+      var(--shadow-dialog);
+  }
+}
+
+/* The exact git command a risky action will run */
+.command {
+  display: block;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-hover);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: 0;
+  line-height: var(--leading-sm);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
