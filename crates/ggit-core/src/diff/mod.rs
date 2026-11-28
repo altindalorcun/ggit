@@ -246,7 +246,6 @@ type Sides = (Vec<u8>, Vec<u8>);
 
 /// Both sides' bytes, or `None` when either exceeds [`MAX_DIFF_BYTES`]
 /// (checked from the object header, without loading the blob).
-
 fn load_sides(repo: &gix::Repository, ch: &Change) -> Result<Option<Sides>, RepoError> {
     for (id, mode) in [ch.old, ch.new].into_iter().flatten() {
         if !mode.is_commit()
