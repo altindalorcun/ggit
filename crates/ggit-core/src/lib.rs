@@ -1,0 +1,14 @@
+//! ggit-core: UI-independent core of ggit. Must not depend on Tauri.
+
+/// Crate version, as declared in the workspace manifest.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_is_semver() {
+        assert_eq!(VERSION.split('.').count(), 3);
+    }
+}

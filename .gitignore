@@ -4,3 +4,11 @@ target/
 .superpowers/
 .DS_Store
 *.log
+
+# Tauri / Vite
+dist-ssr
+*.local
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.sw?

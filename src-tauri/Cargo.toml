@@ -1,0 +1,19 @@
+[package]
+name = "ggit"
+description = "ggit (goldenbranch git) desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+# The `_lib` suffix keeps the lib name distinct from the bin name (Windows issue rust-lang/cargo#8519).
+name = "ggit_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+ggit-core = { path = "../crates/ggit-core" }

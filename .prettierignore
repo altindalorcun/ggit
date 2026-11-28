@@ -1,0 +1,7 @@
+dist
+node_modules
+src-tauri
+crates
+package-lock.json
+.superpowers
+docs
