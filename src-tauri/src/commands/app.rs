@@ -33,8 +33,8 @@ pub fn build_app_info(git: Option<&GitVersion>, platform: &str) -> AppInfo {
 }
 
 #[tauri::command]
-pub async fn app_info(state: State<'_, AppState>) -> Result<AppInfo, ()> {
-    Ok(build_app_info(state.git_version.as_ref(), platform()))
+pub fn app_info(state: State<'_, AppState>) -> AppInfo {
+    build_app_info(state.git_version(), platform())
 }
 
 #[cfg(test)]

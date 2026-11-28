@@ -64,6 +64,21 @@ async fn missing_git_binary_is_spawn_error() {
     assert_eq!(sink.0.lock().unwrap()[0].exit_code, None);
 }
 
+#[tokio::test]
+async fn missing_cwd_is_io_error_and_still_logged() {
+    let (git, sink) = git_with_sink();
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("does-not-exist");
+    let err = git.run(&missing, &["--version"]).await.unwrap_err();
+    match err {
+        GitError::Io(msg) => assert!(msg.contains("working directory not found"), "msg: {msg}"),
+        other => panic!("unexpected error: {other:?}"),
+    }
+    let entries = sink.0.lock().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].exit_code, None);
+}
+
 // macOS filesystems reject non-UTF-8 file names, so produce invalid UTF-8 output
 // through a raw config value instead.
 #[tokio::test]

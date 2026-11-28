@@ -7,8 +7,13 @@ pub fn run() {
         .plugin(tauri_plugin_os::init())
         .setup(|app| {
             use tauri::Manager;
-            let state = state::AppState::new(app.handle().clone());
-            app.manage(state);
+            app.manage(state::AppState::new());
+            // Probe git off the setup path so the window appears immediately.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let sink = state::command_sink(handle.clone());
+                handle.state::<state::AppState>().probe_git(sink).await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![commands::app::app_info])

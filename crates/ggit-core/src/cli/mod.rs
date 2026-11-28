@@ -72,14 +72,23 @@ impl GitCli {
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
         let start = Instant::now();
-        let result = Command::new(&self.git)
-            .args(args)
-            .current_dir(cwd)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output()
-            .await;
+        // A missing working directory would otherwise surface as a misleading spawn error.
+        let cwd_missing = !cwd.is_dir();
+        let result = if cwd_missing {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("working directory not found: {}", cwd.display()),
+            ))
+        } else {
+            Command::new(&self.git)
+                .args(args)
+                .current_dir(cwd)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .output()
+                .await
+        };
         let duration_ms = start.elapsed().as_millis() as u64;
 
         let mut entry = CommandLogEntry {
@@ -112,7 +121,11 @@ impl GitCli {
             Err(e) => {
                 entry.stderr = e.to_string();
                 self.sink.record(entry);
-                Err(GitError::Spawn(e.to_string()))
+                if cwd_missing {
+                    Err(GitError::Io(e.to_string()))
+                } else {
+                    Err(GitError::Spawn(e.to_string()))
+                }
             }
         }
     }
