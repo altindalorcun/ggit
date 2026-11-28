@@ -68,6 +68,8 @@ fn git_err(e: impl std::fmt::Display) -> RepoError {
     RepoError::Git(e.to_string())
 }
 
+/// Refs that cannot be read or peeled (dangling targets, broken symrefs) are
+/// skipped so one broken ref does not hide all others.
 pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
     let head_name = repo
         .head_name()
@@ -77,10 +79,11 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
 
     let mut local = Vec::new();
     for r in platform.local_branches().map_err(git_err)? {
-        let mut r = r.map_err(git_err)?;
+        let Ok(mut r) = r else { continue };
         let full = r.name().as_bstr().to_string();
         let name = r.name().shorten().to_string();
-        let target = r.peel_to_id().map_err(git_err)?.to_string();
+        let Ok(target) = r.peel_to_id() else { continue };
+        let target = target.to_string();
         let upstream = repo
             .branch_remote_tracking_ref_name(r.name(), gix::remote::Direction::Fetch)
             .and_then(Result::ok)
@@ -96,7 +99,7 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
 
     let mut groups: BTreeMap<String, Vec<RemoteBranch>> = BTreeMap::new();
     for r in platform.remote_branches().map_err(git_err)? {
-        let mut r = r.map_err(git_err)?;
+        let Ok(mut r) = r else { continue };
         let short = r.name().shorten().to_string();
         let Some((remote, name)) = short.split_once('/') else {
             continue;
@@ -104,7 +107,8 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
         if name == "HEAD" {
             continue;
         }
-        let target = r.peel_to_id().map_err(git_err)?.to_string();
+        let Ok(target) = r.peel_to_id() else { continue };
+        let target = target.to_string();
         groups
             .entry(remote.to_string())
             .or_default()
@@ -124,13 +128,14 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
 
     let mut tags = Vec::new();
     for r in platform.tags().map_err(git_err)? {
-        let mut r = r.map_err(git_err)?;
+        let Ok(mut r) = r else { continue };
         let name = r.name().shorten().to_string();
         let annotated = r.target().try_id().is_some_and(|id| {
             repo.find_object(id)
                 .is_ok_and(|o| o.kind == gix::object::Kind::Tag)
         });
-        let target = r.peel_to_id().map_err(git_err)?.to_string();
+        let Ok(target) = r.peel_to_id() else { continue };
+        let target = target.to_string();
         tags.push(TagRef {
             name,
             target,

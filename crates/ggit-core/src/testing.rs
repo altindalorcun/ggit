@@ -51,7 +51,10 @@ impl TestRepo {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let date = self.next_date();
+        self.command_at(&self.next_date(), args)
+    }
+
+    fn command_at(&self, date: &str, args: &[&str]) -> Command {
         let mut cmd = Command::new("git");
         cmd.current_dir(self.path())
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
@@ -60,15 +63,26 @@ impl TestRepo {
             .args(args)
             .env("GIT_CONFIG_GLOBAL", self.empty_config.path())
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_AUTHOR_DATE", &date)
-            .env("GIT_COMMITTER_DATE", &date)
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date)
             .env("GIT_TERMINAL_PROMPT", "0");
         cmd
     }
 
     /// Runs git, returns trimmed stdout. Panics on failure (test helper only).
     pub fn git(&self, args: &[&str]) -> String {
-        let out = self.command(args).output().expect("spawn git");
+        Self::run(self.command(args), args)
+    }
+
+    /// Like [`TestRepo::git`], but with author and committer dates fixed at
+    /// `BASE_TIME + offset_secs` (used to create equal commit dates).
+    pub fn git_at(&self, offset_secs: i64, args: &[&str]) -> String {
+        let date = format!("{} +0000", BASE_TIME + offset_secs);
+        Self::run(self.command_at(&date, args), args)
+    }
+
+    fn run(mut cmd: Command, args: &[&str]) -> String {
+        let out = cmd.output().expect("spawn git");
         assert!(
             out.status.success(),
             "git {:?} failed: {}",

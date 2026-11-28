@@ -2,6 +2,7 @@
 
 pub mod cli;
 pub mod error;
+pub mod graph;
 pub mod repo;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
