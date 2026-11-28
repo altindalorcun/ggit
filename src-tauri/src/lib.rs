@@ -1,10 +1,12 @@
 mod commands;
+mod session;
 mod state;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             use tauri::Manager;
             app.manage(state::AppState::new());
@@ -16,7 +18,16 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![commands::app::app_info])
+        .invoke_handler(tauri::generate_handler![
+            commands::app::app_info,
+            commands::repo::open_repository,
+            commands::repo::close_repository,
+            commands::repo::get_refs,
+            commands::repo::get_graph_page,
+            commands::repo::get_commit_detail,
+            commands::repo::get_file_diff,
+            commands::repo::find_commit_row,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

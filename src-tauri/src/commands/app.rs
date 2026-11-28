@@ -1,4 +1,4 @@
-use crate::state::AppState;
+use crate::state::{AppState, GitStatus};
 use ggit_core::cli::GitVersion;
 use serde::Serialize;
 use tauri::State;
@@ -9,6 +9,7 @@ use ts_rs::TS;
 #[ts(export, export_to = "../../src/ipc/bindings/")]
 pub struct AppInfo {
     pub app_version: String,
+    pub git_status: GitStatus,
     pub git_version: Option<String>,
     #[ts(type = "\"macos\" | \"linux\" | \"windows\"")]
     pub platform: String,
@@ -24,9 +25,10 @@ fn platform() -> &'static str {
     }
 }
 
-pub fn build_app_info(git: Option<&GitVersion>, platform: &str) -> AppInfo {
+pub fn build_app_info(status: GitStatus, git: Option<&GitVersion>, platform: &str) -> AppInfo {
     AppInfo {
         app_version: env!("CARGO_PKG_VERSION").to_string(),
+        git_status: status,
         git_version: git.map(|g| g.raw.clone()),
         platform: platform.to_string(),
     }
@@ -34,7 +36,7 @@ pub fn build_app_info(git: Option<&GitVersion>, platform: &str) -> AppInfo {
 
 #[tauri::command]
 pub fn app_info(state: State<'_, AppState>) -> AppInfo {
-    build_app_info(state.git_version(), platform())
+    build_app_info(state.git_status(), state.git_version(), platform())
 }
 
 #[cfg(test)]
@@ -44,17 +46,25 @@ mod tests {
 
     #[test]
     fn app_info_without_git_has_null_version() {
-        let info = build_app_info(None, "linux");
+        let info = build_app_info(GitStatus::Missing, None, "linux");
         assert_eq!(info.git_version, None);
         let v = serde_json::to_value(&info).unwrap();
         assert!(v["gitVersion"].is_null());
         assert_eq!(v["platform"], "linux");
+        assert_eq!(v["gitStatus"], "missing");
+    }
+
+    #[test]
+    fn app_info_while_probing_is_distinguishable() {
+        let v = serde_json::to_value(build_app_info(GitStatus::Probing, None, "linux")).unwrap();
+        assert_eq!(v["gitStatus"], "probing");
+        assert!(v["gitVersion"].is_null());
     }
 
     #[test]
     fn app_info_with_git_carries_raw_string() {
         let git = parse_git_version("git version 2.39.5").unwrap();
-        let info = build_app_info(Some(&git), "macos");
+        let info = build_app_info(GitStatus::Ready, Some(&git), "macos");
         assert_eq!(info.git_version.as_deref(), Some("git version 2.39.5"));
     }
 }

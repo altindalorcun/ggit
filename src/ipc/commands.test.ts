@@ -9,6 +9,7 @@ describe("appInfo", () => {
   it("resolves to the backend payload unchanged", async () => {
     const expected: AppInfo = {
       appVersion: "0.1.0",
+      gitStatus: "missing",
       gitVersion: null,
       platform: "linux",
     };

@@ -12,7 +12,7 @@ thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 ts-rs = "10"
 which = "7"
-gix = { version = "0.91", default-features = false, features = ["sha1", "revision", "blob-diff", "status", "index"] }
+gix = { version = "0.91", default-features = false, features = ["sha1", "parallel", "revision", "blob-diff", "status", "index"] }
 tempfile = { version = "3", optional = true }
 similar = "2"
 
