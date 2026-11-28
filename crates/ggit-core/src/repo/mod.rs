@@ -20,6 +20,8 @@ pub enum RepoError {
     Git(String),
     #[error("repository is bare: {0}")]
     Bare(String),
+    #[error("{0} has no change on this side")]
+    PathNotChanged(String),
 }
 
 impl RepoError {
@@ -28,6 +30,7 @@ impl RepoError {
             RepoError::NotARepository(_) => ErrorKind::NotARepository,
             RepoError::Git(_) => ErrorKind::Git,
             RepoError::Bare(_) => ErrorKind::Bare,
+            RepoError::PathNotChanged(_) => ErrorKind::PathNotChanged,
         }
     }
 }

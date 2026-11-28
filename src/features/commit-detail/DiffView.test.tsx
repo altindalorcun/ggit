@@ -31,6 +31,8 @@ const DIFF: FileDiff = {
   binary: false,
   tooLarge: false,
   truncated: false,
+  submodule: false,
+  noNewlineAtEof: { old: false, new: false },
   hunks: [
     {
       header: "@@ -10,3 +10,3 @@ export function greet()",

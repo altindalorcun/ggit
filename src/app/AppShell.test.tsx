@@ -23,6 +23,8 @@ vi.mock("../ipc/repo", () => ({
     binary: false,
     tooLarge: false,
     truncated: false,
+    submodule: false,
+    noNewlineAtEof: { old: false, new: false },
     hunks: [
       {
         header: "@@ -1 +1 @@",

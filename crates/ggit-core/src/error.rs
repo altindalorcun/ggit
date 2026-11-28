@@ -15,6 +15,8 @@ pub enum ErrorKind {
     Git,
     /// The operation needs a working tree but the repository is bare.
     Bare,
+    /// A working-copy diff was requested for a path absent on both of its sides.
+    PathNotChanged,
     // GitError
     /// The git executable is missing (not on PATH).
     GitNotFound,

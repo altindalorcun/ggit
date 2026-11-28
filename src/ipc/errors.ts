@@ -17,6 +17,7 @@ const ERROR_KINDS: Record<ErrorKind, true> = {
   notARepository: true,
   git: true,
   bare: true,
+  pathNotChanged: true,
   gitNotFound: true,
   spawn: true,
   failed: true,

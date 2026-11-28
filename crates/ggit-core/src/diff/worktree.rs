@@ -1,0 +1,147 @@
+//! Staged, unstaged and untracked file diffs (reads via gitoxide and `std::fs`).
+
+use super::{git_err, FileDiff, MAX_DIFF_BYTES};
+use crate::repo::{Repo, RepoError};
+use serde::Deserialize;
+use std::path::{Component, Path};
+use ts_rs::TS;
+
+/// Which pair of sides a working-copy diff compares.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum DiffSide {
+    /// HEAD (or the empty tree when HEAD is unborn or lacks the path) -> index.
+    Staged,
+    /// Index -> working-tree file.
+    Unstaged,
+    /// Nothing -> working-tree file.
+    Untracked,
+}
+
+/// One side's content: a size-checked blob, a gitlink, or nothing.
+enum Side {
+    Absent,
+    Gitlink,
+    TooLarge,
+    Bytes(Vec<u8>),
+}
+
+fn blob_side(g: &gix::Repository, id: gix::ObjectId, is_gitlink: bool) -> Result<Side, RepoError> {
+    if is_gitlink {
+        return Ok(Side::Gitlink);
+    }
+    if g.find_header(id).map_err(|e| git_err(&e))?.size() > MAX_DIFF_BYTES {
+        return Ok(Side::TooLarge);
+    }
+    Ok(Side::Bytes(
+        g.find_object(id).map_err(|e| git_err(&e))?.detach().data,
+    ))
+}
+
+fn head_side(g: &gix::Repository, path: &str) -> Result<Side, RepoError> {
+    if g.head().map_err(|e| git_err(&e))?.is_unborn() {
+        return Ok(Side::Absent);
+    }
+    let tree = g
+        .head_commit()
+        .map_err(|e| git_err(&e))?
+        .tree()
+        .map_err(|e| git_err(&e))?;
+    match tree
+        .lookup_entry_by_path(Path::new(path))
+        .map_err(|e| git_err(&e))?
+    {
+        Some(e) if !e.mode().is_tree() => blob_side(g, e.object_id(), e.mode().is_commit()),
+        _ => Ok(Side::Absent),
+    }
+}
+
+fn index_side(g: &gix::Repository, path: &str) -> Result<Side, RepoError> {
+    let index = g.index_or_empty().map_err(|e| git_err(&e))?;
+    match index.entry_by_path(path.into()) {
+        Some(e) => blob_side(g, e.id, e.mode == gix::index::entry::Mode::COMMIT),
+        None => Ok(Side::Absent),
+    }
+}
+
+/// The working-tree file at `path`: a symlink reads as its target text (like git),
+/// a missing file as `Absent`. Size is checked from metadata before reading.
+fn worktree_side(root: &Path, path: &str) -> Result<Side, RepoError> {
+    let full = root.join(path);
+    let meta = match std::fs::symlink_metadata(&full) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Side::Absent),
+        Err(e) => return Err(git_err(&e)),
+    };
+    if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(&full).map_err(|e| git_err(&e))?;
+        return Ok(Side::Bytes(
+            target.to_string_lossy().into_owned().into_bytes(),
+        ));
+    }
+    if !meta.is_file() {
+        return Err(RepoError::Git(format!("{path} is not a regular file")));
+    }
+    if meta.len() > MAX_DIFF_BYTES {
+        return Ok(Side::TooLarge);
+    }
+    Ok(Side::Bytes(std::fs::read(&full).map_err(|e| git_err(&e))?))
+}
+
+/// Diff of one file's working-copy state, with the same shape and limits as a commit
+/// file diff (8 MiB, 1.5 s, 5,000 lines, binary sniff, intra-line highlights).
+///
+/// `path` is repo-relative. Content is compared as **raw bytes**: no filters,
+/// autocrlf or textconv are applied, so the sides match what `git apply` sees in the
+/// index. A symlink in the working tree diffs as its target path; a gitlink
+/// (submodule) yields `submodule: true` and no hunks. A file deleted in the working
+/// tree diffs as all lines deleted. A path with no content on either side fails with
+/// `RepoError::PathNotChanged`.
+pub fn worktree_diff(repo: &Repo, path: &str, side: DiffSide) -> Result<FileDiff, RepoError> {
+    let g = repo.gix();
+    if g.is_bare() {
+        return Err(RepoError::Bare(repo.id()));
+    }
+    if path.is_empty()
+        || !Path::new(path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(RepoError::Git(format!("invalid path: {path}")));
+    }
+    let root = repo.id();
+    let root = Path::new(&root);
+    let (old, new) = match side {
+        DiffSide::Staged => (head_side(&g, path)?, index_side(&g, path)?),
+        DiffSide::Unstaged => (index_side(&g, path)?, worktree_side(root, path)?),
+        DiffSide::Untracked => (Side::Absent, worktree_side(root, path)?),
+    };
+    // An unstaged diff needs an index entry, an untracked one a file.
+    let missing = match side {
+        DiffSide::Staged => matches!((&old, &new), (Side::Absent, Side::Absent)),
+        DiffSide::Unstaged => matches!(old, Side::Absent),
+        DiffSide::Untracked => matches!(new, Side::Absent),
+    };
+    if missing {
+        return Err(RepoError::PathNotChanged(path.to_string()));
+    }
+    let path = path.to_string();
+    match (old, new) {
+        (Side::Gitlink, _) | (_, Side::Gitlink) => Ok(FileDiff {
+            submodule: true,
+            ..FileDiff::empty(path)
+        }),
+        (Side::TooLarge, _) | (_, Side::TooLarge) => Ok(FileDiff {
+            too_large: true,
+            ..FileDiff::empty(path)
+        }),
+        (o, n) => {
+            let bytes = |s: Side| match s {
+                Side::Bytes(b) => b,
+                _ => Vec::new(),
+            };
+            Ok(FileDiff::from_bytes(path, &bytes(o), &bytes(n)))
+        }
+    }
+}

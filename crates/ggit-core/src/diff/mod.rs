@@ -4,6 +4,9 @@
 //! indices**, `[start, end)`, into `DiffLine::text`.
 
 pub mod intraline;
+mod worktree;
+
+pub use worktree::{worktree_diff, DiffSide};
 
 use crate::repo::{Repo, RepoError};
 use gix::bstr::ByteSlice;
@@ -107,7 +110,50 @@ pub struct FileDiff {
     /// A side exceeds 8 MiB: not diffed, `hunks` is empty.
     pub too_large: bool,
     pub truncated: bool,
+    /// A gitlink (submodule): not diffed, no hunks.
+    pub submodule: bool,
+    /// A side is non-empty and does not end in `\n` (git's "\ No newline at end of file").
+    pub no_newline_at_eof: NoNewlineAtEof,
     pub hunks: Vec<Hunk>,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NoNewlineAtEof {
+    pub old: bool,
+    pub new: bool,
+}
+
+impl FileDiff {
+    fn empty(path: String) -> FileDiff {
+        FileDiff {
+            path,
+            binary: false,
+            too_large: false,
+            truncated: false,
+            submodule: false,
+            no_newline_at_eof: NoNewlineAtEof::default(),
+            hunks: Vec::new(),
+        }
+    }
+
+    /// The one "old bytes + new bytes -> diff" routine shared by commit and
+    /// working-copy diffs. Both sides are already within [`MAX_DIFF_BYTES`].
+    fn from_bytes(path: String, old: &[u8], new: &[u8]) -> FileDiff {
+        let mut diff = FileDiff::empty(path);
+        if is_binary(old) || is_binary(new) {
+            diff.binary = true;
+            return diff;
+        }
+        let no_eol = |b: &[u8]| b.last().is_some_and(|&c| c != b'\n');
+        diff.no_newline_at_eof = NoNewlineAtEof {
+            old: no_eol(old),
+            new: no_eol(new),
+        };
+        (diff.hunks, diff.truncated) = build_hunks(old, new);
+        diff
+    }
 }
 
 fn git_err(e: &dyn std::fmt::Display) -> RepoError {
@@ -448,26 +494,19 @@ pub fn file_diff(repo: &Repo, id: &str, path: &str) -> Result<FileDiff, RepoErro
         .into_iter()
         .find(|c| c.path == path)
         .ok_or_else(|| RepoError::Git(format!("{path} is not changed in {id}")))?;
-    let mut diff = FileDiff {
-        path: ch.path.clone(),
-        binary: false,
-        too_large: false,
-        truncated: false,
-        hunks: Vec::new(),
-    };
     if ch.is_gitlink() {
-        return Ok(diff);
+        return Ok(FileDiff {
+            submodule: true,
+            ..FileDiff::empty(ch.path)
+        });
     }
     let Some((old, new)) = load_sides(&g, &ch)? else {
-        diff.too_large = true;
-        return Ok(diff);
+        return Ok(FileDiff {
+            too_large: true,
+            ..FileDiff::empty(ch.path)
+        });
     };
-    if is_binary(&old) || is_binary(&new) {
-        diff.binary = true;
-        return Ok(diff);
-    }
-    (diff.hunks, diff.truncated) = build_hunks(&old, &new);
-    Ok(diff)
+    Ok(FileDiff::from_bytes(ch.path, &old, &new))
 }
 
 #[cfg(test)]

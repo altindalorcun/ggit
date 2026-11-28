@@ -424,3 +424,14 @@ fn rename_with_edits_diffs_old_to_new() {
         .iter()
         .any(|l| l.kind == LineKind::Add && l.text == "line five"));
 }
+
+#[test]
+fn commit_diff_reports_no_newline_at_eof_per_side() {
+    let t = TestRepo::new();
+    t.commit("a.txt", "one\ntwo", "base");
+    let sha = t.commit("a.txt", "one\ntwo\nthree\n", "second");
+    let repo = open(t.path()).unwrap();
+    let d = file_diff(&repo, &sha, "a.txt").unwrap();
+    assert!(d.no_newline_at_eof.old && !d.no_newline_at_eof.new);
+    assert!(!d.submodule);
+}
