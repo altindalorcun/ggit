@@ -378,3 +378,28 @@ fn oversized_index_blob_is_too_large_when_staged() {
     let d = worktree_diff(&repo, "big.txt", DiffSide::Staged).unwrap();
     assert!(d.too_large && d.hunks.is_empty());
 }
+
+#[test]
+fn dot_git_components_are_rejected_at_any_depth() {
+    let t = TestRepo::new();
+    t.commit("a.txt", "a\n", "base");
+    let repo = open(t.path()).unwrap();
+    for bad in [
+        ".git/config",
+        ".GIT/config",
+        "a/.Git/x",
+        ".git.",
+        ".git ",
+        ".git...",
+        "x/.git",
+    ] {
+        let e = resolve_worktree_path(t.path(), bad).unwrap_err();
+        assert!(is_invalid_path(&e), "{bad:?}: {e}");
+        let e = worktree_diff(&repo, bad, DiffSide::Untracked).unwrap_err();
+        assert!(is_invalid_path(&e), "{bad:?}: {e}");
+    }
+    // Lookalikes are fine.
+    for ok in [".gitignore", ".github/x", "a.git", "x/.gitattributes"] {
+        resolve_worktree_path(t.path(), ok).unwrap_or_else(|e| panic!("{ok:?}: {e}"));
+    }
+}
