@@ -18,6 +18,8 @@ pub enum RepoError {
     NotARepository(String),
     #[error("git error: {0}")]
     Git(String),
+    #[error("repository is bare: {0}")]
+    Bare(String),
 }
 
 impl RepoError {
@@ -25,6 +27,7 @@ impl RepoError {
         match self {
             RepoError::NotARepository(_) => ErrorKind::NotARepository,
             RepoError::Git(_) => ErrorKind::Git,
+            RepoError::Bare(_) => ErrorKind::Bare,
         }
     }
 }

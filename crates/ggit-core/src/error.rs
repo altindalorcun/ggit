@@ -13,6 +13,8 @@ pub enum ErrorKind {
     // RepoError
     NotARepository,
     Git,
+    /// The operation needs a working tree but the repository is bare.
+    Bare,
     // GitError
     /// The git executable is missing (not on PATH).
     GitNotFound,

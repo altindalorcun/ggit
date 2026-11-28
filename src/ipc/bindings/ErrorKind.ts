@@ -5,4 +5,4 @@
  * app shell alike. Later tasks add variants here; the TS side (`IpcErrorKind`) is
  * this generated union plus `"unknown"`.
  */
-export type ErrorKind = "notARepository" | "git" | "gitNotFound" | "spawn" | "failed" | "io" | "timeout" | "notOpen" | "internal";
+export type ErrorKind = "notARepository" | "git" | "bare" | "gitNotFound" | "spawn" | "failed" | "io" | "timeout" | "notOpen" | "internal";

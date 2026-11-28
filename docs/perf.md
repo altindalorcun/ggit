@@ -78,3 +78,26 @@ window is visible through the accessibility tree. Opening the 100k repo requires
 timing mark may be added to product code, so time-to-first-rows in the real webview was not observed. The figures
 above rely on the Rust-side first-page measurement plus Task 1.6's scroll numbers. IPC transfer and JS parse of
 the roughly 650 KB payload are not included in `first_page_ms`.
+
+## Working-tree status (Task 2.3)
+
+Budget: status refresh < 300 ms warm for a 50k-file working tree (release).
+
+Repo: `scripts/make-bench-worktree.sh <dir>` (50,000 committed files over 1,000 nested dirs; 500 modified, 250 of
+those staged, 250 untracked), measured on an Apple-silicon Mac with `gix` status (tree-to-index, index-to-worktree
+and dirwalk in parallel, worktree rename tracking off):
+
+```sh
+scripts/make-bench-worktree.sh "$SCRATCH/bench-worktree"
+cargo build --release -p ggit-core --example bench_status
+target/release/examples/bench_status "$SCRATCH/bench-worktree"
+```
+
+| Metric | Median (3 warm) | Runs |
+| --- | --- | --- |
+| **status_ms** | **54.2** | 55.0, 53.7, 54.2 |
+| status_ms, first run (cold process, warm FS cache) | 84.2 | single run |
+
+Result counts: 250 staged, 250 unstaged, 250 untracked, 0 conflicted (identical to `git status --porcelain=v2`,
+which takes about 109 ms wall on the same tree). Well under budget, so no optimization was needed; stat-cache
+"racy git" hashing is left enabled.
