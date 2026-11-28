@@ -142,7 +142,7 @@
 - Modify: `src/features/repo/` invalidation helper from the Phase 1 fix wave, `src/features/graph/useGraphRows.ts`, `src/features/repo/useRefs.ts`, `src/features/graph/GraphView.tsx`, `src/app/store/tabs.ts` (drop `head`), `src/app/AppShell.tsx`, i18n
 
 **Interfaces:**
-- `invalidateRepo(repoId, scope)`: worktree → `['status', repoId]`, `['worktreeDiff', repoId, …]`; refs/config → also remove `['graph', repoId, …]` and invalidate `['refs', repoId]`. Graph page key `['graph', repoId, generation, page]`; `useRepoGeneration(repoId)` updated by `repo-changed`; a page whose `generation` ≠ current is discarded and refetched.
+- `invalidateRepo(repoId, scope)`: worktree → `['status', repoId]`, `['worktreeDiff', repoId, …]`; refs/config → also remove `['graph', repoId, …]` and invalidate `['refs', repoId]`. Graph page key `['graph', repoId, graphGeneration, page]`; `useRepoGeneration(repoId)` keeps `max(seen graphGeneration)` from `repo-changed` events and page responses (monotonic — events can arrive out of order); a page is refetched only when its `graphGeneration` < current. Worktree-only events never touch graph queries. `findCommitRow` results carry `graphGeneration` and are ignored if older than current.
 - HEAD comes from `refs.head` (not `tab.head`).
 - `useRepoEvents()` mounted once in App (repo-changed, repo-watch-failed → one toast with Refresh).
 - `useSettings` persisted `ggit.settings.v1`: `{ showCommandPreview: true }`.
