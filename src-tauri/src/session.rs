@@ -344,4 +344,33 @@ mod tests {
         let e = blocking::<(), _>(|| panic!("boom")).await.unwrap_err();
         assert!(matches!(e, AppError::Internal(_)));
     }
+
+    /// First-paint benchmark (not a regression test): `open_repository` followed by
+    /// `get_graph_page(0, 500)` as the app pays it. Run with
+    /// `GGIT_BENCH_REPO=<repo> cargo test --release -p ggit bench_first_page -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "benchmark; needs GGIT_BENCH_REPO"]
+    fn bench_first_page() {
+        let path = std::env::var_os("GGIT_BENCH_REPO").expect("set GGIT_BENCH_REPO");
+        let t0 = std::time::Instant::now();
+        let repo = repo::open(std::path::Path::new(&path)).expect("open");
+        let open = t0.elapsed();
+        let t1 = std::time::Instant::now();
+        let cached = CachedGraph::build(&repo).expect("build");
+        let build = t1.elapsed();
+        let t2 = std::time::Instant::now();
+        let page = cached.page(0, 500);
+        let page_t = t2.elapsed();
+        let t3 = std::time::Instant::now();
+        let json = serde_json::to_string(&page).expect("json");
+        let ser = t3.elapsed();
+        let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+        println!("commits={}", cached.commits.len());
+        println!("open_ms={:.1}", ms(open));
+        println!("cached_graph_build_ms={:.1}", ms(build));
+        println!("page_build_ms={:.1}", ms(page_t));
+        println!("serialize_ms={:.1}", ms(ser));
+        println!("first_page_ms={:.1}", ms(open + build + page_t + ser));
+        println!("json_bytes={}", json.len());
+    }
 }

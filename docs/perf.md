@@ -1,0 +1,79 @@
+# Performance: 100k-commit graph
+
+Budget (SPEC): graph first paint < 1 s for a 100k-commit repository (release build, Apple Silicon); 60 fps scrolling.
+
+## Machine
+
+- CPU: Apple M2 Pro (`sysctl -n machdep.cpu.brand_string`)
+- RAM: 16 GiB (`sysctl -n hw.memsize` = 17179869184)
+- Release profile (`cargo ... --release`), warm filesystem cache, repo on local SSD.
+
+## Benchmark repository
+
+`scripts/make-bench-repo.sh <dir> [count]` generates it deterministically with `git fast-import`
+(fixed dates from 2020-09-13 at 10-minute steps, author `Bench <bench@example.com>`, identical commit ids
+on every run, about 3 s). Refuses to write into a non-empty directory.
+
+- 100,000 commits: `main` plus 19 long-lived branches (`b1`..`b19`), 2,000 merge commits (every 50th commit merges a
+  rotating branch into `main`; branches keep growing afterwards).
+- Summaries 20-72 characters, about a quarter of commits have a 1-3 line body.
+
+```sh
+scripts/make-bench-repo.sh "$SCRATCH/bench-repo"
+```
+
+## Results
+
+Each measurement run 3 times; median reported (individual runs in parentheses).
+
+### Core: open, walk, layout
+
+```sh
+cargo run --release -p ggit-core --example bench_graph -- "$SCRATCH/bench-repo"
+```
+
+| Metric | Median (ms) | Runs |
+| --- | --- | --- |
+| open_ms | 0.4 | 1.8, 0.4, 0.4 |
+| walk_ms | 296.5 | 311.8, 296.5, 292.5 |
+| layout_ms | 25.2 | 25.2, 24.9, 25.2 |
+| total_ms | 321.7 | 338.7, 321.7, 318.0 |
+
+commits = 100000, max_lanes = 20.
+
+### First page, as the app pays it
+
+`open_repository` then `get_graph_page(0, 500)`: `repo::open`, `CachedGraph::build` (walk + layout + id index),
+`CachedGraph::page(0, 500)`, and `serde_json::to_string` of the page (the IPC payload).
+
+```sh
+GGIT_BENCH_REPO="$SCRATCH/bench-repo" \
+  cargo test --release -p ggit bench_first_page -- --ignored --nocapture
+```
+
+| Metric | Median | Runs |
+| --- | --- | --- |
+| open_ms | 0.4 | 1.6, 0.4, 0.4 |
+| cached_graph_build_ms | 324.5 | 392.9, 324.5, 323.3 |
+| page_build_ms | 0.1 | 0.1, 0.1, 0.1 |
+| serialize_ms | 0.6 | 0.6, 0.6, 0.6 |
+| **first_page_ms** | **325.6** | 395.3, 325.6, 324.3 |
+| json_bytes (500 rows) | 653,886 | constant |
+
+### Budget check
+
+first_page_ms (median 325.6 ms, worst run 395 ms) is well under the 1000 ms budget, leaving more than 600 ms for
+IPC transfer, JSON parse and first render. No optimization was needed, so there are no before/after numbers.
+Note the 100k-row walk and layout are computed once per session and cached; later pages cost about 0.7 ms.
+
+### Scrolling
+
+Not re-measured here. From Task 1.6 (100k mocked rows in the virtualized list): p95 frame time 17.4 ms.
+
+### Real-app check
+
+The release app (`npm run tauri build -- --no-bundle`, binary `target/release/ggit`) builds and launches, and the
+window is visible through the accessibility tree. Opening the 100k repo requires the native folder dialog, and no
+timing mark may be added to product code, so time-to-first-rows in the real webview was not observed. The figures
+above rely on the Rust-side first-page measurement plus Task 1.6's scroll numbers. IPC transfer and JS parse of
+the roughly 650 KB payload are not included in `first_page_ms`.
