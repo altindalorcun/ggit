@@ -415,3 +415,33 @@ fn distinct_non_utf8_lines_are_not_equal() {
     let d = check(&t, DiffSide::Unstaged, "b.txt");
     assert_eq!(d.hunks[0].lines[1].text, "\u{FFFD}\u{FFFD}");
 }
+
+/// LF committed; CRLF working copy with one edited line, under `configure`.
+fn crlf_checkout(configure: &dyn Fn(&TestRepo)) -> TestRepo {
+    let t = TestRepo::new();
+    t.commit("a.txt", &numbered(20), "base");
+    configure(&t);
+    let crlf = numbered(20)
+        .replace("line 10\n", "TEN\n")
+        .replace('\n', "\r\n");
+    write(&t, "a.txt", crlf);
+    t
+}
+
+#[test]
+fn autocrlf_worktree_is_diffed_in_git_form() {
+    let t = crlf_checkout(&|t| {
+        t.git(&["config", "core.autocrlf", "true"]);
+    });
+    let d = check(&t, DiffSide::Unstaged, "a.txt");
+    assert_eq!(ours(&d), vec![("@@ -7,7 +7,7 @@".to_string(), 1, 1)]);
+}
+
+#[test]
+fn eol_crlf_attribute_is_diffed_in_git_form() {
+    let t = crlf_checkout(&|t| {
+        t.commit(".gitattributes", "*.txt text eol=crlf\n", "attributes");
+    });
+    let d = check(&t, DiffSide::Unstaged, "a.txt");
+    assert_eq!(ours(&d), vec![("@@ -7,7 +7,7 @@".to_string(), 1, 1)]);
+}

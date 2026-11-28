@@ -30,6 +30,8 @@ pub enum RepoError {
     EmptyMessage,
     #[error("hunk unavailable: {0}")]
     HunkUnavailable(String),
+    #[error("{0} is intent-to-add (git add -N); stage or unstage it first")]
+    IntentToAdd(String),
 }
 
 impl RepoError {
@@ -43,6 +45,7 @@ impl RepoError {
             RepoError::Conflicted(_) => ErrorKind::Conflicted,
             RepoError::EmptyMessage => ErrorKind::EmptyMessage,
             RepoError::HunkUnavailable(_) => ErrorKind::HunkUnavailable,
+            RepoError::IntentToAdd(_) => ErrorKind::IntentToAdd,
         }
     }
 }

@@ -30,8 +30,12 @@ const PREVIEW_BYTES: usize = 4096;
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export)]
 pub enum RiskyConsequence {
-    /// The working-tree changes of these files (untracked files are deleted).
-    DiscardChanges { paths: Vec<String> },
+    /// Files whose working-tree changes are reverted (`revert`) and untracked files
+    /// that are deleted (`delete`).
+    DiscardChanges {
+        revert: Vec<String>,
+        delete: Vec<String>,
+    },
     /// One hunk of the working-tree changes of `path`; `lines` counts its added and
     /// deleted lines.
     DiscardHunk { path: String, lines: u32 },
@@ -48,16 +52,30 @@ pub struct CommandView {
     pub stdin_preview: Option<String>,
 }
 
+/// Which git command family a plan runs; decides which failures [`classify_error`]
+/// recognizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpKind {
+    /// `add`, `restore`, `rm --cached`, `clean` on paths.
+    Paths,
+    /// `apply` of a hunk patch.
+    Apply,
+    /// `commit`.
+    Commit,
+}
+
 /// A validated write operation, ready to preview and run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpPlan {
+    pub kind: OpKind,
     pub invocations: Vec<GitInvocation>,
     pub risky: Option<RiskyConsequence>,
 }
 
 impl OpPlan {
-    fn single(invocation: GitInvocation) -> OpPlan {
+    fn single(kind: OpKind, invocation: GitInvocation) -> OpPlan {
         OpPlan {
+            kind,
             invocations: vec![invocation],
             risky: None,
         }
@@ -105,7 +123,8 @@ fn invocation(args: &[&str], stdin: Option<Vec<u8>>) -> GitInvocation {
 ///
 /// A non-zero exit becomes [`GitError::Failed`] whose `stderr` holds git's stderr
 /// followed by its stdout (git prints some refusals, like "nothing to commit", on
-/// stdout); pass it to [`classify_error`]. Earlier invocations are not rolled back.
+/// stdout); pass it with `plan.kind` to [`classify_error`]. Earlier invocations are
+/// not rolled back.
 pub async fn execute(
     cli: &GitCli,
     cwd: &Path,
@@ -134,37 +153,53 @@ fn failure_text(out: &CommandOutput) -> String {
     }
 }
 
-/// Maps git's failure output (see [`execute`]) to an error kind the UI can act on,
-/// or `None` when it is not one of the known cases. Matches git's English messages.
-pub fn classify_error(output: &str) -> Option<ErrorKind> {
-    const IDENTITY: &[&str] = &["Please tell me who you are", "identity unknown"];
-    const EMPTY: &[&str] = &["Aborting commit due to empty commit message"];
-    const NOTHING: &[&str] = &[
-        "nothing to commit",
-        "no changes added to commit",
-        "nothing added to commit",
+/// Maps git's failure output (see [`execute`]) from a plan of `kind` to an error kind
+/// the UI can act on, or `None` when it is not one of the known cases. Only failures
+/// the plan's own command produces are recognized, so a commit hook that prints
+/// "patch failed" stays a plain failure. Matches git's English messages (`GitCli`
+/// runs git with `LC_MESSAGES=C`).
+pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
+    const COMMIT: &[(&[&str], ErrorKind)] = &[
+        (
+            &["Please tell me who you are", "identity unknown"],
+            ErrorKind::IdentityMissing,
+        ),
+        (
+            &["Aborting commit due to empty commit message"],
+            ErrorKind::EmptyMessage,
+        ),
+        (
+            &[
+                "nothing to commit",
+                "no changes added to commit",
+                "nothing added to commit",
+            ],
+            ErrorKind::NothingToCommit,
+        ),
     ];
-    const PATCH: &[&str] = &[
-        "patch does not apply",
-        "patch failed:",
-        "does not exist in index",
-        "does not match index",
-        "already exists in index",
-        "already exists in working directory",
-        "No valid patches in input",
-        "corrupt patch",
-        "is beyond a symbolic link",
-    ];
-    let has = |needles: &[&str]| needles.iter().any(|n| output.contains(n));
-    [
-        (IDENTITY, ErrorKind::IdentityMissing),
-        (EMPTY, ErrorKind::EmptyMessage),
-        (NOTHING, ErrorKind::NothingToCommit),
-        (PATCH, ErrorKind::PatchFailed),
-    ]
-    .into_iter()
-    .find(|(needles, _)| has(needles))
-    .map(|(_, kind)| kind)
+    const APPLY: &[(&[&str], ErrorKind)] = &[(
+        &[
+            "patch does not apply",
+            "patch failed:",
+            "does not exist in index",
+            "does not match index",
+            "already exists in index",
+            "already exists in working directory",
+            "No valid patches in input",
+            "corrupt patch",
+            "is beyond a symbolic link",
+        ],
+        ErrorKind::PatchFailed,
+    )];
+    let table: &[(&[&str], ErrorKind)] = match kind {
+        OpKind::Commit => COMMIT,
+        OpKind::Apply => APPLY,
+        OpKind::Paths => &[],
+    };
+    table
+        .iter()
+        .find(|(needles, _)| needles.iter().any(|n| output.contains(n)))
+        .map(|(_, kind)| *kind)
 }
 
 #[cfg(test)]

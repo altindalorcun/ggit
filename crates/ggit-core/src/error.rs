@@ -26,6 +26,8 @@ pub enum ErrorKind {
     /// The requested hunk cannot be turned into a patch: it no longer exists, or the
     /// file is binary, too large, a submodule, a type change or truncated in the diff.
     HunkUnavailable,
+    /// The path is an intent-to-add entry (`git add -N`); discarding it would empty it.
+    IntentToAdd,
     // Write operations, classified from git's output (`ops::classify_error`)
     /// git has no user name/email to commit with.
     IdentityMissing,

@@ -1,9 +1,9 @@
 //! Stage, unstage and discard: whole files and single hunks.
 
 use super::patch::{build_patch, FileHeader};
-use super::{invocation, OpPlan, RiskyConsequence};
+use super::{invocation, OpKind, OpPlan, RiskyConsequence};
 use crate::cli::GitInvocation;
-use crate::diff::worktree::{self, BlobMode, Side};
+use crate::diff::worktree::{self, BlobMode, Conversion, Side, Sides};
 use crate::diff::{complete_hunks, is_binary, raw_hunks, DiffSide, LineKind};
 use crate::paths::resolve_worktree_path;
 use crate::repo::{Repo, RepoError};
@@ -51,7 +51,10 @@ fn path_command(sub: &[&str], paths: &[String]) -> GitInvocation {
 /// `git add -- <paths>`: stages new, modified and deleted files alike.
 pub fn plan_stage(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<OpPlan, RepoError> {
     let paths = validated(repo, paths)?;
-    Ok(OpPlan::single(path_command(&["add"], &paths)))
+    Ok(OpPlan::single(
+        OpKind::Paths,
+        path_command(&["add"], &paths),
+    ))
 }
 
 /// `git restore --staged -- <paths>`; with an unborn HEAD (no commit to restore from),
@@ -66,7 +69,7 @@ pub fn plan_unstage(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<OpPlan, Re
     } else {
         &["restore", "--staged"]
     };
-    Ok(OpPlan::single(path_command(sub, &paths)))
+    Ok(OpPlan::single(OpKind::Paths, path_command(sub, &paths)))
 }
 
 /// Discards the working-tree changes of files (a Risky Action):
@@ -77,7 +80,8 @@ pub fn plan_unstage(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<OpPlan, Re
 /// Directories are rejected (`invalidPath`; a directory pathspec would discard every
 /// file under it), as are conflicted paths (`conflicted`), paths absent from both the
 /// index and the working tree (`pathNotChanged`) and intent-to-add entries (restoring
-/// one would empty the file). `risky` lists every path.
+/// one would empty the file, `intentToAdd`). `risky` lists the reverted and the
+/// deleted files.
 pub fn plan_discard(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<OpPlan, RepoError> {
     use gix::index::entry::{Flags, Stage};
     let paths = validated(repo, paths)?;
@@ -100,9 +104,7 @@ pub fn plan_discard(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<OpPlan, Re
         };
         match index.entry_by_path_and_stage(p.as_str().into(), Stage::Unconflicted) {
             Some(e) if e.flags.contains(Flags::INTENT_TO_ADD) => {
-                return Err(RepoError::Git(format!(
-                    "{p} is intent-to-add (git add -N); stage or unstage it first"
-                )));
+                return Err(RepoError::IntentToAdd(p.clone()));
             }
             Some(_) => tracked.push(p.clone()),
             None if on_disk => untracked.push(p.clone()),
@@ -117,9 +119,23 @@ pub fn plan_discard(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<OpPlan, Re
         invocations.push(path_command(&["clean", "-f", "-q"], &untracked));
     }
     Ok(OpPlan {
+        kind: OpKind::Paths,
         invocations,
-        risky: Some(RiskyConsequence::DiscardChanges { paths }),
+        risky: Some(RiskyConsequence::DiscardChanges {
+            revert: tracked,
+            delete: untracked,
+        }),
     })
+}
+
+/// What a hunk patch is applied to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    /// The index (`--cached`): the working-tree side must be in git form.
+    Index,
+    /// The working-tree file: its bytes must be exactly what git stores, or the
+    /// reverse-applied patch would not match the file.
+    Worktree,
 }
 
 /// The patch for hunk `hunk_index` of `path`'s `side` diff, and its number of
@@ -130,9 +146,23 @@ fn hunk_patch(
     path: &str,
     side: DiffSide,
     hunk_index: usize,
+    target: Target,
 ) -> Result<(Vec<u8>, u32), RepoError> {
     let unavailable = |why: &str| RepoError::HunkUnavailable(format!("{path}: {why}"));
-    let (old, new) = worktree::sides(repo, path, side)?;
+    let Sides {
+        old,
+        new,
+        conversion,
+    } = worktree::sides(repo, path, side)?;
+    match (&conversion, target) {
+        (Conversion::Identity, _) | (Conversion::Converted, Target::Index) => {}
+        (Conversion::Converted, Target::Worktree) => {
+            return Err(unavailable(
+                "git converts this file (line endings or other attributes); discard the whole file instead",
+            ));
+        }
+        (Conversion::Unavailable(why), _) => return Err(unavailable(why)),
+    }
     let content = |s: Side| -> Result<Option<(Vec<u8>, BlobMode)>, RepoError> {
         match s {
             Side::Absent => Ok(None),
@@ -188,28 +218,46 @@ pub fn plan_stage_hunk(
             "{path}: a staged hunk can only be unstaged"
         )));
     }
-    let (patch, _) = hunk_patch(repo, path, side, hunk_index)?;
-    Ok(OpPlan::single(invocation(
-        &["apply", "--cached", "--whitespace=nowarn", "-"],
-        Some(patch),
-    )))
+    let (patch, _) = hunk_patch(repo, path, side, hunk_index, Target::Index)?;
+    Ok(OpPlan::single(
+        OpKind::Apply,
+        invocation(
+            &["apply", "--cached", "--whitespace=nowarn", "-"],
+            Some(patch),
+        ),
+    ))
 }
 
 /// Unstages one hunk of the `Staged` diff (HEAD -> index):
 /// `git apply --cached --reverse --whitespace=nowarn -`.
 pub fn plan_unstage_hunk(repo: &Repo, path: &str, hunk_index: usize) -> Result<OpPlan, RepoError> {
-    let (patch, _) = hunk_patch(repo, path, DiffSide::Staged, hunk_index)?;
-    Ok(OpPlan::single(invocation(
-        &["apply", "--cached", "--reverse", "--whitespace=nowarn", "-"],
-        Some(patch),
-    )))
+    let (patch, _) = hunk_patch(repo, path, DiffSide::Staged, hunk_index, Target::Index)?;
+    Ok(OpPlan::single(
+        OpKind::Apply,
+        invocation(
+            &["apply", "--cached", "--reverse", "--whitespace=nowarn", "-"],
+            Some(patch),
+        ),
+    ))
 }
 
 /// Discards one hunk of the `Unstaged` diff from the working tree (a Risky Action):
-/// `git apply --reverse --whitespace=nowarn -`.
+/// `git apply --reverse --whitespace=nowarn -`. Unavailable (`hunkUnavailable`) when
+/// git converts the file (autocrlf, `text`/`eol`, filters), since the patch is in git
+/// form; an intent-to-add file is `intentToAdd`.
 pub fn plan_discard_hunk(repo: &Repo, path: &str, hunk_index: usize) -> Result<OpPlan, RepoError> {
-    let (patch, lines) = hunk_patch(repo, path, DiffSide::Unstaged, hunk_index)?;
+    use gix::index::entry::{Flags, Stage};
+    resolve_worktree_path(Path::new(&repo.id()), path)?;
+    let index = repo.gix().index_or_empty().map_err(|e| git_err(&e))?;
+    if index
+        .entry_by_path_and_stage(path.into(), Stage::Unconflicted)
+        .is_some_and(|e| e.flags.contains(Flags::INTENT_TO_ADD))
+    {
+        return Err(RepoError::IntentToAdd(path.to_string()));
+    }
+    let (patch, lines) = hunk_patch(repo, path, DiffSide::Unstaged, hunk_index, Target::Worktree)?;
     Ok(OpPlan {
+        kind: OpKind::Apply,
         invocations: vec![invocation(
             &["apply", "--reverse", "--whitespace=nowarn", "-"],
             Some(patch),

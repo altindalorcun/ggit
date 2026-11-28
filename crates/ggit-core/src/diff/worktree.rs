@@ -177,9 +177,93 @@ fn worktree_side(root: &Path, path: &str, exec_bit: bool) -> Result<Side, RepoEr
     ))
 }
 
+/// How the new side of [`Sides`] relates to the working-tree file it was read from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Conversion {
+    /// No working-tree file is involved, or git stores the file's bytes unchanged.
+    Identity,
+    /// The new side holds git's form of the file (line endings, `ident`, encoding),
+    /// which differs from the bytes on disk.
+    Converted,
+    /// The git form could not be computed (an external filter driver, a failed
+    /// conversion); the new side holds the raw file bytes.
+    Unavailable(String),
+}
+
+/// The two sides of a working-copy diff; a working-tree side is in git form when
+/// possible (see `conversion`).
+pub(crate) struct Sides {
+    pub old: Side,
+    pub new: Side,
+    pub conversion: Conversion,
+}
+
+/// What `git add` would store for the working-tree `raw` bytes of `path`: line-ending
+/// (`core.autocrlf`, `text`/`eol`), `ident` and `working-tree-encoding` conversion
+/// through gix's filter pipeline. External `filter.<name>.clean`/`process` drivers are
+/// never run here; a path that needs one is an error.
+fn to_git_form(g: &gix::Repository, path: &str, raw: &[u8]) -> Result<Vec<u8>, String> {
+    use gix::attrs::StateRef;
+    use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
+    use gix::worktree::stack::state::attributes::Source;
+    let s = |e: &dyn std::fmt::Display| e.to_string();
+    let (mut pipeline, index) = g.filter_pipeline(None).map_err(|e| s(&e))?;
+    let drivers = gix::filter::Pipeline::options(g)
+        .map_err(|e| s(&e))?
+        .drivers;
+    if drivers
+        .iter()
+        .any(|d| d.clean.is_some() || d.process.is_some())
+    {
+        let mut stack = g
+            .attributes_only(&index, Source::WorktreeThenIdMapping)
+            .map_err(|e| s(&e))?;
+        let mut attrs = stack.selected_attribute_matches(["filter"]);
+        stack
+            .at_path(path, None)
+            .map_err(|e| s(&e))?
+            .matching_attributes(&mut attrs);
+        for m in attrs.iter_selected() {
+            if let StateRef::Value(name) = m.assignment.state {
+                let runs = drivers.iter().any(|d| {
+                    d.name == name.as_bstr() && (d.clean.is_some() || d.process.is_some())
+                });
+                if runs {
+                    return Err(format!(
+                        "{path} uses the external filter driver {}",
+                        name.as_bstr()
+                    ));
+                }
+            }
+        }
+    }
+    let converted = match pipeline
+        .convert_to_git(raw, Path::new(path), &index)
+        .map_err(|e| s(&e))?
+    {
+        ToGitOutcome::Unchanged(_) => Ok(raw.to_vec()),
+        ToGitOutcome::Buffer(b) => Ok(b.to_vec()),
+        ToGitOutcome::Process(_) => Err(format!("{path} needs an external filter driver")),
+    };
+    converted
+}
+
+/// Replaces a regular working-tree file's bytes with their git form.
+fn convert_worktree_side(g: &gix::Repository, path: &str, side: Side) -> (Side, Conversion) {
+    match side {
+        // Symlinks are stored as their target text, never filtered.
+        Side::Bytes(raw, mode) if mode != BlobMode::Symlink => match to_git_form(g, path, &raw) {
+            Ok(converted) if converted == raw => (Side::Bytes(raw, mode), Conversion::Identity),
+            Ok(converted) => (Side::Bytes(converted, mode), Conversion::Converted),
+            Err(why) => (Side::Bytes(raw, mode), Conversion::Unavailable(why)),
+        },
+        other => (other, Conversion::Identity),
+    }
+}
+
 /// The old and new side of `path` for `side`, after the same validation as
 /// [`worktree_diff`] (bare repo, invalid path, conflict, path absent on its sides).
-pub(crate) fn sides(repo: &Repo, path: &str, side: DiffSide) -> Result<(Side, Side), RepoError> {
+pub(crate) fn sides(repo: &Repo, path: &str, side: DiffSide) -> Result<Sides, RepoError> {
     let g = repo.gix();
     if g.is_bare() {
         return Err(RepoError::Bare(repo.id()));
@@ -214,22 +298,33 @@ pub(crate) fn sides(repo: &Repo, path: &str, side: DiffSide) -> Result<(Side, Si
     if missing {
         return Err(RepoError::PathNotChanged(path.to_string()));
     }
-    Ok((old, new))
+    let (new, conversion) = match side {
+        DiffSide::Staged => (new, Conversion::Identity),
+        DiffSide::Unstaged | DiffSide::Untracked => convert_worktree_side(&g, path, new),
+    };
+    Ok(Sides {
+        old,
+        new,
+        conversion,
+    })
 }
 
 /// Diff of one file's working-copy state, with the same shape and limits as a commit
 /// file diff (8 MiB, 1.5 s, 5,000 lines, binary sniff, intra-line highlights).
 ///
-/// `path` is repo-relative. Content is compared as **raw bytes**: no filters,
-/// autocrlf or textconv are applied, so the sides match what `git apply` sees in the
-/// index. A symlink in the working tree diffs as its target path; a gitlink
+/// `path` is repo-relative. Content is compared as git stores it: index and HEAD
+/// blobs as they are, and a working-tree file converted to its git form (autocrlf,
+/// `text`/`eol`, `ident`, `working-tree-encoding`), like `git diff`. When that is not
+/// possible (an external filter driver, which is never run here, or a failed
+/// conversion) the raw file bytes are diffed. No textconv is applied. A symlink in the working tree diffs as its target path; a gitlink
 /// (submodule) yields `submodule: true` and no hunks. A file deleted in the working
 /// tree diffs as all lines deleted. A path with no content on either side fails with
 /// `RepoError::PathNotChanged`, one with unmerged index stages with
 /// `RepoError::Conflicted`, and one that is not a plain repo-relative path (or has a
 /// symlinked parent directory) with `RepoError::InvalidPath`.
 pub fn worktree_diff(repo: &Repo, path: &str, side: DiffSide) -> Result<FileDiff, RepoError> {
-    let (old, new) = sides(repo, path, side)?;
+    // A conversion failure falls back to the raw bytes, still a faithful view of the file.
+    let Sides { old, new, .. } = sides(repo, path, side)?;
     let path = path.to_string();
     match (old, new) {
         (Side::Gitlink, _) | (_, Side::Gitlink) => Ok(FileDiff {

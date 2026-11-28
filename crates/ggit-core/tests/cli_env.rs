@@ -286,3 +286,12 @@ async fn stderr_is_truncated_independently() {
     assert_eq!(entries[0].stderr.len(), MAX_LOGGED_BYTES);
     assert!(!entries[0].stdout_truncated);
 }
+
+#[tokio::test]
+async fn children_get_english_messages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = script(tmp.path(), "git", "echo \"LC_MESSAGES=$LC_MESSAGES\"");
+    let git = GitCli::with_path(fake, Arc::new(VecSink::default()));
+    let out = git.run(tmp.path(), &["x"]).await.unwrap();
+    assert_eq!(out.stdout.trim(), "LC_MESSAGES=C");
+}

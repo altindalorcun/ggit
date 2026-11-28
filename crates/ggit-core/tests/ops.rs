@@ -7,7 +7,7 @@ use ggit_core::diff::{worktree_diff, DiffSide};
 use ggit_core::error::{ErrorKind, GitError};
 use ggit_core::ops::{
     classify_error, execute, plan_commit, plan_discard, plan_discard_hunk, plan_stage,
-    plan_stage_hunk, plan_unstage, plan_unstage_hunk, OpPlan, RiskyConsequence,
+    plan_stage_hunk, plan_unstage, plan_unstage_hunk, OpKind, OpPlan, RiskyConsequence,
 };
 use ggit_core::repo::{open, RepoError};
 use ggit_core::testing::TestRepo;
@@ -680,7 +680,12 @@ async fn stale_hunk_plan_fails_as_patch_failed() {
     write(&t, "a.txt", "other\n");
     t.git(&["add", "a.txt"]);
     let out = failed_output(run(&t, &plan).await.unwrap_err());
-    assert_eq!(classify_error(&out), Some(ErrorKind::PatchFailed), "{out}");
+    assert_eq!(plan.kind, OpKind::Apply);
+    assert_eq!(
+        classify_error(plan.kind, &out),
+        Some(ErrorKind::PatchFailed),
+        "{out}"
+    );
     assert_eq!(index_blob(&t, "a.txt"), b"other\n");
 }
 
@@ -734,7 +739,12 @@ async fn discard_restores_tracked_and_cleans_untracked() {
     assert_eq!(
         plan.risky,
         Some(RiskyConsequence::DiscardChanges {
-            paths: paths.iter().map(|p| p.to_string()).collect()
+            revert: vec![
+                "a.txt".into(),
+                "deleted.txt".into(),
+                "staged-new.txt".into()
+            ],
+            delete: vec!["nested/u.txt".into(), "-dash.txt".into()],
         })
     );
     run(&t, &plan).await.unwrap();
@@ -824,7 +834,12 @@ async fn discard_rejects_directories_unknown_and_intent_to_add_paths() {
         Err(RepoError::PathNotChanged(_))
     ));
     // `git restore --worktree` would empty an intent-to-add file.
-    assert!(plan_discard(&repo, &["ita.txt"]).is_err());
+    let err = plan_discard(&repo, &["ita.txt"]).unwrap_err();
+    assert!(matches!(err, RepoError::IntentToAdd(_)), "{err:?}");
+    assert_eq!(err.kind(), ErrorKind::IntentToAdd);
+    assert_eq!(serde_json::to_value(&err).unwrap()["kind"], "intentToAdd");
+    let err = plan_discard_hunk(&repo, "ita.txt", 0).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::IntentToAdd);
     assert_eq!(worktree(&t, "ita.txt"), b"precious\n");
 }
 
@@ -911,7 +926,13 @@ async fn commit_with_multiline_unicode_message() {
     let plan = plan_commit(message, false).unwrap();
     assert_eq!(
         args(&plan),
-        vec![vec!["commit", "--cleanup=strip", "--file=-"]]
+        vec![vec![
+            "-c",
+            "i18n.commitEncoding=UTF-8",
+            "commit",
+            "--cleanup=whitespace",
+            "--file=-"
+        ]]
     );
     assert_eq!(
         plan.invocations[0].stdin.as_deref(),
@@ -933,7 +954,14 @@ async fn amend_keeps_the_tree_and_replaces_the_message() {
     let plan = plan_commit("Second, reworded", true).unwrap();
     assert_eq!(
         args(&plan),
-        vec![vec!["commit", "--cleanup=strip", "--file=-", "--amend"]]
+        vec![vec![
+            "-c",
+            "i18n.commitEncoding=UTF-8",
+            "commit",
+            "--cleanup=whitespace",
+            "--file=-",
+            "--amend"
+        ]]
     );
     run(&t, &plan).await.unwrap();
     assert_ne!(t.git(&["rev-parse", "HEAD"]), parent);
@@ -964,7 +992,7 @@ async fn missing_identity_is_identity_missing() {
             .unwrap_err(),
     );
     assert_eq!(
-        classify_error(&out),
+        classify_error(OpKind::Commit, &out),
         Some(ErrorKind::IdentityMissing),
         "{out}"
     );
@@ -980,7 +1008,7 @@ async fn nothing_staged_is_nothing_to_commit() {
             .unwrap_err(),
     );
     assert_eq!(
-        classify_error(&clean),
+        classify_error(OpKind::Commit, &clean),
         Some(ErrorKind::NothingToCommit),
         "{clean}"
     );
@@ -991,7 +1019,7 @@ async fn nothing_staged_is_nothing_to_commit() {
             .unwrap_err(),
     );
     assert_eq!(
-        classify_error(&unstaged),
+        classify_error(OpKind::Commit, &unstaged),
         Some(ErrorKind::NothingToCommit),
         "{unstaged}"
     );
@@ -1003,25 +1031,53 @@ async fn nothing_staged_is_nothing_to_commit() {
             .unwrap_err(),
     );
     assert_eq!(
-        classify_error(&untracked),
+        classify_error(OpKind::Commit, &untracked),
         Some(ErrorKind::NothingToCommit),
         "{untracked}"
     );
 }
 
 #[tokio::test]
-async fn comment_only_message_is_empty_message_from_git() {
+async fn hash_lines_survive_in_the_commit_message() {
     let t = test_repo();
     t.commit("a.txt", "a\n", "base");
     write(&t, "a.txt", "b\n");
     t.git(&["add", "a.txt"]);
-    // Passes our trim check, but --cleanup=strip leaves nothing.
-    let out = failed_output(
-        run(&t, &plan_commit("# just a comment", false).unwrap())
-            .await
-            .unwrap_err(),
+    let message = "#123 fix login\n\n# not a comment either";
+    run(&t, &plan_commit(message, false).unwrap())
+        .await
+        .unwrap();
+    let body = git_raw(&t, &["log", "-1", "--format=%B"]);
+    assert_eq!(String::from_utf8(body).unwrap(), format!("{message}\n\n"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn rejecting_commit_msg_hook_is_failed_with_its_text() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = test_repo();
+    t.commit("a.txt", "a\n", "base");
+    write(&t, "a.txt", "b\n");
+    t.git(&["add", "a.txt"]);
+    let hook = t.path().join(".git/hooks/commit-msg");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    // Mentions phrases the classifier knows, to prove they are not misread.
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\necho 'commit-msg: subject needs a ticket (patch failed: policy)' >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let plan = plan_commit("no ticket", false).unwrap();
+    let err = run(&t, &plan).await.unwrap_err();
+    assert!(
+        matches!(err, GitError::Failed { exit_code: 1, .. }),
+        "{err:?}"
     );
-    assert_eq!(classify_error(&out), Some(ErrorKind::EmptyMessage), "{out}");
+    let out = failed_output(err);
+    assert!(out.contains("commit-msg: subject needs a ticket"), "{out}");
+    assert_eq!(classify_error(plan.kind, &out), None, "{out}");
+    assert_eq!(t.git(&["rev-list", "--count", "HEAD"]), "1");
 }
 
 // ---- classify_error / execute / view ---------------------------------------------
@@ -1029,45 +1085,52 @@ async fn comment_only_message_is_empty_message_from_git() {
 /// Real git 2.54 output, captured from the runs above.
 #[test]
 fn classify_error_table() {
-    let cases: &[(&str, Option<ErrorKind>)] = &[
+    use OpKind::{Apply, Commit, Paths};
+    let cases: &[(OpKind, &str, Option<ErrorKind>)] = &[
         (
-            "Author identity unknown\n\n*** Please tell me who you are.\n\nRun\n\n  git config --global user.email \"you@example.com\"\n  git config --global user.name \"Your Name\"\n\nto set your account's default identity.\nOmit --global to set the identity only in this repository.\n\nfatal: no email was given and auto-detection is disabled\n",
+            Commit, "Author identity unknown\n\n*** Please tell me who you are.\n\nRun\n\n  git config --global user.email \"you@example.com\"\n  git config --global user.name \"Your Name\"\n\nto set your account's default identity.\nOmit --global to set the identity only in this repository.\n\nfatal: no email was given and auto-detection is disabled\n",
             Some(ErrorKind::IdentityMissing),
         ),
         (
-            "On branch main\nnothing to commit, working tree clean\n",
+            Commit, "On branch main\nnothing to commit, working tree clean\n",
             Some(ErrorKind::NothingToCommit),
         ),
         (
-            "On branch main\nChanges not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n\tmodified:   a.txt\n\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\n",
+            Commit, "On branch main\nChanges not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n\tmodified:   a.txt\n\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\n",
             Some(ErrorKind::NothingToCommit),
         ),
         (
-            "On branch main\nUntracked files:\n\tu.txt\n\nnothing added to commit but untracked files present (use \"git add\" to track)\n",
+            Commit, "On branch main\nUntracked files:\n\tu.txt\n\nnothing added to commit but untracked files present (use \"git add\" to track)\n",
             Some(ErrorKind::NothingToCommit),
         ),
         (
-            "Aborting commit due to empty commit message.\n",
+            Commit, "Aborting commit due to empty commit message.\n",
             Some(ErrorKind::EmptyMessage),
         ),
         (
-            "error: patch failed: a.txt:1\nerror: a.txt: patch does not apply\n",
+            Apply, "error: patch failed: a.txt:1\nerror: a.txt: patch does not apply\n",
             Some(ErrorKind::PatchFailed),
         ),
         (
-            "error: nope.txt: does not exist in index\n",
+            Apply, "error: nope.txt: does not exist in index\n",
             Some(ErrorKind::PatchFailed),
         ),
         (
-            "error: No valid patches in input (allow with \"--allow-empty\")\n",
+            Apply, "error: No valid patches in input (allow with \"--allow-empty\")\n",
             Some(ErrorKind::PatchFailed),
         ),
-        ("fatal: You have nothing to amend.\n", None),
-        ("error: pre-commit hook rejected the commit\n", None),
-        ("", None),
+        (Commit, "fatal: You have nothing to amend.\n", None),
+        (Commit, "error: pre-commit hook rejected the commit\n", None),
+        (Commit, "", None),
+        // Each kind only means something for the plan that can produce it.
+        (Commit, "error: patch failed: a.txt:1\n", None),
+        (Apply, "nothing to commit, working tree clean\n", None),
+        (Apply, "*** Please tell me who you are.\n", None),
+        (Paths, "error: patch failed: a.txt:1\n", None),
+        (Paths, "nothing to commit\n", None),
     ];
-    for (stderr, kind) in cases {
-        assert_eq!(classify_error(stderr), *kind, "{stderr:?}");
+    for (op, stderr, kind) in cases {
+        assert_eq!(classify_error(*op, stderr), *kind, "{op:?} {stderr:?}");
     }
 }
 
@@ -1093,6 +1156,7 @@ async fn execute_runs_in_order_and_stops_at_the_first_failure() {
         stdin: None,
     };
     let plan = OpPlan {
+        kind: OpKind::Paths,
         invocations: vec![
             inv(&["rev-parse", "HEAD"]),
             inv(&["rev-parse", "--verify", "-q", "no-such-ref"]),
@@ -1116,6 +1180,7 @@ async fn execute_runs_in_order_and_stops_at_the_first_failure() {
     assert_eq!(t.git(&["tag", "--list"]), "");
 
     let ok = OpPlan {
+        kind: OpKind::Paths,
         invocations: vec![
             inv(&["rev-parse", "HEAD"]),
             inv(&["rev-parse", "HEAD^{tree}"]),
@@ -1160,12 +1225,13 @@ fn view_shows_args_and_a_bounded_stdin_preview() {
         serde_json::json!({"kind": "discardHunk", "path": "a", "lines": 3})
     );
     let risky = serde_json::to_value(RiskyConsequence::DiscardChanges {
-        paths: vec!["a".into()],
+        revert: vec!["a".into()],
+        delete: vec!["u".into()],
     })
     .unwrap();
     assert_eq!(
         risky,
-        serde_json::json!({"kind": "discardChanges", "paths": ["a"]})
+        serde_json::json!({"kind": "discardChanges", "revert": ["a"], "delete": ["u"]})
     );
 }
 
@@ -1217,7 +1283,108 @@ fn duplicate_paths_are_listed_once() {
     assert_eq!(
         plan.risky,
         Some(RiskyConsequence::DiscardChanges {
-            paths: vec!["a.txt".into()]
+            revert: vec!["a.txt".into()],
+            delete: vec![],
         })
     );
+}
+
+// ---- line-ending conversion and filters --------------------------------------------
+
+/// Commits `numbered`-style LF content as `a.txt`, runs `configure`, then writes the
+/// CRLF working-tree copy with line 15 edited (what a checkout under CRLF conversion
+/// plus a one-line edit looks like).
+fn crlf_worktree(configure: &dyn Fn(&TestRepo)) -> TestRepo {
+    let t = test_repo();
+    let (base, _) = three_hunks("\n");
+    write(&t, "a.txt", &base);
+    t.git(&["add", "a.txt"]);
+    t.git(&["commit", "-q", "-m", "base"]);
+    configure(&t);
+    write(&t, "a.txt", with_edits("\r\n", &[15]));
+    t
+}
+
+async fn stage_hunk_stores_git_form(t: TestRepo) {
+    let repo = open(t.path()).unwrap();
+    let shown = worktree_diff(&repo, "a.txt", DiffSide::Unstaged).unwrap();
+    assert_eq!(shown.hunks.len(), 1, "a one-line change, not a rewrite");
+    assert_eq!(
+        git_hunk_headers(&t, false, "a.txt"),
+        vec![shown.hunks[0].header.clone()]
+    );
+    let plan = plan_stage_hunk(&repo, "a.txt", DiffSide::Unstaged, 0).unwrap();
+    assert_eq!(plan.kind, OpKind::Apply);
+    assert!(!plan.invocations[0].stdin.as_ref().unwrap().contains(&b'\r'));
+    run(&t, &plan).await.unwrap();
+    assert_eq!(index_blob(&t, "a.txt"), with_edits("\n", &[15]));
+    assert_eq!(
+        git_hunk_headers(&t, true, "a.txt"),
+        vec![shown.hunks[0].header.clone()]
+    );
+    assert!(git_hunk_headers(&t, false, "a.txt").is_empty());
+}
+
+#[tokio::test]
+async fn stage_hunk_under_autocrlf_stores_lf() {
+    let t = crlf_worktree(&|t| {
+        t.git(&["config", "core.autocrlf", "true"]);
+    });
+    stage_hunk_stores_git_form(t).await;
+}
+
+#[tokio::test]
+async fn stage_hunk_under_eol_crlf_attribute_stores_lf() {
+    let t = crlf_worktree(&|t| {
+        t.commit(".gitattributes", "*.txt text eol=crlf\n", "attributes");
+    });
+    stage_hunk_stores_git_form(t).await;
+}
+
+#[tokio::test]
+async fn discard_hunk_needing_conversion_is_unavailable() {
+    let t = crlf_worktree(&|t| {
+        t.git(&["config", "core.autocrlf", "true"]);
+    });
+    let repo = open(t.path()).unwrap();
+    let err = plan_discard_hunk(&repo, "a.txt", 0).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::HunkUnavailable, "{err}");
+    // The whole file can still be discarded.
+    assert!(plan_discard(&repo, &["a.txt"]).is_ok());
+}
+
+#[tokio::test]
+async fn clean_filter_driver_makes_hunks_unavailable_without_running_it() {
+    let t = test_repo();
+    // With `text`, gix would read the driver's output to the end (so it would really run).
+    t.commit(
+        ".gitattributes",
+        "*.dat filter=mark text eol=lf\n",
+        "attributes",
+    );
+    t.commit("f.dat", "a\nb\n", "base");
+    t.git(&["config", "filter.mark.clean", "touch filter-ran; cat"]);
+    write(&t, "f.dat", "a\nB\n");
+    let repo = open(t.path()).unwrap();
+    for result in [
+        plan_stage_hunk(&repo, "f.dat", DiffSide::Unstaged, 0),
+        plan_discard_hunk(&repo, "f.dat", 0),
+    ] {
+        let err = result.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::HunkUnavailable, "{err}");
+    }
+    // The view falls back to raw bytes.
+    let shown = worktree_diff(&repo, "f.dat", DiffSide::Unstaged).unwrap();
+    assert_eq!(shown.hunks.len(), 1);
+    assert!(!t.path().join("filter-ran").exists());
+}
+
+#[test]
+fn plans_carry_their_kind() {
+    let t = test_repo();
+    t.commit("a.txt", "a\n", "base");
+    let repo = open(t.path()).unwrap();
+    assert_eq!(plan_stage(&repo, &["a.txt"]).unwrap().kind, OpKind::Paths);
+    assert_eq!(plan_unstage(&repo, &["a.txt"]).unwrap().kind, OpKind::Paths);
+    assert_eq!(plan_commit("m", false).unwrap().kind, OpKind::Commit);
 }

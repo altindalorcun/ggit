@@ -59,6 +59,29 @@ pub struct GitInvocation {
     pub stdin: Option<Vec<u8>>,
 }
 
+/// Locale changes for a git child: variables to set and variables to remove.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LocaleEnv {
+    pub set: Vec<(&'static str, OsString)>,
+    pub remove: Vec<&'static str>,
+}
+
+/// English messages (`LC_MESSAGES=C`, which `ops::classify_error` relies on) while
+/// keeping the user's character handling. `LC_ALL` would override `LC_MESSAGES`, so
+/// its value moves to `LC_CTYPE` and it is removed. `LANGUAGE` needs no change:
+/// gettext ignores it when the message locale is `C`.
+pub(crate) fn locale_overrides(lc_all: Option<&OsStr>) -> LocaleEnv {
+    let mut env = LocaleEnv {
+        set: vec![("LC_MESSAGES", OsString::from("C"))],
+        remove: Vec::new(),
+    };
+    if let Some(lc_all) = lc_all {
+        env.set.push(("LC_CTYPE", lc_all.to_os_string()));
+        env.remove.push("LC_ALL");
+    }
+    env
+}
+
 pub struct GitCli {
     git: PathBuf,
     /// `PATH` given to children (so hooks and credential helpers resolve); `None` inherits.
@@ -208,6 +231,13 @@ impl GitCli {
         if let Some(path) = &self.path_env {
             cmd.env("PATH", path);
         }
+        let locale = locale_overrides(std::env::var_os("LC_ALL").as_deref());
+        for key in locale.remove {
+            cmd.env_remove(key);
+        }
+        for (key, value) in locale.set {
+            cmd.env(key, value);
+        }
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
                                          // TODO(windows): job object, so a timeout also kills hooks and helpers.
@@ -303,4 +333,29 @@ fn spawn_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
         }
     });
     (buf, task)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locale_without_lc_all_only_sets_messages() {
+        let env = locale_overrides(None);
+        assert_eq!(env.set, vec![("LC_MESSAGES", OsString::from("C"))]);
+        assert!(env.remove.is_empty());
+    }
+
+    #[test]
+    fn lc_all_becomes_lc_ctype_and_is_removed() {
+        let env = locale_overrides(Some(OsStr::new("tr_TR.UTF-8")));
+        assert_eq!(
+            env.set,
+            vec![
+                ("LC_MESSAGES", OsString::from("C")),
+                ("LC_CTYPE", OsString::from("tr_TR.UTF-8")),
+            ]
+        );
+        assert_eq!(env.remove, vec!["LC_ALL"]);
+    }
 }

@@ -23,6 +23,7 @@ const ERROR_KINDS: Record<ErrorKind, true> = {
   emptyMessage: true,
   hunkUnavailable: true,
   identityMissing: true,
+  intentToAdd: true,
   nothingToCommit: true,
   patchFailed: true,
   gitNotFound: true,

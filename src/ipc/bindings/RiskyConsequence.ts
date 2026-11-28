@@ -3,4 +3,4 @@
 /**
  * What a destructive plan loses, for the Risky Action dialog.
  */
-export type RiskyConsequence = { "kind": "discardChanges", paths: Array<string>, } | { "kind": "discardHunk", path: string, lines: number, };
+export type RiskyConsequence = { "kind": "discardChanges", revert: Array<string>, delete: Array<string>, } | { "kind": "discardHunk", path: string, lines: number, };
