@@ -1,0 +1,14 @@
+{
+  "name": "ggit-brand-tools",
+  "private": true,
+  "type": "module",
+  "description": "Regenerates ggit brand SVGs and PNG exports.",
+  "scripts": {
+    "build": "python3 build.py",
+    "export": "node export.mjs",
+    "all": "python3 build.py && node export.mjs"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2"
+  }
+}

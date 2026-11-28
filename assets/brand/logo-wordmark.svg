@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-5 -25.5 171 98.5" role="img" aria-labelledby="title desc">
+<title id="title">ggit wordmark (for light backgrounds)</title>
+<desc id="desc">Custom-drawn geometric lowercase wordmark 'ggit'; the dot of the i is the gold commit.</desc>
+<g id="wordmark"><circle cx="24" cy="24" r="19" fill="none" stroke="#1D1D1F" stroke-width="10"/><path d="M43 5V54A14 14 0 0 1 29 68H13.55" fill="none" stroke="#1D1D1F" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><circle cx="80" cy="24" r="19" fill="none" stroke="#1D1D1F" stroke-width="10"/><path d="M99 5V54A14 14 0 0 1 85 68H69.55" fill="none" stroke="#1D1D1F" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><path d="M120 5V43" fill="none" stroke="#1D1D1F" stroke-width="10" stroke-linecap="round"/><circle id="tittle" cx="120" cy="-17.5" r="8" fill="#B3822A"/><path d="M143 -15V31A12 12 0 0 0 155 43H161" fill="none" stroke="#1D1D1F" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/><path d="M137 5H161" fill="none" stroke="#1D1D1F" stroke-width="10" stroke-linecap="round"/></g>
+</svg>
