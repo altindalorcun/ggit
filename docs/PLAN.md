@@ -18,7 +18,7 @@ Environment notes for every agent:
 |---|-------|----------|------|
 | 0 | Foundation | Workspace, Tauri app boots, design tokens + primitives, i18n, app shell, git CLI runner + Command Log | [phase-0-foundation.md](./plans/phase-0-foundation.md) |
 | 1 | Open repo & graph | Welcome Screen, open repo, Repository Tabs, gitoxide log walk, lane layout, virtualized graph, sidebar refs, commit detail + diff, perf benchmark | [phase-1-open-repo-and-graph.md](./plans/phase-1-open-repo-and-graph.md) |
-| 2 | Working copy | Login-shell PATH resolution for GUI launches (macOS Finder/Dock) before the first write, status via gitoxide, fs watcher, stage/unstage file & hunk, discard, commit/amend, Command Preview, Command Log entries tagged by repo + stdout truncation | — |
+| 2 | Working copy | Login-shell PATH resolution for GUI launches (macOS Finder/Dock) before the first write, status via gitoxide, fs watcher, stage/unstage file & hunk, discard, commit/amend, Command Preview, Command Log entries tagged by repo + stdout truncation | [phase-2-working-copy.md](./plans/phase-2-working-copy.md) |
 | 3 | Branches, tags, stash, merge | Branch CRUD/checkout, tags, stash, merge, Risky Action dialogs, Action tooltips, ⌘K palette | — |
 | 4 | Remotes | Clone, init, fetch/pull/push, askpass prompt, divergence dialog, progress streaming | — |
 | 5 | Conflicts | Conflict detection, ours/theirs per file & hunk, result editor, mergetool, continue/abort | — |
@@ -29,3 +29,6 @@ Environment notes for every agent:
 <!-- Newest last. One line per verified task: date · phase.task · result · commit -->
 - 2026-11-28 · setup · grilling complete, SPEC + ADR-0001/0002 + GLOSSARY written, Rust 1.100 installed, git repo initialised
 - 2026-11-28 · phase 0 · all 5 tasks + final review fix wave complete; 88 TS tests + Rust suites green; release build renders under CSP (verified via AX tree) · main @ phase-0-foundation
+- 2026-11-28 · phase 1 · 8 tasks + final review fix wave complete; 212 TS tests + Rust suites green; graph first page 326 ms on 100k commits (docs/perf.md) · main @ phase-1-open-repo-and-graph
+  - Pending human check (screen was locked): release-app time-to-first-rows, copy-SHA in WKWebView, native AX dump → docs/manual-checks.md (Phase 2.10)
+  - Rulings taken: dangling refs skipped (not fatal); diff caps 8 MiB/side + 1.5 s Myers deadline + 5,000 lines + 2,000-char highlight cap; tab repoId null until restored, restore merges by tab id and drops tabs whose canonical path drifted; unloaded selection resolved via findCommitRow; graph pages GC after 45 s; lanes ≥ 12 clamped with edge fade; large-commit file list virtualization + selection debounce deferred to Phase 2
