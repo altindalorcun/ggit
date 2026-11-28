@@ -7,11 +7,12 @@ export function summaryFor(path: string): RepoSummary {
       .split(/[\\/]+/)
       .filter(Boolean)
       .pop() ?? path;
-  return {
+  const summary: RepoSummary = {
     id: path,
     name,
     path,
     isBare: false,
     head: { kind: "detached", target: "abc" },
-  } as RepoSummary;
+  };
+  return summary;
 }

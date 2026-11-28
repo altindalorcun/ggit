@@ -5,7 +5,7 @@ import { summaryFor } from "../../test/summary";
 import { initI18n } from "../../i18n";
 import { useRecentRepos } from "./recent";
 import { restoreTabs } from "./restore";
-import { useOpenRepository } from "./useOpenRepository";
+import { closeRepositoryTab, useOpenRepository } from "./useOpenRepository";
 
 const repo = vi.hoisted(() => ({
   openRepository: vi.fn(),
@@ -46,6 +46,19 @@ describe("useOpenRepository", () => {
     expect(useTabs.getState().tabs.map((t) => t.path)).toEqual(["/w/proj"]);
     expect(useTabs.getState().tabs[0].repoId).toBe("/w/proj");
     expect(useRecentRepos.getState().items[0].path).toBe("/w/proj");
+  });
+
+  it("ignores a second open while the picker is already showing", async () => {
+    let resolvePick!: (v: string | null) => void;
+    repo.pickDirectory.mockImplementation(
+      () => new Promise<string | null>((r) => (resolvePick = r)),
+    );
+    const { result } = renderHook(() => useOpenRepository());
+    const first = result.current();
+    const second = result.current();
+    resolvePick(null);
+    await Promise.all([first, second]);
+    expect(repo.pickDirectory).toHaveBeenCalledTimes(1);
   });
 
   it("opens an explicit path without the picker", async () => {
@@ -89,10 +102,10 @@ describe("restoreTabs", () => {
   it("drops missing repos, keeps the active tab, and toasts once", async () => {
     useTabs.setState({
       tabs: [
-        { id: "tab:/r/a", repoId: "/r/a", path: "/r/a", name: "a" },
-        { id: "tab:/r/gone", repoId: "/r/gone", path: "/r/gone", name: "gone" },
-        { id: "tab:/r/b", repoId: "/r/b", path: "/r/b", name: "b" },
-        { id: "tab:/r/gone2", repoId: "/r/gone2", path: "/r/gone2", name: "gone2" },
+        { id: "tab:/r/a", repoId: null, path: "/r/a", name: "a" },
+        { id: "tab:/r/gone", repoId: null, path: "/r/gone", name: "gone" },
+        { id: "tab:/r/b", repoId: null, path: "/r/b", name: "b" },
+        { id: "tab:/r/gone2", repoId: null, path: "/r/gone2", name: "gone2" },
       ],
       activeId: "tab:/r/b",
     });
@@ -112,8 +125,8 @@ describe("restoreTabs", () => {
   it("falls back to a surviving tab when the active one is dropped; no toast if all ok", async () => {
     useTabs.setState({
       tabs: [
-        { id: "tab:/r/a", repoId: "/r/a", path: "/r/a", name: "a" },
-        { id: "tab:/r/gone", repoId: "/r/gone", path: "/r/gone", name: "gone" },
+        { id: "tab:/r/a", repoId: null, path: "/r/a", name: "a" },
+        { id: "tab:/r/gone", repoId: null, path: "/r/gone", name: "gone" },
       ],
       activeId: "tab:/r/gone",
     });
@@ -127,11 +140,101 @@ describe("restoreTabs", () => {
 
   it("does not toast when everything restores", async () => {
     useTabs.setState({
-      tabs: [{ id: "tab:/r/a", repoId: "/r/a", path: "/r/a", name: "a" }],
+      tabs: [{ id: "tab:/r/a", repoId: null, path: "/r/a", name: "a" }],
       activeId: "tab:/r/a",
     });
     repo.openRepository.mockImplementation(async (p: string) => summaryFor(p));
     await restoreTabs();
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  function persistedTab(path: string) {
+    return { id: `tab:${path}`, repoId: null, path, name: path.split("/").pop() ?? path };
+  }
+  function deferred<T>() {
+    let resolve!: (v: T) => void;
+    const promise = new Promise<T>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  it("fills in repoIds on restored tabs", async () => {
+    useTabs.setState({ tabs: [persistedTab("/r/a")], activeId: "tab:/r/a" });
+    repo.openRepository.mockImplementation(async (p: string) => ({
+      ...summaryFor(p),
+      id: "backend-a",
+    }));
+    await restoreTabs();
+    expect(useTabs.getState().tabs[0].repoId).toBe("backend-a");
+  });
+
+  it("keeps a tab closed during restore closed and releases its new session", async () => {
+    useTabs.setState({
+      tabs: [persistedTab("/r/a"), persistedTab("/r/b")],
+      activeId: "tab:/r/a",
+    });
+    const gate = deferred<void>();
+    repo.openRepository.mockImplementation(async (p: string) => {
+      await gate.promise;
+      return summaryFor(p);
+    });
+    repo.closeRepository.mockResolvedValue(undefined);
+    const done = restoreTabs();
+    closeRepositoryTab("tab:/r/b");
+    expect(repo.closeRepository).not.toHaveBeenCalled(); // no backend session yet: IPC skipped
+    gate.resolve();
+    await done;
+    expect(useTabs.getState().tabs.map((t) => t.name)).toEqual(["a"]);
+    expect(repo.closeRepository).toHaveBeenCalledTimes(1);
+    expect(repo.closeRepository).toHaveBeenCalledWith("/r/b");
+  });
+
+  it("keeps the user's active tab and tabs opened during restore", async () => {
+    useTabs.setState({
+      tabs: [persistedTab("/r/a"), persistedTab("/r/b")],
+      activeId: "tab:/r/a",
+    });
+    const gate = deferred<void>();
+    repo.openRepository.mockImplementation(async (p: string) => {
+      await gate.promise;
+      return summaryFor(p);
+    });
+    const done = restoreTabs();
+    useTabs.getState().activate("tab:/r/b");
+    useTabs.getState().openTab(summaryFor("/r/new"));
+    gate.resolve();
+    await done;
+    expect(useTabs.getState().tabs.map((t) => t.name)).toEqual(["a", "b", "new"]);
+    expect(useTabs.getState().activeId).toBe("tab:/r/new");
+  });
+
+  it("keeps the user's explicit activation over the persisted active tab", async () => {
+    useTabs.setState({
+      tabs: [persistedTab("/r/a"), persistedTab("/r/b")],
+      activeId: "tab:/r/a",
+    });
+    const gate = deferred<void>();
+    repo.openRepository.mockImplementation(async (p: string) => {
+      await gate.promise;
+      return summaryFor(p);
+    });
+    const done = restoreTabs();
+    useTabs.getState().activate("tab:/r/b");
+    gate.resolve();
+    await done;
+    expect(useTabs.getState().activeId).toBe("tab:/r/b");
+  });
+
+  it("dedupes persisted paths that resolve to the same canonical path", async () => {
+    useTabs.setState({
+      tabs: [persistedTab("/r/a"), persistedTab("/link/a")],
+      activeId: "tab:/link/a",
+    });
+    repo.openRepository.mockImplementation(async () => summaryFor("/r/a"));
+    await restoreTabs();
+    expect(useTabs.getState().tabs.map((t) => t.id)).toEqual(["tab:/r/a"]);
+    expect(useTabs.getState().activeId).toBe("tab:/r/a");
+    expect(repo.closeRepository).not.toHaveBeenCalled();
   });
 });

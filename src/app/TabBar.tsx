@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { closeRepositoryTab } from "../features/repo/useOpenRepository";
@@ -21,6 +21,7 @@ export function TabBar() {
   const activate = useTabs((s) => s.activate);
   const restoring = useTabs((s) => s.restoring);
   const focusAfterClose = useRef(false);
+  const [hoverId, setHoverId] = useState<string | null>(null);
 
   // After a keyboard close, focus follows the newly active tab (or the Welcome Screen).
   useEffect(() => {
@@ -53,26 +54,25 @@ export function TabBar() {
     document.getElementById(tabElementId(id))?.focus();
   }
 
+  // Close buttons live in a sibling layer stacked over the tablist (same grid tracks), so the
+  // tablist owns only role="tab" elements.
+  const columns = { gridTemplateColumns: `repeat(${tabs.length}, minmax(72px, 180px))` };
+
   return (
-    <div
-      role="tablist"
-      aria-label={restoring ? t("tabs.restoring") : t("tabs.label")}
-      aria-busy={restoring || undefined}
-      className={styles.tablist}
-      onKeyDown={onKeyDown}
-      data-tauri-drag-region
-    >
-      {tabs.map((tab) => {
-        const active = tab.id === activeId;
-        return (
-          <div
-            key={tab.id}
-            role="presentation"
-            className={styles.tab}
-            data-active={active || undefined}
-            data-restoring={restoring || undefined}
-          >
+    <div className={styles.strip} data-tauri-drag-region>
+      <div
+        role="tablist"
+        aria-label={restoring ? t("tabs.restoring") : t("tabs.label")}
+        aria-busy={restoring || undefined}
+        className={styles.tablist}
+        style={columns}
+        onKeyDown={onKeyDown}
+      >
+        {tabs.map((tab) => {
+          const active = tab.id === activeId;
+          return (
             <button
+              key={tab.id}
               type="button"
               role="tab"
               id={tabElementId(tab.id)}
@@ -80,27 +80,45 @@ export function TabBar() {
               aria-controls={REPO_PANEL_ID}
               tabIndex={active ? 0 : -1}
               title={tab.path}
-              className={styles.tabButton}
+              className={styles.tab}
+              data-active={active || undefined}
+              data-hover={hoverId === tab.id || undefined}
+              data-restoring={restoring || undefined}
               onClick={() => activate(tab.id)}
+              onPointerEnter={() => setHoverId(tab.id)}
+              onPointerLeave={() => setHoverId(null)}
             >
               <span className={styles.name}>{tab.name}</span>
             </button>
+          );
+        })}
+      </div>
+      <div className={styles.closeLayer} style={columns}>
+        {tabs.map((tab) => {
+          const active = tab.id === activeId;
+          return (
             <button
+              key={tab.id}
               type="button"
               aria-label={t("tabs.close", { name: tab.name })}
               tabIndex={active ? 0 : -1}
               className={styles.close}
+              data-visible={active || hoverId === tab.id || undefined}
+              onPointerEnter={() => setHoverId(tab.id)}
+              onPointerLeave={() => setHoverId(null)}
               onClick={(e) => {
-                // detail 0 = keyboard activation; mouse closes leave focus alone.
-                focusAfterClose.current = e.detail === 0;
-                closeRepositoryTab(tab.id);
+                // Keyboard activation (detail 0) leaves focus on the button being removed:
+                // hand it to the new active tab. Mouse closes leave focus alone.
+                const wasFocused = e.detail === 0 && document.activeElement === e.currentTarget;
+                const closed = closeRepositoryTab(tab.id);
+                focusAfterClose.current = closed && wasFocused;
               }}
             >
               <X aria-hidden="true" size={12} strokeWidth={2} />
             </button>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 }

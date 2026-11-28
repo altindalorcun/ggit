@@ -6,6 +6,9 @@ import { toIpcError } from "../../ipc/errors";
 import { closeRepository, openRepository, pickDirectory } from "../../ipc/repo";
 import { useRecentRepos } from "./recent";
 
+/** Opens in flight (key: path, or "" for the picker): a double-click must not stack dialogs. */
+const inFlight = new Set<string>();
+
 /**
  * Opens a repository into a Repository Tab. Without `path` it asks the user to pick a
  * folder; cancelling is a no-op. Failures surface as a toast, never an unhandled rejection.
@@ -14,6 +17,9 @@ export function useOpenRepository(): (path?: string) => Promise<void> {
   const { t } = useTranslation();
   return useCallback(
     async (path?: string) => {
+      const key = path ?? "";
+      if (inFlight.has(key)) return;
+      inFlight.add(key);
       try {
         const target = path ?? (await pickDirectory());
         if (target === null) return;
@@ -24,19 +30,24 @@ export function useOpenRepository(): (path?: string) => Promise<void> {
         const err = toIpcError(e);
         const message = err.kind === "notARepository" ? t("errors.notARepository") : err.message;
         toast(t("errors.openFailed", { message }), { kind: "error" });
+      } finally {
+        inFlight.delete(key);
       }
     },
     [t],
   );
 }
 
-/** Closes a tab and releases its backend handle. */
-export function closeRepositoryTab(tabId: string): void {
+/** Closes a tab and releases its backend handle. Returns whether a tab was closed. */
+export function closeRepositoryTab(tabId: string): boolean {
   const tab = useTabs.getState().tabs.find((x) => x.id === tabId);
+  if (!tab) return false;
   useTabs.getState().closeTab(tabId);
-  if (tab) {
+  // Not restored yet: there is no backend session to release.
+  if (tab.repoId !== null) {
     closeRepository(tab.repoId).catch((e: unknown) => {
       console.error("ggit: could not close repository", e);
     });
   }
+  return true;
 }

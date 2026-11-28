@@ -51,6 +51,7 @@ export const useRecentRepos = create<RecentState>()(
       name: RECENT_STORAGE_KEY,
       version: 1,
       storage: createJSONStorage(() => localStorage),
+      migrate: (persisted) => persisted as RecentState,
       partialize: ({ items }) => ({ items }),
       merge: (persisted, current) => {
         const saved = typeof persisted === "object" && persisted !== null ? persisted : {};

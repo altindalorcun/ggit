@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
@@ -28,20 +28,18 @@ describe("TabBar", () => {
     useTabs.setState({ tabs: [], activeId: null, restoring: false });
   });
 
-  it("keeps close buttons outside the tab role elements", () => {
+  it("keeps close buttons outside the tablist, which owns only tabs", () => {
     openThree();
     render(<TabBar />);
     const tablist = screen.getByRole("tablist");
-    const tabs = screen.getAllByRole("tab");
-    expect(tabs).toHaveLength(3);
-    for (const tab of tabs) expect(tab.querySelector("button")).toBeNull();
-    for (const close of screen.getAllByRole("button")) {
-      expect(close.closest('[role="tab"]')).toBeNull();
-      expect(tablist.contains(close)).toBe(true);
+    const closes = screen.getAllByRole("button", { name: /^Close / });
+    expect(closes).toHaveLength(3);
+    for (const close of closes) expect(tablist.contains(close)).toBe(false);
+    for (const el of Array.from(tablist.querySelectorAll("[role]"))) {
+      expect(el.getAttribute("role")).toBe("tab");
     }
-    // Tablist children are presentational wrappers, never buttons directly.
     for (const child of Array.from(tablist.children)) {
-      expect(child.getAttribute("role")).toBe("presentation");
+      expect(child.getAttribute("role")).toBe("tab");
     }
   });
 
@@ -65,6 +63,16 @@ describe("TabBar", () => {
     screen.getByRole("button", { name: "Close b" }).focus();
     await user.keyboard("{Enter}");
     expect(repo.closeRepository).toHaveBeenCalledWith("/r/b");
+    expect(screen.getByRole("tab", { name: "c" })).toHaveFocus();
+  });
+
+  it("does not move focus after a mouse close, nor later", async () => {
+    const user = userEvent.setup();
+    openThree();
+    render(<TabBar />);
+    await user.click(screen.getByRole("button", { name: "Close a" }));
+    screen.getByRole("tab", { name: "c" }).focus();
+    act(() => useTabs.getState().activate("tab:/r/b"));
     expect(screen.getByRole("tab", { name: "c" })).toHaveFocus();
   });
 

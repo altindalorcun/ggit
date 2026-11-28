@@ -69,7 +69,7 @@ describe("useTabs", () => {
 
   it("opening after a restore never duplicates an id", () => {
     useTabs.setState({
-      tabs: [{ id: "tab:/r/a", repoId: "/r/a", path: "/r/a", name: "a" }],
+      tabs: [{ id: "tab:/r/a", repoId: null, path: "/r/a", name: "a" }],
       activeId: "tab:/r/a",
     });
     const restored = useTabs.getState().openTab(summaryFor("/r/a"));

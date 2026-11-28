@@ -8,8 +8,11 @@ export const TABS_STORAGE_KEY = "ggit.tabs.v1";
 export interface RepoTab {
   /** UI-only, derived from the canonical path. */
   id: string;
-  /** Backend handle (`RepoSummary.id`). */
-  repoId: string;
+  /**
+   * Backend handle (`RepoSummary.id`). `null` for persisted tabs until startup restore has
+   * opened them: anything that queries the backend (graph, refs, ...) MUST gate on non-null.
+   */
+  repoId: string | null;
   path: string;
   /** Last path segment, shown on the tab. */
   name: string;
@@ -51,8 +54,7 @@ function sanitizeTabs(raw: unknown): RepoTab[] {
     seen.add(entry.path);
     out.push({
       id: tabIdFor(entry.path),
-      // The canonical path is the repo id; restore replaces it with the backend's answer.
-      repoId: typeof entry.repoId === "string" ? entry.repoId : entry.path,
+      repoId: null,
       path: entry.path,
       name:
         typeof entry.name === "string" && entry.name !== "" ? entry.name : lastSegment(entry.path),
@@ -72,7 +74,10 @@ export const useTabs = create<TabsState>()(
         const id = tabIdFor(summary.path);
         const existing = get().tabs.find((t) => t.id === id);
         if (existing) {
-          set({ activeId: existing.id });
+          set((s) => ({
+            activeId: existing.id,
+            tabs: s.tabs.map((t) => (t.id === existing.id ? { ...t, repoId: summary.id } : t)),
+          }));
           return existing.id;
         }
         const tab: RepoTab = {
@@ -105,6 +110,8 @@ export const useTabs = create<TabsState>()(
       name: TABS_STORAGE_KEY,
       version: 1,
       storage: createJSONStorage(() => localStorage),
+      // Shape is validated in `merge`; any version's data is accepted as-is until then.
+      migrate: (persisted) => persisted as TabsState,
       partialize: ({ tabs, activeId }) => ({
         tabs: tabs.map(({ path, name }) => ({ path, name })),
         activeId,

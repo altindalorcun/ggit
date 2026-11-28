@@ -1,28 +1,53 @@
-.tablist {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+.strip {
+  display: grid;
   min-width: 0;
   overflow: hidden;
 }
 
-.tab {
-  position: relative;
-  display: flex;
+/* Tablist and close layer share one grid cell and identical tracks, so each close button
+   sits over its tab without being a descendant of the tablist. */
+.tablist,
+.closeLayer {
+  grid-area: 1 / 1;
+  display: grid;
+  grid-auto-flow: column;
+  justify-content: start;
   align-items: center;
-  flex: 0 1 180px;
-  min-width: 72px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  color: var(--text-secondary);
-  transition:
-    background-color var(--duration-fade) ease,
-    color var(--duration-fade) ease;
+  column-gap: 2px;
+  min-width: 0;
 }
 
-.tab:hover {
+.closeLayer {
+  pointer-events: none;
+}
+
+.tab {
+  position: relative;
+  display: block;
+  min-width: 0;
+  height: 28px;
+  padding: 0 26px 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-secondary);
+  text-align: left;
+  font-size: var(--text-md);
+  font-weight: 500;
+  transition:
+    background-color var(--duration-fade) ease,
+    color var(--duration-fade) ease,
+    transform var(--duration-press) var(--ease-out);
+}
+
+.tab:hover,
+.tab[data-hover] {
   background-color: var(--bg-hover);
   color: var(--text-primary);
+}
+
+.tab:active {
+  transform: scale(var(--press-scale));
 }
 
 .tab[data-active] {
@@ -31,24 +56,6 @@
   box-shadow:
     inset 0 0 0 0.5px var(--border-control),
     0 0.5px 1px rgb(0 0 0 / 0.06);
-}
-
-.tabButton {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0 4px 0 var(--space-3);
-  border: none;
-  background: none;
-  text-align: left;
-  font-size: var(--text-md);
-  font-weight: 500;
-  border-radius: inherit;
-  transition: transform var(--duration-press) var(--ease-out);
-}
-
-.tabButton:active {
-  transform: scale(var(--press-scale));
 }
 
 .name {
@@ -61,7 +68,7 @@
 .close {
   display: grid;
   place-items: center;
-  flex: none;
+  justify-self: end;
   width: 18px;
   height: 18px;
   margin-right: 5px;
@@ -71,11 +78,11 @@
   background: none;
   color: var(--text-secondary);
   opacity: 0;
+  pointer-events: auto;
   transition: opacity var(--duration-fade) ease;
 }
 
-.tab:hover .close,
-.tab[data-active] .close,
+.close[data-visible],
 .close:focus-visible {
   opacity: 1;
 }
