@@ -329,3 +329,98 @@ fn types_serialize_as_lowercase_camel_case() {
     let v = serde_json::to_value(file_diff(&repo, &sha, "a.txt").unwrap()).unwrap();
     assert_eq!(v["hunks"][0]["lines"][0]["kind"], "add");
 }
+
+#[test]
+fn lone_cr_is_not_a_line_break() {
+    let t = TestRepo::new();
+    t.commit("cr.txt", "a\rb\nz\n", "base");
+    let sha = t.commit("cr.txt", "a\rB\nz\n", "edit");
+    let repo = open(t.path()).unwrap();
+    let d = commit_detail(&repo, &sha).unwrap();
+    assert_eq!((d.files[0].additions, d.files[0].deletions), (1, 1));
+    assert_eq!(numstat(&t, &sha)[0].1, "1");
+    let fd = file_diff(&repo, &sha, "cr.txt").unwrap();
+    let h = &fd.hunks[0];
+    assert_eq!(h.lines.len(), 3);
+    assert_eq!(h.lines[0].text, "a\rb");
+    let out = t.git(&["show", "-U3", "--format=", &sha, "--", "cr.txt"]);
+    assert!(out.lines().any(|l| l.starts_with(&h.header)), "{out}");
+    assert_eq!(h.header, "@@ -1,2 +1,2 @@");
+}
+
+#[test]
+fn oversized_blob_is_too_large_not_diffed() {
+    let t = TestRepo::new();
+    t.commit("keep.txt", "k\n", "base");
+    let limit = ggit_core::diff::MAX_DIFF_BYTES as usize;
+    let exact = "x\n".repeat(limit / 2);
+    let sha = t.commit("exact.txt", &exact, "exactly at the cap");
+    let repo = open(t.path()).unwrap();
+    let d = commit_detail(&repo, &sha).unwrap();
+    assert!(!d.files[0].too_large);
+    assert!(d.files[0].additions > 0);
+
+    let over = format!("{exact}y\n");
+    let sha = t.commit("over.txt", &over, "over the cap");
+    let d = commit_detail(&repo, &sha).unwrap();
+    let f = &d.files[0];
+    assert!(f.too_large && !f.binary);
+    assert_eq!((f.additions, f.deletions), (0, 0));
+    let fd = file_diff(&repo, &sha, "over.txt").unwrap();
+    assert!(fd.too_large && fd.hunks.is_empty() && !fd.binary);
+}
+
+#[test]
+fn non_utf8_without_nul_is_decoded_lossily_not_binary() {
+    let t = TestRepo::new();
+    t.commit("keep.txt", "k\n", "base");
+    std::fs::write(t.path().join("latin.txt"), b"caf\xe9\nok\n").unwrap();
+    t.git(&["add", "latin.txt"]);
+    t.git(&["commit", "-q", "-m", "latin1"]);
+    let sha = t.git(&["rev-parse", "HEAD"]);
+    let repo = open(t.path()).unwrap();
+    let d = commit_detail(&repo, &sha).unwrap();
+    assert!(!d.files[0].binary);
+    assert_eq!(d.files[0].additions, 2);
+    let fd = file_diff(&repo, &sha, "latin.txt").unwrap();
+    assert!(!fd.binary);
+    assert_eq!(fd.hunks[0].lines[0].text, "caf\u{fffd}");
+}
+
+#[test]
+fn rename_with_edits_diffs_old_to_new() {
+    let t = TestRepo::new();
+    t.commit("a.txt", &ten_lines(), "base");
+    t.git(&["mv", "a.txt", "c.txt"]);
+    std::fs::write(
+        t.path().join("c.txt"),
+        ten_lines().replace("line 5\n", "line five\n"),
+    )
+    .unwrap();
+    t.git(&["add", "c.txt"]);
+    t.git(&["commit", "-q", "-m", "rename and edit"]);
+    let sha = t.git(&["rev-parse", "HEAD"]);
+    let repo = open(t.path()).unwrap();
+    let d = commit_detail(&repo, &sha).unwrap();
+    assert_eq!(d.files.len(), 1);
+    let f = &d.files[0];
+    assert_eq!(
+        (f.status, f.old_path.as_deref()),
+        (FileStatus::Renamed, Some("a.txt"))
+    );
+    assert_eq!((f.additions, f.deletions), (1, 1));
+    let out = t.git(&["show", "-M", "--numstat", "--format=", &sha]);
+    assert!(out.starts_with("1\t1\t"), "{out}");
+    let fd = file_diff(&repo, &sha, "c.txt").unwrap();
+    assert_eq!(fd.hunks.len(), 1);
+    let h = &fd.hunks[0];
+    assert_eq!(h.header, "@@ -2,7 +2,7 @@");
+    assert!(h
+        .lines
+        .iter()
+        .any(|l| l.kind == LineKind::Del && l.text == "line 5"));
+    assert!(h
+        .lines
+        .iter()
+        .any(|l| l.kind == LineKind::Add && l.text == "line five"));
+}

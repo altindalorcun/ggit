@@ -16,6 +16,10 @@ pub const MAX_DIFF_LINES: usize = 5_000;
 /// A file is binary when a NUL occurs in the first this-many bytes of either side.
 const BINARY_SNIFF: usize = 8_000;
 const CONTEXT: usize = 3;
+/// Blobs larger than this (either side) are not diffed (`too_large`).
+pub const MAX_DIFF_BYTES: u64 = 8 * 1024 * 1024;
+/// Myers deadline; on timeout `similar` returns a coarser but valid diff.
+pub const DIFF_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "lowercase")]
@@ -38,6 +42,8 @@ pub struct ChangedFile {
     pub additions: u32,
     pub deletions: u32,
     pub binary: bool,
+    /// A side exceeds 8 MiB: not diffed, counts are 0.
+    pub too_large: bool,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
@@ -98,6 +104,8 @@ pub struct Hunk {
 pub struct FileDiff {
     pub path: String,
     pub binary: bool,
+    /// A side exceeds 8 MiB: not diffed, `hunks` is empty.
+    pub too_large: bool,
     pub truncated: bool,
     pub hunks: Vec<Hunk>,
 }
@@ -232,6 +240,21 @@ fn read_blob(
     }
 }
 
+/// Both sides' bytes, or `None` when either exceeds [`MAX_DIFF_BYTES`]
+/// (checked from the object header, without loading the blob).
+type Sides = (Vec<u8>, Vec<u8>);
+
+fn load_sides(repo: &gix::Repository, ch: &Change) -> Result<Option<Sides>, RepoError> {
+    for (id, mode) in [ch.old, ch.new].into_iter().flatten() {
+        if !mode.is_commit()
+            && repo.find_header(id).map_err(|e| git_err(&e))?.size() > MAX_DIFF_BYTES
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some((read_blob(repo, ch.old)?, read_blob(repo, ch.new)?)))
+}
+
 fn is_binary(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(BINARY_SNIFF)].contains(&0)
 }
@@ -252,15 +275,21 @@ fn range_header(start0: usize, len: usize) -> (u32, String) {
     (start, s)
 }
 
-fn line_diff<'a>(old: &'a str, new: &'a str) -> TextDiff<'a, 'a, 'a, str> {
-    TextDiff::configure()
-        .algorithm(Algorithm::Myers)
-        .diff_lines(old, new)
+/// Splits on `\n` only (like git), keeping the terminators.
+fn split_lines(s: &str) -> Vec<&str> {
+    s.split_inclusive('\n').collect()
+}
+
+fn diff_config() -> similar::TextDiffConfig {
+    let mut c = TextDiff::configure();
+    c.algorithm(Algorithm::Myers).timeout(DIFF_TIMEOUT);
+    c
 }
 
 fn count_lines(old: &[u8], new: &[u8]) -> (u32, u32) {
     let (o, n) = (String::from_utf8_lossy(old), String::from_utf8_lossy(new));
-    let diff = line_diff(&o, &n);
+    let (a, b) = (split_lines(&o), split_lines(&n));
+    let diff = diff_config().diff_slices(&a, &b);
     let (mut add, mut del) = (0u32, 0u32);
     for c in diff.iter_all_changes() {
         match c.tag() {
@@ -300,7 +329,8 @@ fn apply_intraline(lines: &mut [DiffLine]) {
 
 fn build_hunks(old: &[u8], new: &[u8]) -> (Vec<Hunk>, bool) {
     let (o, n) = (String::from_utf8_lossy(old), String::from_utf8_lossy(new));
-    let diff = line_diff(&o, &n);
+    let (a, b) = (split_lines(&o), split_lines(&n));
+    let diff = diff_config().diff_slices(&a, &b);
     let mut hunks = Vec::new();
     let mut budget = MAX_DIFF_LINES;
     let mut truncated = false;
@@ -363,26 +393,26 @@ pub fn commit_detail(repo: &Repo, id: &str) -> Result<CommitDetail, RepoError> {
 
     let mut files = Vec::with_capacity(changes.len());
     for ch in &changes {
-        let (mut additions, mut deletions, mut binary) = (0, 0, false);
+        let (mut additions, mut deletions, mut binary, mut too_large) = (0, 0, false, false);
         if !ch.is_gitlink() {
-            let old = read_blob(&g, ch.old)?;
-            let new = read_blob(&g, ch.new)?;
-            binary = is_binary(&old) || is_binary(&new);
-            if !binary {
-                (additions, deletions) = count_lines(&old, &new);
+            match load_sides(&g, ch)? {
+                None => too_large = true,
+                Some((old, new)) => {
+                    binary = is_binary(&old) || is_binary(&new);
+                    if !binary {
+                        (additions, deletions) = count_lines(&old, &new);
+                    }
+                }
             }
         }
         files.push(ChangedFile {
             path: ch.path.clone(),
             old_path: ch.old_path.clone(),
-            status: if ch.is_gitlink() && ch.status == FileStatus::Typechange {
-                FileStatus::Typechange
-            } else {
-                ch.status
-            },
+            status: ch.status,
             additions,
             deletions,
             binary,
+            too_large,
         });
     }
 
@@ -419,18 +449,32 @@ pub fn file_diff(repo: &Repo, id: &str, path: &str) -> Result<FileDiff, RepoErro
     let mut diff = FileDiff {
         path: ch.path.clone(),
         binary: false,
+        too_large: false,
         truncated: false,
         hunks: Vec::new(),
     };
     if ch.is_gitlink() {
         return Ok(diff);
     }
-    let old = read_blob(&g, ch.old)?;
-    let new = read_blob(&g, ch.new)?;
+    let Some((old, new)) = load_sides(&g, &ch)? else {
+        diff.too_large = true;
+        return Ok(diff);
+    };
     if is_binary(&old) || is_binary(&new) {
         diff.binary = true;
         return Ok(diff);
     }
     (diff.hunks, diff.truncated) = build_hunks(&old, &new);
     Ok(diff)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeout_constant_and_lf_only_splitting() {
+        assert_eq!(DIFF_TIMEOUT, std::time::Duration::from_millis(1500));
+        assert_eq!(split_lines("a\rb\nc"), vec!["a\rb\n", "c"]);
+    }
 }
