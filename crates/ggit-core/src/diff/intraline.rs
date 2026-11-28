@@ -5,6 +5,8 @@ use similar::{Algorithm, ChangeTag, TextDiff};
 /// Minimum share of characters two lines must have in common for highlights
 /// to be shown (below it the lines are effectively unrelated: noise).
 const MIN_SHARED: f64 = 0.3;
+/// Lines longer than this (in chars) are not highlighted (minified files).
+pub const MAX_HIGHLIGHT_CHARS: usize = 2_000;
 
 #[derive(PartialEq, Clone, Copy)]
 enum Class {
@@ -64,10 +66,16 @@ fn push_range(v: &mut Vec<[u32; 2]>, start: usize, end: usize) {
 ///
 /// Lines sharing less than 30% of their characters yield no highlights.
 pub fn highlight(old: &str, new: &str) -> (Vec<[u32; 2]>, Vec<[u32; 2]>) {
+    if old.chars().nth(MAX_HIGHLIGHT_CHARS).is_some()
+        || new.chars().nth(MAX_HIGHLIGHT_CHARS).is_some()
+    {
+        return (Vec::new(), Vec::new());
+    }
     let a = tokenize(old);
     let b = tokenize(new);
     let diff = TextDiff::configure()
         .algorithm(Algorithm::Myers)
+        .timeout(super::DIFF_TIMEOUT)
         .diff_slices(&a, &b);
 
     let mut old_hl = Vec::new();
@@ -150,6 +158,15 @@ mod tests {
     #[test]
     fn unrelated_lines_have_no_highlights() {
         assert_eq!(highlight("abcdefgh", "zyxwvuts"), (vec![], vec![]));
+    }
+
+    #[test]
+    fn very_long_lines_are_skipped_quickly() {
+        let old = "a ".repeat(5_000);
+        let new = "b ".repeat(5_000);
+        let start = std::time::Instant::now();
+        assert_eq!(highlight(&old, &new), (vec![], vec![]));
+        assert!(start.elapsed() < std::time::Duration::from_millis(200));
     }
 
     #[test]

@@ -228,6 +228,7 @@ fn changes_of(repo: &gix::Repository, commit: &gix::Commit<'_>) -> Result<Vec<Ch
     Ok(out)
 }
 
+/// Blob bytes of one side; an absent side or a gitlink reads as empty.
 fn read_blob(
     repo: &gix::Repository,
     side: Option<(gix::ObjectId, gix::object::tree::EntryMode)>,
@@ -240,9 +241,11 @@ fn read_blob(
     }
 }
 
+/// Old and new blob bytes of a change.
+type Sides = (Vec<u8>, Vec<u8>);
+
 /// Both sides' bytes, or `None` when either exceeds [`MAX_DIFF_BYTES`]
 /// (checked from the object header, without loading the blob).
-type Sides = (Vec<u8>, Vec<u8>);
 
 fn load_sides(repo: &gix::Repository, ch: &Change) -> Result<Option<Sides>, RepoError> {
     for (id, mode) in [ch.old, ch.new].into_iter().flatten() {
