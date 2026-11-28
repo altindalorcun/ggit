@@ -15,7 +15,7 @@ import { closeRepositoryTab } from "./useOpenRepository";
 vi.mock("../../ipc/repo", () => ({
   getGraphPage: vi.fn(),
   getRefs: vi.fn(async () => ({ local: [], remotes: [], tags: [], stashes: [] })),
-  findCommitRow: vi.fn(async () => null),
+  findCommitRow: vi.fn(async () => ({ row: null, graphGeneration: 1 })),
   closeRepository: vi.fn(async () => undefined),
   openRepository: vi.fn(),
   pickDirectory: vi.fn(),
@@ -24,7 +24,7 @@ vi.mock("../../ipc/repo", () => ({
 const page = (summary: string): GraphPage => ({
   total: 1,
   maxLanes: 1,
-  generation: 1,
+  graphGeneration: 1,
   rows: [
     {
       index: 0,

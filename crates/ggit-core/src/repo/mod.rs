@@ -147,4 +147,13 @@ mod tests {
         assert_eq!(v["kind"], "notARepository");
         assert!(v["message"].as_str().unwrap().contains("/x"));
     }
+
+    #[test]
+    fn repo_git_error_is_git_on_the_wire() {
+        let e = RepoError::Git("bad object".into());
+        assert_eq!(e.kind(), ErrorKind::Git);
+        let v = serde_json::to_value(e).unwrap();
+        assert_eq!(v["kind"], "git");
+        assert!(v["message"].as_str().unwrap().contains("bad object"));
+    }
 }

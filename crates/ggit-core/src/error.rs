@@ -14,7 +14,8 @@ pub enum ErrorKind {
     NotARepository,
     Git,
     // GitError
-    NotFound,
+    /// The git executable is missing (not on PATH).
+    GitNotFound,
     Spawn,
     Failed,
     Io,
@@ -55,7 +56,7 @@ pub enum GitError {
 impl GitError {
     pub fn kind(&self) -> ErrorKind {
         match self {
-            GitError::NotFound => ErrorKind::NotFound,
+            GitError::NotFound => ErrorKind::GitNotFound,
             GitError::Spawn(_) => ErrorKind::Spawn,
             GitError::Failed { .. } => ErrorKind::Failed,
             GitError::Io(_) => ErrorKind::Io,
@@ -89,7 +90,15 @@ mod tests {
     #[test]
     fn every_git_error_maps_to_an_error_kind() {
         let cases = [
-            (GitError::NotFound, ErrorKind::NotFound, "notFound"),
+            (GitError::NotFound, ErrorKind::GitNotFound, "gitNotFound"),
+            (
+                GitError::Failed {
+                    exit_code: 1,
+                    stderr: "x".into(),
+                },
+                ErrorKind::Failed,
+                "failed",
+            ),
             (GitError::Spawn("x".into()), ErrorKind::Spawn, "spawn"),
             (GitError::Io("x".into()), ErrorKind::Io, "io"),
             (

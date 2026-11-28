@@ -56,7 +56,7 @@ function mockRepo(total: number) {
     const end = Math.min(total, start + count);
     const rows: GraphPageRow[] = [];
     for (let i = start; i < end; i++) rows.push(row(i));
-    const page: GraphPage = { total, maxLanes: total === 0 ? 0 : 1, rows, generation: 1 };
+    const page: GraphPage = { total, maxLanes: total === 0 ? 0 : 1, rows, graphGeneration: 1 };
     return page;
   });
   const refs: RefsSnapshot = {
@@ -73,7 +73,7 @@ function mockRepo(total: number) {
   vi.mocked(getRefs).mockResolvedValue(refs);
   vi.mocked(findCommitRow).mockImplementation(async (_id, commitId) => {
     const match = /^c(\d+)x/.exec(commitId);
-    return match ? Number(match[1]) : null;
+    return { row: match ? Number(match[1]) : null, graphGeneration: 1 };
   });
 }
 

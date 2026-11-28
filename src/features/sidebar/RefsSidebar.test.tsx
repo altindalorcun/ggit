@@ -232,11 +232,12 @@ describe("RefsSidebar", () => {
       vi.mocked(getGraphPage).mockImplementation(async (_id, start, count) => {
         const rows: GraphPageRow[] = [];
         for (let i = start; i < Math.min(100_000, start + count); i++) rows.push(row(i));
-        return { total: 100_000, maxLanes: 1, rows, generation: 1 };
+        return { total: 100_000, maxLanes: 1, rows, graphGeneration: 1 };
       });
-      vi.mocked(findCommitRow).mockImplementation(async (_id, id) =>
-        id === sha(60_000) ? 60_000 : null,
-      );
+      vi.mocked(findCommitRow).mockImplementation(async (_id, id) => ({
+        row: id === sha(60_000) ? 60_000 : null,
+        graphGeneration: 1,
+      }));
       const t = tab("/r/a");
       renderWithClient(
         <>

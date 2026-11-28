@@ -1,5 +1,7 @@
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
+import type { CommitRow } from "./bindings/CommitRow";
+import type { RepoChanged } from "./bindings/RepoChanged";
 import {
   closeRepository,
   findCommitRow,
@@ -66,18 +68,27 @@ describe("repo ipc wrappers", () => {
     ]);
   });
 
-  it("refreshRepository resolves the new generation", async () => {
-    const calls = record(4);
-    await expect(refreshRepository("/r")).resolves.toBe(4);
+  it("refreshRepository resolves the repo-changed payload", async () => {
+    const changed: RepoChanged = {
+      repoId: "/r",
+      generation: 7,
+      graphGeneration: 7,
+      refs: true,
+      worktree: true,
+      config: true,
+    };
+    const calls = record(changed);
+    await expect(refreshRepository("/r")).resolves.toEqual(changed);
     expect(calls).toEqual([{ cmd: "refresh_repository", args: { id: "/r" } }]);
   });
 
-  it("findCommitRow resolves the index or null", async () => {
-    const calls = record(3);
-    await expect(findCommitRow("/r", "abc")).resolves.toBe(3);
+  it("findCommitRow resolves the row (or null) with its graph generation", async () => {
+    const found: CommitRow = { row: 3, graphGeneration: 5 };
+    const calls = record(found);
+    await expect(findCommitRow("/r", "abc")).resolves.toEqual(found);
     expect(calls).toEqual([{ cmd: "find_commit_row", args: { id: "/r", commitId: "abc" } }]);
     clearMocks();
-    record(null);
-    await expect(findCommitRow("/r", "zzz")).resolves.toBeNull();
+    record({ row: null, graphGeneration: 5 });
+    await expect(findCommitRow("/r", "zzz")).resolves.toEqual({ row: null, graphGeneration: 5 });
   });
 });

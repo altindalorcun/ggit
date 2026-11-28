@@ -16,7 +16,7 @@ vi.mock("../design/platform", () => ({ isMac: vi.fn(() => false) }));
 vi.mock("../ipc/repo", () => ({
   getGraphPage: vi.fn(async () => ({ total: 0, maxLanes: 0, rows: [] })),
   getRefs: vi.fn(async () => ({ local: [], remotes: [], tags: [], stashes: [] })),
-  findCommitRow: vi.fn(async () => null),
+  findCommitRow: vi.fn(async () => ({ row: null, graphGeneration: 1 })),
   getCommitDetail: vi.fn(() => new Promise(() => {})),
   getFileDiff: vi.fn(async () => ({
     path: "src/a.ts",

@@ -2,8 +2,13 @@
 //! Tauri types) so it is testable without a runtime.
 //!
 //! A session is resettable: [`Sessions::invalidate`] bumps its generation and, when
-//! refs or config changed, re-opens the gix handle and drops the cached graph. A graph
-//! build that finishes for a superseded generation is never cached.
+//! refs or config changed, re-opens the gix handle, bumps its graph generation and
+//! drops the cached graph. A graph build that finishes for a superseded graph
+//! generation is never cached.
+//!
+//! Both counters draw from one process-global sequence, so every value is unique
+//! across sessions and a closed-then-reopened repository never reuses one. They are
+//! monotonic per session: consumers compare with `<`, never `≠`.
 
 use crate::events::RepoChanged;
 use ggit_core::diff::{self, CommitDetail, FileDiff};
@@ -22,8 +27,15 @@ use ts_rs::TS;
 pub const MAX_PAGE: u32 = 2_000;
 
 /// Extra graph builds attempted when invalidations land mid-build; after that the
-/// last build is served, flagged with the (stale) generation it was built for.
+/// last build is served, flagged with the (stale) graph generation it was built for.
 const MAX_GRAPH_RETRIES: u32 = 2;
+
+/// Source of every session generation and graph generation in this process.
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+fn next_generation() -> u64 {
+    NEXT_GENERATION.fetch_add(1, SeqCst)
+}
 
 /// Error crossing IPC as `{ kind, message }`.
 #[derive(Debug)]
@@ -104,10 +116,25 @@ pub struct GraphPage {
     pub total: u32,
     pub max_lanes: u16,
     pub rows: Vec<GraphPageRow>,
-    /// Session generation this page is valid for. A page whose generation differs from
-    /// the latest `repo-changed` generation is stale and should be refetched.
+    /// Graph generation this page was built for. Monotonic; compare with `<`, never
+    /// `≠`; events may arrive out of order. A page whose `graphGeneration` is below the
+    /// highest `repo-changed` `graphGeneration` seen is stale.
     #[ts(type = "number")]
-    pub generation: u64,
+    pub graph_generation: u64,
+}
+
+/// Result of `find_commit_row`, tagged like a `GraphPage` so the row index can be
+/// checked against the pages it indexes.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CommitRow {
+    /// Row of the commit in the graph, or `null` when it is not in the graph.
+    pub row: Option<u32>,
+    /// Graph generation the row index belongs to. Monotonic; compare with `<`, never
+    /// `≠`; events may arrive out of order.
+    #[ts(type = "number")]
+    pub graph_generation: u64,
 }
 
 /// Walk + layout of a repository, cached per session until refs or config change.
@@ -143,7 +170,7 @@ impl CachedGraph {
         self.index.get(commit_id).copied()
     }
 
-    pub fn page(&self, start: u32, count: u32, generation: u64) -> GraphPage {
+    pub fn page(&self, start: u32, count: u32) -> GraphPage {
         let total = self.commits.len();
         let start = (start as usize).min(total);
         let end = start
@@ -171,7 +198,7 @@ impl CachedGraph {
             total: total as u32,
             max_lanes: self.layout.max_lanes,
             rows,
-            generation,
+            graph_generation: self.built_for,
         }
     }
 }
@@ -197,10 +224,10 @@ impl InvalidateScope {
 pub struct RepoSession {
     /// Canonical root the session was opened at; re-opened from here.
     root: PathBuf,
-    /// Bumped by every invalidation; starts at 1.
+    /// Advanced by every invalidation (from [`NEXT_GENERATION`]).
     generation: AtomicU64,
-    /// Generation of the last invalidation that changed the graph's inputs (refs or
-    /// config). A cached graph is valid while its `built_for` equals this.
+    /// Advanced only by invalidations that change the graph's inputs (refs or config).
+    /// A cached graph is valid while its `built_for` equals this.
     graph_generation: AtomicU64,
     /// Serializes invalidations so handle swaps and generation bumps land in one order.
     /// Never held across an `.await`.
@@ -217,10 +244,11 @@ pub struct RepoSession {
 
 impl RepoSession {
     fn new(repo: Repo) -> Self {
+        let seed = next_generation();
         Self {
             root: PathBuf::from(repo.id()),
-            generation: AtomicU64::new(1),
-            graph_generation: AtomicU64::new(1),
+            generation: AtomicU64::new(seed),
+            graph_generation: AtomicU64::new(seed),
             invalidation: Mutex::new(()),
             repo: RwLock::new(Arc::new(repo)),
             graph: tokio::sync::Mutex::new(None),
@@ -244,29 +272,39 @@ impl RepoSession {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Advances the generation; the caller holds the invalidation guard.
-    fn bump(&self, graph_inputs_changed: bool) -> u64 {
-        let next = self.generation.load(SeqCst) + 1;
-        if graph_inputs_changed {
+    /// Advances the generation (and the graph generation when the graph's inputs
+    /// changed) and returns both as of this bump. The caller holds the invalidation
+    /// guard, so the pair is consistent and each counter only grows.
+    fn bump(&self, graph_inputs_changed: bool) -> Generations {
+        let next = next_generation();
+        let graph_generation = if graph_inputs_changed {
             self.graph_generation.store(next, SeqCst);
-        }
-        // Published last: a reader that sees `next` also sees a stale graph as stale.
+            next
+        } else {
+            self.graph_generation.load(SeqCst)
+        };
         self.generation.store(next, SeqCst);
-        next
+        Generations {
+            generation: next,
+            graph_generation,
+        }
     }
 
     /// Blocking: re-opens the gix handle (picks up new config, remotes, packed refs),
     /// swaps it in and marks the graph stale.
-    fn reopen(&self) -> Result<u64, RepoError> {
+    fn reopen(&self) -> Result<Generations, RepoError> {
         let _guard = self.invalidation_guard();
         let fresh = Arc::new(repo::open(&self.root)?);
-        // Swapped before the bump, so a builder that sees the new generation also
+        // Swapped before the bump, so a builder that sees the new graph generation also
         // snapshots the new handle.
         *self.repo.write().unwrap_or_else(PoisonError::into_inner) = fresh;
         Ok(self.bump(true))
     }
 
-    fn bump_worktree(&self) -> u64 {
+    /// Runs on an async worker. It takes the std invalidation mutex, so while a
+    /// concurrent `reopen` holds it this blocks the worker for the length of a
+    /// `repo::open` (about 0.4 ms). It never holds the mutex across an `.await`.
+    fn bump_worktree(&self) -> Generations {
         let _guard = self.invalidation_guard();
         self.bump(false)
     }
@@ -282,18 +320,17 @@ impl RepoSession {
         }
     }
 
-    /// The graph for the current generation, plus the generation to report with it.
-    /// Concurrent callers share one build. A build that finishes after its inputs were
-    /// invalidated is discarded and redone, at most [`MAX_GRAPH_RETRIES`] times.
-    async fn graph(&self) -> Result<(Arc<CachedGraph>, u64), AppError> {
+    /// The graph for the current graph generation. Concurrent callers share one build.
+    /// A build that finishes after its inputs were invalidated is discarded and redone,
+    /// at most [`MAX_GRAPH_RETRIES`] times; after that it is served uncached, still
+    /// tagged (`built_for`) with the older graph generation it was built for.
+    async fn graph(&self) -> Result<Arc<CachedGraph>, AppError> {
         let mut slot = self.graph.lock().await;
         let mut retries = 0;
         loop {
-            // `generation` before `graph_generation`: pairs with the store order in `bump`.
-            let generation = self.generation.load(SeqCst);
             let built_for = self.graph_generation.load(SeqCst);
             if let Some(g) = slot.as_ref().filter(|g| g.built_for == built_for) {
-                return Ok((g.clone(), generation));
+                return Ok(g.clone());
             }
             *slot = None;
             let repo = self.repo();
@@ -303,19 +340,25 @@ impl RepoSession {
             #[cfg(test)]
             self.hooks.after_build().await;
 
-            let generation = self.generation.load(SeqCst);
             if self.graph_generation.load(SeqCst) == built_for {
                 *slot = Some(built.clone());
-                return Ok((built, generation));
+                return Ok(built);
             }
             if retries == MAX_GRAPH_RETRIES {
-                // Invalidations keep landing mid-build: serve this build uncached,
-                // flagged with the generation it was built for so the UI refetches.
-                return Ok((built, built_for));
+                // Invalidations keep landing mid-build: serve this build uncached; its
+                // older `graphGeneration` tells the UI to refetch.
+                return Ok(built);
             }
             retries += 1;
         }
     }
+}
+
+/// A session's two counters as of one invalidation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Generations {
+    generation: u64,
+    graph_generation: u64,
 }
 
 /// Test-only instrumentation of graph builds.
@@ -417,17 +460,18 @@ impl Sessions {
         scope: InvalidateScope,
     ) -> Result<RepoChanged, AppError> {
         let session = self.get(id)?;
-        let generation = if scope.refs || scope.config {
+        let generations = if scope.refs || scope.config {
             let s = session.clone();
-            let generation = blocking(move || s.reopen()).await?;
+            let generations = blocking(move || s.reopen()).await?;
             session.release_stale_graph();
-            generation
+            generations
         } else {
             session.bump_worktree()
         };
         Ok(RepoChanged {
             repo_id: id.to_string(),
-            generation,
+            generation: generations.generation,
+            graph_generation: generations.graph_generation,
             refs: scope.refs,
             worktree: scope.worktree,
             config: scope.config,
@@ -435,7 +479,8 @@ impl Sessions {
     }
 
     /// Runs `f` while holding the repository's write lock, so writes to one
-    /// repository never overlap.
+    /// repository never overlap. Not reentrant: calling `with_write_lock` for the same
+    /// repository inside `f` deadlocks.
     #[allow(dead_code)] // used by write commands from Task 2.6
     pub async fn with_write_lock<T, F, Fut>(&self, id: &str, f: F) -> Result<T, AppError>
     where
@@ -458,8 +503,8 @@ impl Sessions {
         start: u32,
         count: u32,
     ) -> Result<GraphPage, AppError> {
-        let (graph, generation) = self.get(id)?.graph().await?;
-        Ok(graph.page(start, count, generation))
+        let graph = self.get(id)?.graph().await?;
+        Ok(graph.page(start, count))
     }
 
     pub async fn commit_detail(
@@ -481,13 +526,12 @@ impl Sessions {
         blocking(move || diff::file_diff(&repo, &commit_id, &path)).await
     }
 
-    pub async fn find_commit_row(
-        &self,
-        id: &str,
-        commit_id: &str,
-    ) -> Result<Option<u32>, AppError> {
-        let (graph, _) = self.get(id)?.graph().await?;
-        Ok(graph.row_of(commit_id))
+    pub async fn find_commit_row(&self, id: &str, commit_id: &str) -> Result<CommitRow, AppError> {
+        let graph = self.get(id)?.graph().await?;
+        Ok(CommitRow {
+            row: graph.row_of(commit_id),
+            graph_generation: graph.built_for,
+        })
     }
 }
 
@@ -549,11 +593,11 @@ mod tests {
             .collect();
         let g = CachedGraph::from_commits(commits, 1);
         // u32::MAX must not overflow or exceed MAX_PAGE rows
-        let p = g.page(0, u32::MAX, 1);
+        let p = g.page(0, u32::MAX);
         assert_eq!(p.rows.len(), 2000);
         assert_eq!(p.total as usize, n);
-        assert_eq!(g.page(2_400, u32::MAX, 1).rows.len(), 100);
-        assert_eq!(g.page(0, 0, 1).rows.len(), 0);
+        assert_eq!(g.page(2_400, u32::MAX).rows.len(), 100);
+        assert_eq!(g.page(0, 0).rows.len(), 0);
     }
 
     #[tokio::test]
@@ -573,9 +617,14 @@ mod tests {
         let (t, ids) = ten_commits();
         let s = Sessions::new();
         let id = open(&s, &t).await;
-        assert_eq!(s.find_commit_row(&id, &ids[9]).await.unwrap(), Some(0));
-        assert_eq!(s.find_commit_row(&id, &ids[0]).await.unwrap(), Some(9));
-        assert_eq!(s.find_commit_row(&id, "deadbeef").await.unwrap(), None);
+        let g = s.graph_page(&id, 0, 1).await.unwrap().graph_generation;
+        let row = |r| CommitRow {
+            row: r,
+            graph_generation: g,
+        };
+        assert_eq!(s.find_commit_row(&id, &ids[9]).await.unwrap(), row(Some(0)));
+        assert_eq!(s.find_commit_row(&id, &ids[0]).await.unwrap(), row(Some(9)));
+        assert_eq!(s.find_commit_row(&id, "deadbeef").await.unwrap(), row(None));
     }
 
     #[tokio::test]
@@ -608,22 +657,42 @@ mod tests {
         s.get(id).unwrap().hooks.builds.load(Ordering::SeqCst)
     }
 
+    fn worktree_scope() -> InvalidateScope {
+        InvalidateScope {
+            refs: false,
+            worktree: true,
+            config: false,
+        }
+    }
+
+    fn config_scope() -> InvalidateScope {
+        InvalidateScope {
+            refs: false,
+            worktree: false,
+            config: true,
+        }
+    }
+
     #[tokio::test]
     async fn refs_invalidate_bumps_generation_and_rebuilds_graph() {
         let (t, _) = ten_commits();
         let s = Sessions::new();
         let id = open(&s, &t).await;
-        let p = s.graph_page(&id, 0, 100).await.unwrap();
-        assert_eq!((p.total, p.generation), (10, 1));
+        let before = s.graph_page(&id, 0, 100).await.unwrap();
+        assert_eq!(before.total, 10);
 
         let new = t.commit("f.txt", "new", "after open");
         let changed = s.invalidate(&id, refs_scope()).await.unwrap();
-        assert_eq!(changed.generation, 2);
+        assert!(changed.generation > before.graph_generation);
+        assert!(changed.graph_generation > before.graph_generation);
         assert_eq!(changed.repo_id, id);
         assert!(changed.refs && !changed.worktree && !changed.config);
 
         let p = s.graph_page(&id, 0, 100).await.unwrap();
-        assert_eq!((p.total, p.generation), (11, 2));
+        assert_eq!(
+            (p.total, p.graph_generation),
+            (11, changed.graph_generation)
+        );
         assert_eq!(p.rows[0].commit.id, new);
         assert_eq!(builds(&s, &id), 2);
     }
@@ -633,17 +702,50 @@ mod tests {
         let (t, _) = ten_commits();
         let s = Sessions::new();
         let id = open(&s, &t).await;
-        s.graph_page(&id, 0, 10).await.unwrap();
-        let scope = InvalidateScope {
-            refs: false,
-            worktree: true,
-            config: false,
-        };
-        assert_eq!(s.invalidate(&id, scope).await.unwrap().generation, 2);
+        let before = s.graph_page(&id, 0, 10).await.unwrap();
+        let changed = s.invalidate(&id, worktree_scope()).await.unwrap();
+        assert!(changed.generation > before.graph_generation);
+        assert_eq!(changed.graph_generation, before.graph_generation);
         let p = s.graph_page(&id, 0, 10).await.unwrap();
-        // Still valid: served under the current generation so the UI does not refetch forever.
-        assert_eq!(p.generation, 2);
+        assert_eq!(p.graph_generation, before.graph_generation);
         assert_eq!(builds(&s, &id), 1);
+    }
+
+    #[tokio::test]
+    async fn graph_generation_moves_only_on_refs_or_config() {
+        let (t, _) = ten_commits();
+        let s = Sessions::new();
+        let id = open(&s, &t).await;
+        let w1 = s.invalidate(&id, worktree_scope()).await.unwrap();
+        let r = s.invalidate(&id, refs_scope()).await.unwrap();
+        let w2 = s.invalidate(&id, worktree_scope()).await.unwrap();
+        let c = s.invalidate(&id, config_scope()).await.unwrap();
+        // `generation` rises on every invalidate.
+        assert!(w1.generation < r.generation);
+        assert!(r.generation < w2.generation);
+        assert!(w2.generation < c.generation);
+        // `graphGeneration` rises on refs and config only.
+        assert!(w1.graph_generation < r.graph_generation);
+        assert_eq!(w2.graph_generation, r.graph_generation);
+        assert!(w2.graph_generation < c.graph_generation);
+    }
+
+    #[tokio::test]
+    async fn generations_are_unique_across_sessions_and_reopen() {
+        let ((t, _), (u, _)) = (ten_commits(), ten_commits());
+        let s = Sessions::new();
+        let (a, b) = (open(&s, &t).await, open(&s, &u).await);
+        let ga = s.invalidate(&a, refs_scope()).await.unwrap();
+        let gb = s.invalidate(&b, refs_scope()).await.unwrap();
+        assert!(ga.generation < gb.generation);
+        assert!(ga.graph_generation < gb.graph_generation);
+
+        let before = s.graph_page(&a, 0, 1).await.unwrap().graph_generation;
+        s.close(&a);
+        let a = open(&s, &t).await;
+        // A re-opened session never reuses a generation the UI may still hold.
+        let after = s.graph_page(&a, 0, 1).await.unwrap().graph_generation;
+        assert!(after > before && after > gb.generation);
     }
 
     #[tokio::test]
@@ -657,14 +759,17 @@ mod tests {
             let (s, id) = (s.clone(), id.clone());
             tokio::spawn(async move { s.graph_page(&id, 0, 100).await })
         };
-        // The first build has finished for generation 1 but has not been stored yet.
+        // The first build has finished for the open generation but is not stored yet.
         reached.notified().await;
         let new = t.commit("f.txt", "new", "during build");
-        assert_eq!(s.invalidate(&id, refs_scope()).await.unwrap().generation, 2);
+        let changed = s.invalidate(&id, refs_scope()).await.unwrap();
         resume.notify_one();
 
         let p = task.await.unwrap().unwrap();
-        assert_eq!((p.total, p.generation), (11, 2));
+        assert_eq!(
+            (p.total, p.graph_generation),
+            (11, changed.graph_generation)
+        );
         assert_eq!(p.rows[0].commit.id, new);
         assert_eq!(builds(&s, &id), 2);
     }
@@ -681,22 +786,24 @@ mod tests {
             tokio::spawn(async move { s.graph_page(&id, 0, 5).await })
         };
         // Invalidate during the first build and both retries.
+        let mut changes = Vec::new();
         for _ in 0..=MAX_GRAPH_RETRIES {
             reached.notified().await;
-            s.invalidate(&id, refs_scope()).await.unwrap();
+            changes.push(s.invalidate(&id, refs_scope()).await.unwrap());
             let next = session.pause_next_build();
             resume.notify_one();
             (reached, resume) = next;
         }
         let p = task.await.unwrap().unwrap();
-        // The last build was for generation 3; the session is already at 4.
-        assert_eq!(p.generation, 3);
+        // The last build was for the second invalidation; the session is past it.
+        assert_eq!(p.graph_generation, changes[1].graph_generation);
+        assert!(p.graph_generation < changes[2].graph_generation);
         assert_eq!(builds(&s, &id), 3);
 
-        // Not cached: the next request builds for the current generation.
+        // Not cached: the next request builds for the current graph generation.
         resume.notify_one();
         let p = s.graph_page(&id, 0, 5).await.unwrap();
-        assert_eq!(p.generation, 4);
+        assert_eq!(p.graph_generation, changes[2].graph_generation);
         assert_eq!(builds(&s, &id), 4);
     }
 
@@ -740,12 +847,7 @@ mod tests {
         t.git(&["remote", "add", "origin", &url]);
         t.git(&["fetch", "-q", "origin"]);
         t.git(&["branch", "-q", "--set-upstream-to=origin/main", "main"]);
-        let scope = InvalidateScope {
-            refs: false,
-            worktree: false,
-            config: true,
-        };
-        assert_eq!(s.invalidate(&id, scope).await.unwrap().generation, 2);
+        s.invalidate(&id, config_scope()).await.unwrap();
 
         let refs = s.refs(&id).await.unwrap();
         assert_eq!(refs.remotes.len(), 1);
@@ -786,7 +888,7 @@ mod tests {
         let id = open(&s, &t).await;
         s.graph_page(&id, 0, 10).await.unwrap();
         t.commit("f.txt", "new", "after open");
-        s.invalidate(&id, refs_scope()).await.unwrap();
+        let changed = s.invalidate(&id, refs_scope()).await.unwrap();
 
         let tasks: Vec<_> = (0..8)
             .map(|_| {
@@ -796,7 +898,10 @@ mod tests {
             .collect();
         for task in tasks {
             let p = task.await.unwrap().unwrap();
-            assert_eq!((p.total, p.generation), (11, 2));
+            assert_eq!(
+                (p.total, p.graph_generation),
+                (11, changed.graph_generation)
+            );
         }
         assert_eq!(builds(&s, &id), 2);
     }
@@ -824,6 +929,7 @@ mod tests {
             })
         };
         entered.notified().await;
+        assert!(s.get(&id).unwrap().write_lock.try_lock().is_err());
         let b = {
             let (s, id, log) = (s.clone(), id.clone(), log.clone());
             tokio::spawn(async move {
@@ -835,10 +941,8 @@ mod tests {
                 .await
             })
         };
-        // Let `b` run up to the lock; it must not get in while `a` holds it.
-        for _ in 0..10 {
-            tokio::task::yield_now().await;
-        }
+        // `a` holds the lock, so `b` (and anyone else) must wait for it.
+        assert!(s.get(&id).unwrap().write_lock.try_lock().is_err());
         assert_eq!(*log.lock().unwrap(), ["a:start"]);
         release.notify_one();
         a.await.unwrap().unwrap();
@@ -877,7 +981,7 @@ mod tests {
         let cached = CachedGraph::build(&repo, 1).expect("build");
         let build = t1.elapsed();
         let t2 = std::time::Instant::now();
-        let page = cached.page(0, 500, 1);
+        let page = cached.page(0, 500);
         let page_t = t2.elapsed();
         let t3 = std::time::Instant::now();
         let json = serde_json::to_string(&page).expect("json");

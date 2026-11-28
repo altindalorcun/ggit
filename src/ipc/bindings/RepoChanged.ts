@@ -5,6 +5,13 @@
  */
 export type RepoChanged = { repoId: string, 
 /**
- * The session generation after the invalidation.
+ * Session generation after this invalidation; rises on every invalidation.
+ * Monotonic; compare with `<`, never `≠`; events may arrive out of order.
  */
-generation: number, refs: boolean, worktree: boolean, config: boolean, };
+generation: number, 
+/**
+ * Graph generation after this invalidation; rises only when refs or config
+ * changed. Compare with `GraphPage.graphGeneration`. Monotonic; compare with `<`,
+ * never `≠`; events may arrive out of order.
+ */
+graphGeneration: number, refs: boolean, worktree: boolean, config: boolean, };

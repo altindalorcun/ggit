@@ -235,7 +235,7 @@ describe("CommitDetailPanel", () => {
   it("shows load errors inline with a retry", async () => {
     const user = userEvent.setup();
     vi.mocked(getCommitDetail).mockRejectedValueOnce({
-      kind: "notFound",
+      kind: "git",
       message: "no such commit",
     });
     selectCommit(ID);

@@ -239,8 +239,8 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
     if (repoId === null) return;
     let cancelled = false;
     findCommitRow(repoId, id)
-      .then((index) => {
-        if (!cancelled && index !== null) reveal(index);
+      .then(({ row }) => {
+        if (!cancelled && row !== null) reveal(row);
       })
       .catch((e: unknown) => {
         if (!cancelled) console.error("ggit: could not locate the selected commit", toIpcError(e));

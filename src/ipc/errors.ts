@@ -16,7 +16,7 @@ export interface IpcError {
 const ERROR_KINDS: Record<ErrorKind, true> = {
   notARepository: true,
   git: true,
-  notFound: true,
+  gitNotFound: true,
   spawn: true,
   failed: true,
   io: true,

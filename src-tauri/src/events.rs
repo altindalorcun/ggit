@@ -18,9 +18,15 @@ pub const REPO_CHANGED_EVENT: &str = "repo-changed";
 #[ts(export)]
 pub struct RepoChanged {
     pub repo_id: RepoId,
-    /// The session generation after the invalidation.
+    /// Session generation after this invalidation; rises on every invalidation.
+    /// Monotonic; compare with `<`, never `≠`; events may arrive out of order.
     #[ts(type = "number")]
     pub generation: u64,
+    /// Graph generation after this invalidation; rises only when refs or config
+    /// changed. Compare with `GraphPage.graphGeneration`. Monotonic; compare with `<`,
+    /// never `≠`; events may arrive out of order.
+    #[ts(type = "number")]
+    pub graph_generation: u64,
     pub refs: bool,
     pub worktree: bool,
     pub config: bool,

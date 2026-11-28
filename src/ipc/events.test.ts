@@ -14,6 +14,7 @@ describe("onRepoChanged", () => {
     const payload: RepoChanged = {
       repoId: "/r",
       generation: 2,
+      graphGeneration: 2,
       refs: true,
       worktree: false,
       config: false,

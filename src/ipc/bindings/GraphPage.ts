@@ -3,7 +3,8 @@ import type { GraphPageRow } from "./GraphPageRow";
 
 export type GraphPage = { total: number, maxLanes: number, rows: Array<GraphPageRow>, 
 /**
- * Session generation this page is valid for. A page whose generation differs from
- * the latest `repo-changed` generation is stale and should be refetched.
+ * Graph generation this page was built for. Monotonic; compare with `<`, never
+ * `≠`; events may arrive out of order. A page whose `graphGeneration` is below the
+ * highest `repo-changed` `graphGeneration` seen is stale.
  */
-generation: number, };
+graphGeneration: number, };

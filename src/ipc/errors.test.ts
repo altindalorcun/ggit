@@ -17,7 +17,15 @@ describe("toIpcError", () => {
   });
 
   it("keeps every backend kind", () => {
-    for (const kind of ["notARepository", "git", "notOpen", "internal", "timeout"] as const) {
+    const kinds = [
+      "notARepository",
+      "git",
+      "gitNotFound",
+      "notOpen",
+      "internal",
+      "timeout",
+    ] as const;
+    for (const kind of kinds) {
       expect(toIpcError({ kind, message: "m" })).toEqual({ kind, message: "m" });
     }
   });
@@ -27,6 +35,8 @@ describe("toIpcError", () => {
       kind: "unknown",
       message: "new backend error",
     });
+    // Renamed to gitNotFound; the old spelling is no longer a backend kind.
+    expect(toIpcError({ kind: "notFound", message: "m" }).kind).toBe("unknown");
   });
 
   it("falls back for anything else", () => {
