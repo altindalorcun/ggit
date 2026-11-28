@@ -88,18 +88,21 @@ pub struct CachedGraph {
 
 impl CachedGraph {
     fn build(repo: &Repo) -> Result<Self, RepoError> {
-        let commits = graph::walk_all(repo)?;
+        Ok(Self::from_commits(graph::walk_all(repo)?))
+    }
+
+    fn from_commits(commits: Vec<CommitInfo>) -> Self {
         let layout = graph::layout(&commits);
         let index = commits
             .iter()
             .enumerate()
             .map(|(i, c)| (c.id.clone(), i as u32))
             .collect();
-        Ok(Self {
+        Self {
             commits,
             layout,
             index,
-        })
+        }
     }
 
     pub fn row_of(&self, commit_id: &str) -> Option<u32> {
@@ -297,11 +300,28 @@ mod tests {
 
     #[test]
     fn page_count_is_clamped_to_max_page() {
-        let t = TestRepo::new();
-        t.commit("f.txt", "1", "c");
-        let g = CachedGraph::build(&ggit_core::repo::open(t.path()).unwrap()).unwrap();
+        // A linear synthetic history longer than MAX_PAGE, newest first.
+        let n = MAX_PAGE as usize + 500;
+        let commits: Vec<CommitInfo> = (0..n)
+            .map(|i| CommitInfo {
+                id: format!("{i:040x}"),
+                parents: if i + 1 < n {
+                    vec![format!("{:040x}", i + 1)]
+                } else {
+                    vec![]
+                },
+                summary: format!("c{i}"),
+                author_name: "A".into(),
+                author_email: "a@example.com".into(),
+                author_time: 0,
+            })
+            .collect();
+        let g = CachedGraph::from_commits(commits);
         // u32::MAX must not overflow or exceed MAX_PAGE rows
-        assert_eq!(g.page(0, u32::MAX).rows.len(), 1);
+        let p = g.page(0, u32::MAX);
+        assert_eq!(p.rows.len(), 2000);
+        assert_eq!(p.total as usize, n);
+        assert_eq!(g.page(2_400, u32::MAX).rows.len(), 100);
         assert_eq!(g.page(0, 0).rows.len(), 0);
     }
 
@@ -351,7 +371,10 @@ mod tests {
     #[test]
     #[ignore = "benchmark; needs GGIT_BENCH_REPO"]
     fn bench_first_page() {
-        let path = std::env::var_os("GGIT_BENCH_REPO").expect("set GGIT_BENCH_REPO");
+        let Some(path) = std::env::var_os("GGIT_BENCH_REPO") else {
+            eprintln!("bench_first_page: GGIT_BENCH_REPO is not set; skipping");
+            return;
+        };
         let t0 = std::time::Instant::now();
         let repo = repo::open(std::path::Path::new(&path)).expect("open");
         let open = t0.elapsed();

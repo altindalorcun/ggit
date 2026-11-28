@@ -10,9 +10,9 @@ Budget (SPEC): graph first paint < 1 s for a 100k-commit repository (release bui
 
 ## Benchmark repository
 
-`scripts/make-bench-repo.sh <dir> [count]` generates it deterministically with `git fast-import`
-(fixed dates from 2020-09-13 at 10-minute steps, author `Bench <bench@example.com>`, identical commit ids
-on every run, about 3 s). Refuses to write into a non-empty directory.
+`scripts/make-bench-repo.sh <dir> [count]` generates it with `git fast-import`
+(fixed dates from 2020-09-13 at 10-minute steps, author `Bench <bench@example.com>`; commit ids are identical on
+every run of the same awk implementation, about 3 s). Refuses to write into a non-empty directory.
 
 - 100,000 commits: `main` plus 19 long-lived branches (`b1`..`b19`), 2,000 merge commits (every 50th commit merges a
   rotating branch into `main`; branches keep growing afterwards).
@@ -39,7 +39,8 @@ cargo run --release -p ggit-core --example bench_graph -- "$SCRATCH/bench-repo"
 | layout_ms | 25.2 | 25.2, 24.9, 25.2 |
 | total_ms | 321.7 | 338.7, 321.7, 318.0 |
 
-commits = 100000, max_lanes = 20.
+commits = 100000, max_lanes = 20. This history is a worst case for lane width: 20 branches are interleaved
+concurrently and never retired, so the layout stays at 20 lanes throughout. Typical repositories are far narrower.
 
 ### First page, as the app pays it
 
