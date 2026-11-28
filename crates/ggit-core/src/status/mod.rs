@@ -65,10 +65,7 @@ pub fn status(repo: &Repo) -> Result<WorkingStatus, RepoError> {
         .untracked_files(gix::status::UntrackedFiles::Files)
         // Worktree-side renames are not detected, like git's porcelain.
         .index_worktree_rewrites(None)
-        .index_worktree_submodules(gix::status::Submodule::Given {
-            ignore: gix::submodule::config::Ignore::None,
-            check_dirty: true,
-        });
+        .index_worktree_submodules(gix::status::Submodule::AsConfigured { check_dirty: true });
     let mut iter = platform.into_iter(None).map_err(|e| git(&e))?;
 
     let mut staged = Vec::new();

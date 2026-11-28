@@ -461,9 +461,14 @@ fn ignored_directory_is_not_walked() {
     std::fs::create_dir_all(&locked).unwrap();
     std::fs::write(locked.join("hidden.js"), "x").unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let result = std::panic::catch_unwind(|| check(&t));
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let s = result.unwrap();
+    struct Restore(std::path::PathBuf);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    let _restore = Restore(locked);
+    let s = check(&t);
     assert!(s.is_clean);
 }
 
@@ -494,4 +499,33 @@ fn both_added_conflict() {
     let s = check(&t);
     assert_eq!(paths(&s.conflicted), ["new.txt"]);
     assert!(s.staged.is_empty() && s.unstaged.is_empty());
+}
+
+#[test]
+fn submodule_ignore_dirty_in_gitmodules_is_honoured() {
+    let sub = TestRepo::new();
+    sub.commit("s.txt", "1\n", "s1");
+    let t = base();
+    t.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        sub.path().to_str().unwrap(),
+        "sm",
+    ]);
+    t.git(&[
+        "config",
+        "-f",
+        ".gitmodules",
+        "submodule.sm.ignore",
+        "dirty",
+    ]);
+    t.git(&["add", ".gitmodules"]);
+    t.git(&["commit", "-q", "-m", "add sm"]);
+    std::fs::write(t.path().join("sm/s.txt"), "dirty\n").unwrap();
+    write(&t, "sm/untr.txt", "new");
+    let s = check(&t);
+    assert!(s.is_clean, "{s:?}");
 }
