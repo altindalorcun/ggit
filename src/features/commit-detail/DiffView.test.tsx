@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../app/queryClient";
 import type { RepoTab } from "../../app/store/tabs";
+import { Dialog } from "../../design/primitives";
 import { initI18n } from "../../i18n";
 import type { DiffLine } from "../../ipc/bindings/DiffLine";
 import type { FileDiff } from "../../ipc/bindings/FileDiff";
@@ -215,6 +216,47 @@ describe("DiffView", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves Esc to an open dialog", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <DiffView tab={TAB} commitId={ID} path={DIFF.path} onClose={onClose} />
+        <Dialog open onOpenChange={onOpenChange} title="Confirm" />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("ignores Esc typed into editable fields and during IME composition", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <DiffView tab={TAB} commitId={ID} path={DIFF.path} onClose={onClose} />
+        <input aria-label="Field" />
+        <textarea aria-label="Notes" />
+        <div contentEditable suppressContentEditableWarning data-testid="editor">
+          text
+        </div>
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole("textbox", { name: "Field" }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("textbox", { name: "Notes" }));
+    await user.keyboard("{Escape}");
+    fireEvent.keyDown(screen.getByTestId("editor"), { key: "Escape" });
+    fireEvent.keyDown(window, { key: "Escape", isComposing: true });
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("shows load errors inline with a retry", async () => {

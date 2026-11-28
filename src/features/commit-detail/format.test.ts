@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { avatarColorIndex, initials, reflowBody, splitHighlights, splitMessage } from "./format";
+import { avatarColorIndex, initials, splitHighlights, splitMessage } from "./format";
 
 describe("splitHighlights", () => {
   it("returns the whole text when nothing is highlighted", () => {
@@ -65,41 +65,5 @@ describe("splitMessage", () => {
       body: "Body line\nmore",
     });
     expect(splitMessage("Only a title\n")).toEqual({ summary: "Only a title", body: "" });
-  });
-});
-
-describe("reflowBody", () => {
-  it("joins hard-wrapped lines into paragraphs and list items", () => {
-    const body = [
-      "The canvas covers the viewport plus half a viewport each side,",
-      "with the backing store capped.",
-      "",
-      "- drawGraph draws hollow nodes from a per-row merge flag taken from",
-      "  commit.parents (>= 2).",
-      "* Graph page queries use a 45 s gcTime.",
-      "1. First step,",
-      "   continued.",
-    ].join("\n");
-    expect(reflowBody(body)).toBe(
-      [
-        "The canvas covers the viewport plus half a viewport each side, with the backing store capped.",
-        "",
-        "- drawGraph draws hollow nodes from a per-row merge flag taken from commit.parents (>= 2).",
-        "* Graph page queries use a 45 s gcTime.",
-        "1. First step, continued.",
-      ].join("\n"),
-    );
-  });
-
-  it("keeps trailers and indented code on their own lines", () => {
-    const body = [
-      "Signed-off-by: Ada <ada@example.com>",
-      "Co-Authored-By: Grace <grace@example.com>",
-      "",
-      "Example:",
-      "    let x = 1;",
-      "    let y = 2;",
-    ].join("\n");
-    expect(reflowBody(body)).toBe(body);
   });
 });

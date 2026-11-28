@@ -67,34 +67,3 @@ export function splitPath(path: string): { dir: string; name: string } {
     ? { dir: "", name: path }
     : { dir: path.slice(0, slash + 1), name: path.slice(slash + 1) };
 }
-
-const LIST_ITEM = /^\s*(?:[-*+•]|\d+[.)])\s+/;
-const TRAILER = /^[A-Za-z][\w-]*: \S/;
-const PREFORMATTED = /^(?: {4}|\t)/;
-
-/**
- * Undoes the 72-column hard wrapping of commit bodies so they flow in a narrow panel.
- * A line joins the one before it unless it starts a list item or a trailer, or either
- * line is indented code; blank lines still separate paragraphs.
- */
-export function reflowBody(body: string): string {
-  return body
-    .split(/\n[ \t]*\n/)
-    .map((paragraph) => {
-      const out: string[] = [];
-      for (const line of paragraph.split("\n")) {
-        const prev = out[out.length - 1];
-        const joins =
-          prev !== undefined &&
-          line.trim() !== "" &&
-          !LIST_ITEM.test(line) &&
-          !TRAILER.test(line) &&
-          !PREFORMATTED.test(line) &&
-          !PREFORMATTED.test(prev);
-        if (joins) out[out.length - 1] = `${prev.trimEnd()} ${line.trim()}`;
-        else out.push(line);
-      }
-      return out.join("\n");
-    })
-    .join("\n\n");
-}

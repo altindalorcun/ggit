@@ -147,6 +147,28 @@ describe("CommitDetailPanel", () => {
     expect(screen.getByRole("button", { name: "Select parent b1b2c3d" })).toBeInTheDocument();
   });
 
+  it("renders the body exactly as committed, line for line", async () => {
+    const body = [
+      "Closes: #12",
+      "Refs #13",
+      "",
+      "```ts",
+      "const a = 1;",
+      "  const b = 2;",
+      "```",
+      "> quoted line",
+      "# Heading",
+      "- item one",
+      "  continued",
+    ].join("\n");
+    vi.mocked(getCommitDetail).mockResolvedValue({ ...DETAIL, message: `Title\n\n${body}\n` });
+    selectCommit(ID);
+    renderPanel();
+    await screen.findByRole("heading", { name: "Title" });
+    const paragraph = screen.getByText((_, el) => el?.tagName === "P" && el.textContent === body);
+    expect(paragraph).toBeInTheDocument();
+  });
+
   it("detail panel renders files with counts for mocked detail", async () => {
     selectCommit(ID);
     renderPanel();

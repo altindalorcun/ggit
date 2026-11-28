@@ -13,6 +13,18 @@ import { splitHighlights, splitPath } from "./format";
 import { useCommitDetail, useFileDiff } from "./queries";
 import styles from "./DiffView.module.css";
 
+function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    target.isContentEditable ||
+    // jsdom and older engines lack isContentEditable: read the attribute as well.
+    (target.closest("[contenteditable]")?.getAttribute("contenteditable") ?? "false") !== "false"
+  );
+}
+
 /** Above this many lines the diff renders only the rows in view. */
 export const VIRTUALIZE_ABOVE = 1000;
 const ROW_HEIGHT = 20;
@@ -225,7 +237,10 @@ export function DiffView({ tab, commitId, path, onClose }: DiffViewProps) {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key !== "Escape" || e.defaultPrevented || e.repeat) return;
+      // Dialogs and tooltips (Radix) prevent the Esc they consume; IME composition and
+      // text fields own their Esc too.
+      if (e.key !== "Escape" || e.defaultPrevented || e.repeat || e.isComposing) return;
+      if (isEditable(e.target)) return;
       e.preventDefault();
       latestClose.current();
     }

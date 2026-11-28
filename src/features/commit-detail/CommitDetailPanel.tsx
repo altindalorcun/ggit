@@ -8,7 +8,7 @@ import { formatAbsoluteDate } from "../graph/formatDate";
 import { useSelectedCommit, useSelection } from "../graph/selection";
 import { useDiffView } from "./diffStore";
 import { FileList } from "./FileList";
-import { avatarColorIndex, initials, reflowBody, splitMessage } from "./format";
+import { avatarColorIndex, initials, splitMessage } from "./format";
 import { useCommitDetail } from "./queries";
 import styles from "./CommitDetailPanel.module.css";
 
@@ -79,7 +79,8 @@ function CommitBody({ tab, detail }: { tab: RepoTab; detail: CommitDetail }) {
     <article className={styles.commit}>
       <header className={styles.message}>
         <h2 className={styles.summary}>{summary}</h2>
-        {body && <p className={styles.body}>{reflowBody(body)}</p>}
+        {/* Exactly as committed: trailers, code and hand-made line breaks are meaningful */}
+        {body && <p className={styles.body}>{body}</p>}
       </header>
 
       <div className={styles.author}>
