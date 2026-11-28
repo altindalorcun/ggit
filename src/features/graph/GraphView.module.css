@@ -22,9 +22,27 @@
   overscroll-behavior: contain;
 }
 
-/* Keyboard focus is shown on the selected row, not around the whole list */
+/*
+ * Keyboard focus is shown on the active row. With no active row on screen, the list
+ * itself is ringed instead (a sibling overlay: an outline on the scroller would sit
+ * under the floating toolbar).
+ */
 .scroller:focus-visible {
   outline: none;
+}
+
+.focusRing {
+  position: absolute;
+  inset: var(--toolbar-height, 0) 0 0;
+  z-index: 2;
+  display: none;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+  pointer-events: none;
+}
+
+.scroller:focus-visible:not([data-active-rendered]) + .focusRing {
+  display: block;
 }
 
 .content {
@@ -205,14 +223,6 @@
 }
 
 /* Rows not loaded yet: quiet placeholders at the final row height (no layout jump) */
-
-.skeletonCell {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  min-width: 0;
-  padding-right: var(--space-4);
-}
 
 .skeleton {
   display: block;

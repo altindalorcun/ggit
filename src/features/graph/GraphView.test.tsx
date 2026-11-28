@@ -9,7 +9,7 @@ import { initI18n } from "../../i18n";
 import type { GraphPage } from "../../ipc/bindings/GraphPage";
 import type { GraphPageRow } from "../../ipc/bindings/GraphPageRow";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
-import { getGraphPage, getRefs } from "../../ipc/repo";
+import { findCommitRow, getGraphPage, getRefs } from "../../ipc/repo";
 import { formatDate } from "./formatDate";
 import { GraphView } from "./GraphView";
 import { useGraphNav } from "./nav";
@@ -18,6 +18,7 @@ import { useSelection } from "./selection";
 vi.mock("../../ipc/repo", () => ({
   getGraphPage: vi.fn(),
   getRefs: vi.fn(),
+  findCommitRow: vi.fn(),
 }));
 
 // Spy on the per-row formatter: it runs once per rendered row.
@@ -32,9 +33,9 @@ function row(index: number): GraphPageRow {
   return {
     index,
     commit: {
-      id: `c${index}`.padEnd(40, "0"),
+      id: `c${index}x`.padEnd(40, "0"),
       shortId: `c${index}`.padEnd(7, "0"),
-      parents: [`c${index + 1}`.padEnd(40, "0")],
+      parents: [`c${index + 1}x`.padEnd(40, "0")],
       summary: `Commit ${index}`,
       authorName: "Ada Lovelace",
       authorEmail: "ada@example.com",
@@ -60,7 +61,37 @@ function mockRepo(total: number) {
     stashes: [],
   };
   vi.mocked(getRefs).mockResolvedValue(refs);
+  vi.mocked(findCommitRow).mockImplementation(async (_id, commitId) => {
+    const match = /^c(\d+)x/.exec(commitId);
+    return match ? Number(match[1]) : null;
+  });
 }
+
+/**
+ * jsdom has no layout or element scrolling: give scroll containers a real scroll height
+ * and make `scrollTo` move `scrollTop` and fire `scroll`, as a browser would.
+ */
+function enableScrolling(rows: number) {
+  const scrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+  const scrollTo = vi.fn(function (this: HTMLElement, opts: ScrollToOptions) {
+    this.scrollTop = opts.top ?? 0;
+    fireEvent.scroll(this);
+  });
+  Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+    configurable: true,
+    get: () => rows * 28,
+  });
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: scrollTo });
+  return {
+    scrollTo,
+    restore() {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
+      if (scrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", scrollHeight);
+    },
+  };
+}
+
+const rowAt = (i: number) => screen.getByText(`Commit ${i}`).closest('[role="row"]');
 
 function tab(path: string, repoId: string | null = path): RepoTab {
   return { id: `tab:${path}`, repoId, path, name: path.split("/").pop() ?? path };
@@ -109,6 +140,7 @@ describe("GraphView", () => {
   afterEach(() => {
     vi.mocked(getGraphPage).mockReset();
     vi.mocked(getRefs).mockReset();
+    vi.mocked(findCommitRow).mockReset();
   });
 
   it("renders the summaries of the first page", async () => {
@@ -136,7 +168,6 @@ describe("GraphView", () => {
     const grid = screen.getByRole("grid");
     grid.focus();
     await user.keyboard("{ArrowDown}");
-    const rowAt = (i: number) => screen.getByText(`Commit ${i}`).closest('[role="row"]');
     expect(rowAt(0)).toHaveAttribute("aria-selected", "true");
     expect(rowAt(0)).toHaveAttribute("aria-rowindex", "1");
 
@@ -265,5 +296,115 @@ describe("GraphView", () => {
 
     unmount();
     expect(() => useGraphNav.getState().scrollToIndex(1)).not.toThrow();
+  });
+
+  it("reveals an external selection in an unloaded page and never reverts it", async () => {
+    mockRepo(100_000);
+    const scrolling = enableScrolling(100_000);
+    try {
+      const user = userEvent.setup();
+      const a = tab("/r/a");
+      renderView(<GraphView tab={a} />);
+      await screen.findByText("Commit 0");
+      screen.getByRole("grid").focus();
+      // A keyboard jump to the last row leaves a pending move (its page isn't loaded)...
+      await user.keyboard("{End}");
+      // ...then another feature selects commit 60000 before that page arrives.
+      act(() => useSelection.getState().select(a.id, row(60_000).commit.id));
+
+      await waitFor(() =>
+        expect(findCommitRow).toHaveBeenCalledWith("/r/a", row(60_000).commit.id),
+      );
+      await waitFor(() => expect(rowAt(60_000)).toHaveAttribute("aria-selected", "true"));
+      // Centered: the row is in the middle of the rendered window, not at an edge.
+      expect(scrolling.scrollTo).toHaveBeenCalled();
+      expect(screen.getByText("Commit 59995")).toBeInTheDocument();
+      expect(screen.getByText("Commit 60005")).toBeInTheDocument();
+
+      // Pages keep arriving; the pending End move must not take the selection back.
+      await new Promise((r) => setTimeout(r, 250));
+      expect(useSelection.getState().selectedByTab[a.id]).toBe(row(60_000).commit.id);
+      expect(rowAt(60_000)).toHaveAttribute("aria-selected", "true");
+    } finally {
+      scrolling.restore();
+    }
+  });
+
+  it("scrolls to the selection when revisiting a tab whose page isn't cached", async () => {
+    mockRepo(2000);
+    const scrolling = enableScrolling(2000);
+    try {
+      const a = tab("/r/a");
+      useSelection.setState({ selectedByTab: { [a.id]: row(1500).commit.id } });
+      renderView(<GraphView tab={a} />);
+
+      await waitFor(() => expect(findCommitRow).toHaveBeenCalledWith("/r/a", row(1500).commit.id));
+      await waitFor(() => expect(rowAt(1500)).toHaveAttribute("aria-selected", "true"));
+      expect(scrolling.scrollTo).toHaveBeenCalled();
+      expect(screen.getByRole("grid")).toHaveAttribute("aria-activedescendant", rowAt(1500)?.id);
+    } finally {
+      scrolling.restore();
+    }
+  });
+
+  it("rings the list on focus without an active row, and points activedescendant only at rendered rows", async () => {
+    mockRepo(1200);
+    const user = userEvent.setup();
+    renderView(<GraphView tab={tab("/r/a")} />);
+    await screen.findByText("Commit 0");
+    const grid = screen.getByRole("grid");
+
+    grid.focus();
+    // Focus alone selects nothing: the list itself carries the ring (CSS keys off this).
+    expect(grid).not.toHaveAttribute("data-active-rendered");
+    expect(grid).not.toHaveAttribute("aria-activedescendant");
+    expect(useSelection.getState().selectedByTab["tab:/r/a"] ?? null).toBeNull();
+
+    await user.keyboard("{ArrowDown}");
+    expect(grid).toHaveAttribute("data-active-rendered", "true");
+    expect(grid).toHaveAttribute("aria-activedescendant", rowAt(0)?.id);
+    expect(document.getElementById(grid.getAttribute("aria-activedescendant") ?? "")).toBe(
+      rowAt(0),
+    );
+
+    // Scroll the active row out of the rendered window: no dangling reference.
+    act(() => {
+      grid.scrollTop = 28 * 700;
+      fireEvent.scroll(grid);
+    });
+    await screen.findByText("Commit 700");
+    expect(grid).not.toHaveAttribute("aria-activedescendant");
+    expect(grid).not.toHaveAttribute("data-active-rendered");
+  });
+
+  it("exposes four columns with aria-colindex, the graph column hidden, skeleton rows alike", async () => {
+    mockRepo(100_000);
+    renderView(<GraphView tab={tab("/r/a")} />);
+    await screen.findByText("Commit 0");
+    const grid = screen.getByRole("grid");
+    expect(grid).toHaveAttribute("aria-colcount", "4");
+
+    const loaded = rowAt(0);
+    if (!loaded) throw new Error("row not found");
+    const cells = within(loaded as HTMLElement).getAllByRole("gridcell");
+    expect(cells.map((c) => c.getAttribute("aria-colindex"))).toEqual(["1", "2", "3", "4"]);
+    expect(loaded.firstElementChild).toHaveAttribute("aria-hidden", "true");
+
+    // Jump far: rows render as skeletons before their page arrives.
+    vi.mocked(getGraphPage).mockImplementation(() => new Promise(() => {}));
+    act(() => {
+      grid.scrollTop = 28 * 50_000;
+      fireEvent.scroll(grid);
+    });
+    const skeleton = await waitFor(() => {
+      const busy = grid.querySelector('[role="row"][aria-busy="true"]');
+      if (!busy) throw new Error("no skeleton row yet");
+      return busy as HTMLElement;
+    });
+    expect(
+      within(skeleton)
+        .getAllByRole("gridcell")
+        .map((c) => c.getAttribute("aria-colindex")),
+    ).toEqual(["1", "2", "3", "4"]);
   });
 });

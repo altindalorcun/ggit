@@ -9,7 +9,7 @@ import type { RepoTab } from "../../app/store/tabs";
 import { toast, Tooltip } from "../../design/primitives";
 import type { GraphPageRow } from "../../ipc/bindings/GraphPageRow";
 import { toIpcError } from "../../ipc/errors";
-import { getRefs } from "../../ipc/repo";
+import { findCommitRow, getRefs } from "../../ipc/repo";
 import { buildBadgeMap } from "./badges";
 import type { Badge } from "./badges";
 import { formatAbsoluteDate, formatDate } from "./formatDate";
@@ -26,6 +26,8 @@ export const LANE_WIDTH = 14;
 const MAX_VISIBLE_LANES = 12;
 const OVERSCAN = 12;
 const SKELETON_ROWS = 24;
+/** Message, author, date, SHA. The graph column is decorative (aria-hidden). */
+const COLUMN_COUNT = 4;
 
 export function graphColumnWidth(maxLanes: number): number {
   return Math.min(Math.max(maxLanes, 1), MAX_VISIBLE_LANES) * LANE_WIDTH + 12;
@@ -78,30 +80,30 @@ const CommitRow = memo(function CommitRow({
       style={{ transform: `translateY(${start}px)` }}
       onPointerDown={onPointerDown}
     >
-      <div role="gridcell" className={styles.graphCell} style={{ width: graphWidth }} />
-      {row ? (
-        <>
-          <div role="gridcell" className={styles.message}>
+      <div className={styles.graphCell} style={{ width: graphWidth }} aria-hidden="true" />
+      <div role="gridcell" aria-colindex={1} className={styles.message}>
+        {row ? (
+          <>
             {badges && <RefBadges badges={badges} />}
             <span className={styles.summary}>{row.commit.summary}</span>
-          </div>
-          <div role="gridcell" className={styles.author}>
-            {row.commit.authorName}
-          </div>
-          <div role="gridcell" className={styles.date}>
-            <Tooltip content={formatAbsoluteDate(row.commit.authorTime, language)} side="top">
-              <span>{formatDate(row.commit.authorTime, language)}</span>
-            </Tooltip>
-          </div>
-          <div role="gridcell" className={styles.sha}>
-            {row.commit.shortId}
-          </div>
-        </>
-      ) : (
-        <div role="gridcell" className={styles.skeletonCell}>
+          </>
+        ) : (
           <span className={styles.skeleton} style={{ width: skeletonWidth(index) }} />
-        </div>
-      )}
+        )}
+      </div>
+      <div role="gridcell" aria-colindex={2} className={styles.author}>
+        {row?.commit.authorName}
+      </div>
+      <div role="gridcell" aria-colindex={3} className={styles.date}>
+        {row && (
+          <Tooltip content={formatAbsoluteDate(row.commit.authorTime, language)} side="top">
+            <span>{formatDate(row.commit.authorTime, language)}</span>
+          </Tooltip>
+        )}
+      </div>
+      <div role="gridcell" aria-colindex={4} className={styles.sha}>
+        {row?.commit.shortId}
+      </div>
     </div>
   );
 });
@@ -131,13 +133,17 @@ interface GraphGridProps {
 function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridProps) {
   const { t, i18n } = useTranslation();
   const { total, maxLanes, getRow, findIndex, setVisibleRange } = rows;
+  const repoId = tab.repoId;
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inset = useToolbarInset(scrollRef);
   const graphWidth = graphColumnWidth(maxLanes);
   const selectedId = useSelectedCommit(tab.id);
   const select = useSelection((s) => s.select);
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  /** A keyboard/pointer move onto a row whose page hasn't arrived: selected once it does. */
+  const [pendingIndex, setPendingIndex] = useState<number | null>(null);
+  /** Where the selected commit sits, once known. */
+  const [located, setLocated] = useState<{ id: string; index: number } | null>(null);
   const scrolledRef = useRef(false);
 
   const setRef = useCallback((el: HTMLDivElement | null) => {
@@ -157,59 +163,81 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
     useFlushSync: false,
   });
   const items = virtualizer.getVirtualItems();
-  const firstVisible = items[0]?.index ?? 0;
-  const lastVisible = items[items.length - 1]?.index ?? 0;
+  const firstRendered = items[0]?.index ?? 0;
+  const lastRendered = items[items.length - 1]?.index ?? -1;
 
   useEffect(() => {
-    setVisibleRange(firstVisible, lastVisible);
-  }, [firstVisible, lastVisible, setVisibleRange]);
+    setVisibleRange(firstRendered, Math.max(firstRendered, lastRendered));
+  }, [firstRendered, lastRendered, setVisibleRange]);
 
   // Latest values for stable callbacks.
-  const latest = useRef({ getRow, findIndex, activeIndex, selectedId, virtualizer });
+  const latest = useRef({ getRow, findIndex, virtualizer });
   useLayoutEffect(() => {
-    latest.current = { getRow, findIndex, activeIndex, selectedId, virtualizer };
+    latest.current = { getRow, findIndex, virtualizer };
   });
 
-  const moveTo = useCallback(
-    (index: number, align: "auto" | "center" = "auto") => {
-      setActiveIndex(index);
-      latest.current.virtualizer.scrollToIndex(index, { align });
-      const row = latest.current.getRow(index);
-      if (row) select(tab.id, row.commit.id);
+  /** Selects the loaded row at `index` as this grid's own choice. */
+  const commit = useCallback(
+    (index: number, row: GraphPageRow) => {
+      setPendingIndex(null);
+      setLocated({ id: row.commit.id, index });
+      select(tab.id, row.commit.id);
     },
     [select, tab.id],
   );
 
-  const onSelect = useCallback(
-    (index: number) => {
-      setActiveIndex(index);
+  const navigate = useCallback(
+    (index: number, reveal: boolean) => {
+      if (reveal) latest.current.virtualizer.scrollToIndex(index, { align: "auto" });
       const row = latest.current.getRow(index);
-      if (row) select(tab.id, row.commit.id);
+      if (row) commit(index, row);
+      else setPendingIndex(index);
     },
-    [select, tab.id],
+    [commit],
   );
 
-  // A keyboard jump onto a row that wasn't loaded yet: select it once it arrives.
-  useEffect(() => {
-    if (activeIndex === null) return;
-    const row = getRow(activeIndex);
-    if (row && row.commit.id !== latest.current.selectedId) select(tab.id, row.commit.id);
-    // Only when the active index or the loaded data changes, not on selection changes.
-  }, [activeIndex, getRow, select, tab.id]);
+  const onSelect = useCallback((index: number) => navigate(index, false), [navigate]);
 
-  // Selection set elsewhere (a previous visit to this tab, the sidebar): find its row.
+  // A pending move lands once its row loads (and only then; never re-selects later).
   useEffect(() => {
-    if (selectedId === null) return;
-    const { activeIndex: current, getRow: rowAt, findIndex: find } = latest.current;
-    if (current !== null) {
-      const row = rowAt(current);
-      if (!row || row.commit.id === selectedId) return;
+    if (pendingIndex === null) return;
+    const row = getRow(pendingIndex);
+    if (row) commit(pendingIndex, row);
+  }, [pendingIndex, getRow, commit]);
+
+  // A selection this grid didn't make (sidebar, a revisit of this tab): drop any pending
+  // move, find the commit's row (cached pages first, else the backend) and reveal it.
+  const locatedId = located?.id ?? null;
+  useEffect(() => {
+    if (selectedId === locatedId) return;
+    setPendingIndex(null);
+    if (selectedId === null) {
+      setLocated(null);
+      return;
     }
-    const index = find(selectedId);
-    if (index === undefined) return;
-    setActiveIndex(index);
-    if (current === null) latest.current.virtualizer.scrollToIndex(index, { align: "center" });
-  }, [selectedId, getRow]);
+    const id = selectedId;
+    const reveal = (index: number) => {
+      setLocated({ id, index });
+      latest.current.virtualizer.scrollToIndex(index, { align: "center" });
+    };
+    const cached = latest.current.findIndex(id);
+    if (cached !== undefined) {
+      reveal(cached);
+      return;
+    }
+    if (repoId === null) return;
+    let cancelled = false;
+    findCommitRow(repoId, id)
+      .then((index) => {
+        if (!cancelled && index !== null) reveal(index);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) console.error("ggit: could not locate the selected commit", toIpcError(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, locatedId, repoId]);
 
   // Other features (the sidebar) jump to rows through the nav store.
   useEffect(() => {
@@ -222,6 +250,11 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
       }
     };
   }, []);
+
+  const activeIndex =
+    pendingIndex ?? (located !== null && located.id === selectedId ? located.index : null);
+  const activeRendered =
+    activeIndex !== null && activeIndex >= firstRendered && activeIndex <= lastRendered;
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
@@ -259,7 +292,7 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
         return;
     }
     e.preventDefault();
-    moveTo(next);
+    navigate(next, true);
   }
 
   function onScroll() {
@@ -272,57 +305,59 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
 
   useEffect(() => () => onScrolledChange?.(false), [onScrolledChange]);
 
-  const activeRow = activeIndex === null ? undefined : getRow(activeIndex);
-  const isSelected = (index: number, row: GraphPageRow | undefined) =>
-    row ? row.commit.id === selectedId : index === activeIndex;
+  const isSelected = (index: number, row: GraphPageRow | undefined) => {
+    if (pendingIndex !== null) return index === pendingIndex;
+    return row ? row.commit.id === selectedId : index === activeIndex;
+  };
 
   return (
-    <div
-      ref={setRef}
-      className={styles.scroller}
-      role="grid"
-      aria-label={t("graph.label")}
-      aria-rowcount={total}
-      aria-colcount={5}
-      aria-activedescendant={
-        activeIndex !== null && (activeRow === undefined || activeRow.commit.id === selectedId)
-          ? rowElementId(tab.id, activeIndex)
-          : undefined
-      }
-      tabIndex={0}
-      onKeyDown={onKeyDown}
-      onScroll={onScroll}
-    >
-      <div className={styles.content} style={{ height: virtualizer.getTotalSize() }}>
-        <GraphCanvas
-          scrollElement={scrollElement}
-          total={total}
-          rowHeight={ROW_HEIGHT}
-          laneWidth={LANE_WIDTH}
-          width={graphWidth}
-          paddingStart={inset}
-          getRow={getRow}
-          headId={headId}
-        />
-        {items.map((item) => {
-          const row = getRow(item.index);
-          return (
-            <CommitRow
-              key={item.key}
-              index={item.index}
-              start={item.start}
-              id={rowElementId(tab.id, item.index)}
-              row={row}
-              badges={row ? badges.get(row.commit.id) : undefined}
-              selected={isSelected(item.index, row)}
-              graphWidth={graphWidth}
-              language={i18n.language}
-              onSelect={onSelect}
-            />
-          );
-        })}
+    <>
+      <div
+        ref={setRef}
+        className={styles.scroller}
+        role="grid"
+        aria-label={t("graph.label")}
+        aria-rowcount={total}
+        aria-colcount={COLUMN_COUNT}
+        aria-activedescendant={activeRendered ? rowElementId(tab.id, activeIndex) : undefined}
+        data-active-rendered={activeRendered || undefined}
+        tabIndex={0}
+        onKeyDown={onKeyDown}
+        onScroll={onScroll}
+      >
+        <div className={styles.content} style={{ height: virtualizer.getTotalSize() }}>
+          <GraphCanvas
+            scrollElement={scrollElement}
+            total={total}
+            rowHeight={ROW_HEIGHT}
+            laneWidth={LANE_WIDTH}
+            width={graphWidth}
+            paddingStart={inset}
+            getRow={getRow}
+            headId={headId}
+          />
+          {items.map((item) => {
+            const row = getRow(item.index);
+            return (
+              <CommitRow
+                key={item.key}
+                index={item.index}
+                start={item.start}
+                id={rowElementId(tab.id, item.index)}
+                row={row}
+                badges={row ? badges.get(row.commit.id) : undefined}
+                selected={isSelected(item.index, row)}
+                graphWidth={graphWidth}
+                language={i18n.language}
+                onSelect={onSelect}
+              />
+            );
+          })}
+        </div>
       </div>
-    </div>
+      {/* Keyboard focus with no row to ring: ring the list (below the floating toolbar). */}
+      <div className={styles.focusRing} aria-hidden="true" />
+    </>
   );
 }
 
