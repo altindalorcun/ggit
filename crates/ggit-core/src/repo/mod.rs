@@ -1,0 +1,162 @@
+//! Repository access (reads via gitoxide).
+
+mod refs;
+
+pub use refs::{LocalBranch, RefsSnapshot, RemoteBranch, RemoteGroup, StashEntry, TagRef};
+
+use serde::ser::SerializeStruct;
+use serde::{Serialize, Serializer};
+use std::path::{Path, PathBuf};
+use ts_rs::TS;
+
+/// Canonical absolute path of the working tree root (git dir for bare repos).
+pub type RepoId = String;
+
+#[derive(Debug, thiserror::Error)]
+pub enum RepoError {
+    #[error("not a git repository: {0}")]
+    NotARepository(String),
+    #[error("git error: {0}")]
+    Git(String),
+}
+
+impl RepoError {
+    fn kind(&self) -> &'static str {
+        match self {
+            RepoError::NotARepository(_) => "notARepository",
+            RepoError::Git(_) => "git",
+        }
+    }
+}
+
+/// Serializes as `{ kind, message }`.
+impl Serialize for RepoError {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut s = serializer.serialize_struct("RepoError", 2)?;
+        s.serialize_field("kind", self.kind())?;
+        s.serialize_field("message", &self.to_string())?;
+        s.end()
+    }
+}
+
+/// Shape of [`RepoError`] as it crosses IPC.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/ipc/bindings/")]
+pub struct RepoErrorShape {
+    pub kind: String,
+    pub message: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/ipc/bindings/")]
+pub enum HeadState {
+    Branch {
+        name: String,
+        target: Option<String>,
+    },
+    Detached {
+        target: String,
+    },
+    Unborn {
+        name: String,
+    },
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/ipc/bindings/")]
+pub struct RepoSummary {
+    pub id: RepoId,
+    pub name: String,
+    pub path: String,
+    pub is_bare: bool,
+    pub head: HeadState,
+}
+
+pub struct Repo {
+    inner: gix::ThreadSafeRepository,
+    root: PathBuf,
+}
+
+/// Opens the repository containing `path`, discovering upward.
+pub fn open(path: &Path) -> Result<Repo, RepoError> {
+    let inner = gix::ThreadSafeRepository::discover(path).map_err(|e| {
+        if e.is_not_found() {
+            RepoError::NotARepository(path.display().to_string())
+        } else {
+            RepoError::Git(e.to_string())
+        }
+    })?;
+    let local = inner.to_thread_local();
+    let root = local
+        .workdir()
+        .unwrap_or_else(|| local.git_dir())
+        .to_path_buf();
+    let root = std::fs::canonicalize(&root).map_err(|e| RepoError::Git(e.to_string()))?;
+    Ok(Repo { inner, root })
+}
+
+impl Repo {
+    pub fn id(&self) -> RepoId {
+        self.root.to_string_lossy().into_owned()
+    }
+
+    /// Thread-local gix handle for read operations.
+    pub fn gix(&self) -> gix::Repository {
+        self.inner.to_thread_local()
+    }
+
+    pub fn summary(&self) -> Result<RepoSummary, RepoError> {
+        let repo = self.gix();
+        let name = self
+            .root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.id());
+        Ok(RepoSummary {
+            id: self.id(),
+            name,
+            path: self.id(),
+            is_bare: repo.is_bare(),
+            head: head_state(&repo)?,
+        })
+    }
+
+    pub fn refs(&self) -> Result<RefsSnapshot, RepoError> {
+        refs::read(&self.gix())
+    }
+}
+
+fn head_state(repo: &gix::Repository) -> Result<HeadState, RepoError> {
+    let git = |e: &dyn std::fmt::Display| RepoError::Git(e.to_string());
+    let mut head = repo.head().map_err(|e| git(&e))?;
+    let name = head.referent_name().map(|n| n.shorten().to_string());
+    if head.is_unborn() {
+        return Ok(HeadState::Unborn {
+            name: name.unwrap_or_default(),
+        });
+    }
+    let target = head
+        .try_peel_to_id()
+        .map_err(|e| git(&e))?
+        .map(|id| id.to_string());
+    Ok(match (name, target) {
+        (Some(name), target) => HeadState::Branch { name, target },
+        (None, Some(target)) => HeadState::Detached { target },
+        (None, None) => return Err(RepoError::Git("HEAD has no target".into())),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repo_error_serializes_kind_and_message() {
+        let v = serde_json::to_value(RepoError::NotARepository("/x".into())).unwrap();
+        assert_eq!(v["kind"], "notARepository");
+        assert!(v["message"].as_str().unwrap().contains("/x"));
+    }
+}

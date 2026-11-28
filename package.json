@@ -9,7 +9,7 @@
     "tauri": "tauri",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
-    "check:bindings": "cargo test --workspace && git diff --exit-code src/ipc/bindings",
+    "check:bindings": "cargo test --workspace && git diff --exit-code src/ipc/bindings && test -z \"$(git status --porcelain src/ipc/bindings)\"",
     "lint": "eslint .",
     "format": "prettier --write ."
   },

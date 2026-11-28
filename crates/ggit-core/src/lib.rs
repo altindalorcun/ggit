@@ -2,6 +2,9 @@
 
 pub mod cli;
 pub mod error;
+pub mod repo;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 /// Crate version, as declared in the workspace manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

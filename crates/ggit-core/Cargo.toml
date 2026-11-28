@@ -12,8 +12,15 @@ thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 ts-rs = "10"
 which = "7"
+gix = { version = "0.91", default-features = false, features = ["sha1", "revision", "blob-diff", "status", "index"] }
+tempfile = { version = "3", optional = true }
+
+[features]
+testing = ["dep:tempfile"]
 
 [dev-dependencies]
+# Lets integration tests use `ggit_core::testing` without passing `--features testing`.
+ggit-core = { path = ".", features = ["testing"] }
 tempfile = "3"
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
