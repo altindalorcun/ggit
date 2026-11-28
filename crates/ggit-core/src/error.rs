@@ -1,7 +1,42 @@
-//! Error type shared by the git runner, serializable for the UI.
+//! Error kinds crossing IPC, and the git runner's error type.
 
-use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
+use ts_rs::TS;
+
+/// Every error kind that crosses IPC as `{ kind, message }`, from ggit-core and the
+/// app shell alike. Later tasks add variants here; the TS side (`IpcErrorKind`) is
+/// this generated union plus `"unknown"`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ErrorKind {
+    // RepoError
+    NotARepository,
+    Git,
+    // GitError
+    NotFound,
+    Spawn,
+    Failed,
+    Io,
+    Timeout,
+    // App shell
+    NotOpen,
+    Internal,
+}
+
+/// Serializes an error as the IPC shape `{ kind, message }`.
+pub fn serialize_error<S: Serializer>(
+    serializer: S,
+    kind: ErrorKind,
+    message: &str,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Wire<'a> {
+        kind: ErrorKind,
+        message: &'a str,
+    }
+    Wire { kind, message }.serialize(serializer)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
@@ -18,13 +53,13 @@ pub enum GitError {
 }
 
 impl GitError {
-    fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> ErrorKind {
         match self {
-            GitError::NotFound => "notFound",
-            GitError::Spawn(_) => "spawn",
-            GitError::Failed { .. } => "failed",
-            GitError::Io(_) => "io",
-            GitError::Timeout { .. } => "timeout",
+            GitError::NotFound => ErrorKind::NotFound,
+            GitError::Spawn(_) => ErrorKind::Spawn,
+            GitError::Failed { .. } => ErrorKind::Failed,
+            GitError::Io(_) => ErrorKind::Io,
+            GitError::Timeout { .. } => ErrorKind::Timeout,
         }
     }
 }
@@ -32,10 +67,7 @@ impl GitError {
 /// Serializes as `{ kind, message }`.
 impl Serialize for GitError {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut s = serializer.serialize_struct("GitError", 2)?;
-        s.serialize_field("kind", self.kind())?;
-        s.serialize_field("message", &self.to_string())?;
-        s.end()
+        serialize_error(serializer, self.kind(), &self.to_string())
     }
 }
 
@@ -52,5 +84,24 @@ mod tests {
         .unwrap();
         assert_eq!(v["kind"], "failed");
         assert!(v["message"].as_str().unwrap().contains("boom"));
+    }
+
+    #[test]
+    fn every_git_error_maps_to_an_error_kind() {
+        let cases = [
+            (GitError::NotFound, ErrorKind::NotFound, "notFound"),
+            (GitError::Spawn("x".into()), ErrorKind::Spawn, "spawn"),
+            (GitError::Io("x".into()), ErrorKind::Io, "io"),
+            (
+                GitError::Timeout { after_ms: 1 },
+                ErrorKind::Timeout,
+                "timeout",
+            ),
+        ];
+        for (err, kind, wire) in cases {
+            assert_eq!(err.kind(), kind);
+            assert_eq!(serde_json::to_value(kind).unwrap(), wire);
+            assert_eq!(serde_json::to_value(&err).unwrap()["kind"], wire);
+        }
     }
 }

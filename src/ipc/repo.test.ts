@@ -8,6 +8,7 @@ import {
   getGraphPage,
   getRefs,
   openRepository,
+  refreshRepository,
 } from "./repo";
 
 interface Call {
@@ -63,6 +64,12 @@ describe("repo ipc wrappers", () => {
     expect(calls).toEqual([
       { cmd: "get_file_diff", args: { id: "/r", commitId: "abc", path: "a.txt" } },
     ]);
+  });
+
+  it("refreshRepository resolves the new generation", async () => {
+    const calls = record(4);
+    await expect(refreshRepository("/r")).resolves.toBe(4);
+    expect(calls).toEqual([{ cmd: "refresh_repository", args: { id: "/r" } }]);
   });
 
   it("findCommitRow resolves the index or null", async () => {

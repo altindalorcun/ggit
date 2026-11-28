@@ -56,10 +56,14 @@ function mockRepo(total: number) {
     const end = Math.min(total, start + count);
     const rows: GraphPageRow[] = [];
     for (let i = start; i < end; i++) rows.push(row(i));
-    const page: GraphPage = { total, maxLanes: total === 0 ? 0 : 1, rows };
+    const page: GraphPage = { total, maxLanes: total === 0 ? 0 : 1, rows, generation: 1 };
     return page;
   });
   const refs: RefsSnapshot = {
+    head:
+      total > 0
+        ? { kind: "branch", name: "main", target: row(0).commit.id }
+        : { kind: "unborn", name: "main" },
     local:
       total > 0 ? [{ name: "main", target: row(0).commit.id, upstream: null, isHead: true }] : [],
     remotes: [],
@@ -249,7 +253,13 @@ describe("GraphView", () => {
 
   it("shows load errors inline", async () => {
     vi.mocked(getGraphPage).mockRejectedValue({ kind: "io", message: "disk on fire" });
-    vi.mocked(getRefs).mockResolvedValue({ local: [], remotes: [], tags: [], stashes: [] });
+    vi.mocked(getRefs).mockResolvedValue({
+      head: { kind: "unborn", name: "main" },
+      local: [],
+      remotes: [],
+      tags: [],
+      stashes: [],
+    });
     renderView(<GraphView tab={tab("/r/a")} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("disk on fire");
   });

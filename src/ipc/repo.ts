@@ -34,6 +34,11 @@ export function findCommitRow(id: string, commitId: string): Promise<number | nu
   return invoke<number | null>("find_commit_row", { id, commitId });
 }
 
+/** Full invalidation of the backend session; resolves to the new generation. */
+export function refreshRepository(id: string): Promise<number> {
+  return invoke<number>("refresh_repository", { id });
+}
+
 /** Native folder picker; `null` when the user cancels. */
 export async function pickDirectory(): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false });

@@ -1,4 +1,4 @@
-use ggit_core::repo::{open, HeadState, RefsSnapshot, RemoteBranch, RemoteGroup, RepoError};
+use ggit_core::repo::{open, HeadState, RemoteBranch, RemoteGroup, RepoError};
 use ggit_core::testing::TestRepo;
 
 #[test]
@@ -34,7 +34,45 @@ fn empty_repo_has_unborn_head() {
             name: "main".into()
         }
     );
-    assert_eq!(repo.refs().unwrap(), RefsSnapshot::default());
+    let refs = repo.refs().unwrap();
+    assert_eq!(
+        refs.head,
+        HeadState::Unborn {
+            name: "main".into()
+        }
+    );
+    assert!(refs.local.is_empty() && refs.remotes.is_empty());
+    assert!(refs.tags.is_empty() && refs.stashes.is_empty());
+}
+
+#[test]
+fn refs_snapshot_reports_head() {
+    let t = TestRepo::new();
+    let c1 = t.commit("a.txt", "a", "first");
+    t.branch("feature");
+    let repo = open(t.path()).unwrap();
+    assert_eq!(
+        repo.refs().unwrap().head,
+        HeadState::Branch {
+            name: "main".into(),
+            target: Some(c1.clone())
+        }
+    );
+    // The same handle sees a checkout made after it was opened.
+    t.checkout("feature");
+    let c2 = t.commit("b.txt", "b", "second");
+    assert_eq!(
+        repo.refs().unwrap().head,
+        HeadState::Branch {
+            name: "feature".into(),
+            target: Some(c2)
+        }
+    );
+    t.git(&["checkout", "-q", &c1]);
+    assert_eq!(
+        repo.refs().unwrap().head,
+        HeadState::Detached { target: c1 }
+    );
 }
 
 #[test]

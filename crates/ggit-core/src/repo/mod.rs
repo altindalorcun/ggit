@@ -4,7 +4,7 @@ mod refs;
 
 pub use refs::{LocalBranch, RefsSnapshot, RemoteBranch, RemoteGroup, StashEntry, TagRef};
 
-use serde::ser::SerializeStruct;
+use crate::error::{serialize_error, ErrorKind};
 use serde::{Serialize, Serializer};
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
@@ -21,10 +21,10 @@ pub enum RepoError {
 }
 
 impl RepoError {
-    fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> ErrorKind {
         match self {
-            RepoError::NotARepository(_) => "notARepository",
-            RepoError::Git(_) => "git",
+            RepoError::NotARepository(_) => ErrorKind::NotARepository,
+            RepoError::Git(_) => ErrorKind::Git,
         }
     }
 }
@@ -32,20 +32,8 @@ impl RepoError {
 /// Serializes as `{ kind, message }`.
 impl Serialize for RepoError {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut s = serializer.serialize_struct("RepoError", 2)?;
-        s.serialize_field("kind", self.kind())?;
-        s.serialize_field("message", &self.to_string())?;
-        s.end()
+        serialize_error(serializer, self.kind(), &self.to_string())
     }
-}
-
-/// Shape of [`RepoError`] as it crosses IPC.
-#[derive(Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct RepoErrorShape {
-    pub kind: String,
-    pub message: String,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
@@ -129,7 +117,7 @@ impl Repo {
     }
 }
 
-fn head_state(repo: &gix::Repository) -> Result<HeadState, RepoError> {
+pub(crate) fn head_state(repo: &gix::Repository) -> Result<HeadState, RepoError> {
     let git = |e: &dyn std::fmt::Display| RepoError::Git(e.to_string());
     let mut head = repo.head().map_err(|e| git(&e))?;
     let name = head.referent_name().map(|n| n.shorten().to_string());

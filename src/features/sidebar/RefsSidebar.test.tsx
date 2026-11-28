@@ -23,6 +23,7 @@ vi.mock("../../ipc/repo", () => ({
 const sha = (n: number) => `c${n}x`.padEnd(40, "0");
 
 const REFS: RefsSnapshot = {
+  head: { kind: "branch", name: "main", target: sha(0) },
   local: [
     { name: "main", target: sha(0), upstream: "origin/main", isHead: true },
     { name: "feature/sidebar", target: sha(60_000), upstream: null, isHead: false },
@@ -231,7 +232,7 @@ describe("RefsSidebar", () => {
       vi.mocked(getGraphPage).mockImplementation(async (_id, start, count) => {
         const rows: GraphPageRow[] = [];
         for (let i = start; i < Math.min(100_000, start + count); i++) rows.push(row(i));
-        return { total: 100_000, maxLanes: 1, rows };
+        return { total: 100_000, maxLanes: 1, rows, generation: 1 };
       });
       vi.mocked(findCommitRow).mockImplementation(async (_id, id) =>
         id === sha(60_000) ? 60_000 : null,

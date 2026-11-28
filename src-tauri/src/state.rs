@@ -1,3 +1,4 @@
+use crate::events::COMMAND_LOG_EVENT;
 use crate::session::Sessions;
 use ggit_core::cli::{env, CommandLogEntry, CommandSink, GitCli, GitVersion};
 use std::ffi::OsString;
@@ -5,10 +6,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::watch;
-
-/// Event name for Command Log entries; keep in sync with `COMMAND_LOG_EVENT` in
-/// `src/ipc/events.ts`.
-pub const COMMAND_LOG_EVENT: &str = "command-log";
 
 /// Forwards every Command Log entry to the UI as a `command-log` event.
 pub struct TauriSink {

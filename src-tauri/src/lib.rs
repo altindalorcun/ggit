@@ -1,4 +1,5 @@
 mod commands;
+mod events;
 mod session;
 mod state;
 
@@ -28,6 +29,7 @@ pub fn run() {
             commands::repo::get_commit_detail,
             commands::repo::get_file_diff,
             commands::repo::find_commit_row,
+            commands::repo::refresh_repository,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

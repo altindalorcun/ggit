@@ -1,15 +1,17 @@
 //! Snapshot of a repository's references, read with gitoxide.
 
-use super::RepoError;
+use super::{head_state, HeadState, RepoError};
 use gix::bstr::ByteSlice;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
-#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq, TS)]
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct RefsSnapshot {
+    /// HEAD as of this snapshot, so the UI never derives it from a stale summary.
+    pub head: HeadState,
     pub local: Vec<LocalBranch>,
     pub remotes: Vec<RemoteGroup>,
     pub tags: Vec<TagRef>,
@@ -145,6 +147,7 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
     tags.sort_by(|a, b| a.name.cmp(&b.name));
 
     Ok(RefsSnapshot {
+        head: head_state(repo)?,
         local,
         remotes,
         tags,

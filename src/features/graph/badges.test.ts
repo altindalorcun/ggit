@@ -3,6 +3,7 @@ import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import { buildBadgeMap } from "./badges";
 
 const refs: RefsSnapshot = {
+  head: { kind: "branch", name: "main", target: "A" },
   local: [
     { name: "feature", target: "B", upstream: "origin/feature", isHead: false },
     { name: "main", target: "A", upstream: "origin/main", isHead: true },

@@ -24,6 +24,7 @@ vi.mock("../../ipc/repo", () => ({
 const page = (summary: string): GraphPage => ({
   total: 1,
   maxLanes: 1,
+  generation: 1,
   rows: [
     {
       index: 0,

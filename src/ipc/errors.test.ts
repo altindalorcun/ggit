@@ -16,6 +16,19 @@ describe("toIpcError", () => {
     });
   });
 
+  it("keeps every backend kind", () => {
+    for (const kind of ["notARepository", "git", "notOpen", "internal", "timeout"] as const) {
+      expect(toIpcError({ kind, message: "m" })).toEqual({ kind, message: "m" });
+    }
+  });
+
+  it("maps kinds the frontend does not know to unknown, keeping the message", () => {
+    expect(toIpcError({ kind: "fromTheFuture", message: "new backend error" })).toEqual({
+      kind: "unknown",
+      message: "new backend error",
+    });
+  });
+
   it("falls back for anything else", () => {
     expect(toIpcError(new Error("boom"))).toEqual({ kind: "unknown", message: "boom" });
     expect(toIpcError(null)).toEqual({ kind: "unknown", message: "Unknown error" });
