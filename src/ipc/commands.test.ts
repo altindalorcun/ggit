@@ -1,0 +1,18 @@
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { afterEach, describe, expect, it } from "vitest";
+import type { AppInfo } from "./bindings/AppInfo";
+import { appInfo } from "./commands";
+
+describe("appInfo", () => {
+  afterEach(() => clearMocks());
+
+  it("resolves to the backend payload unchanged", async () => {
+    const expected: AppInfo = {
+      appVersion: "0.1.0",
+      gitVersion: null,
+      platform: "linux",
+    };
+    mockIPC((cmd) => (cmd === "app_info" ? expected : undefined));
+    await expect(appInfo()).resolves.toEqual(expected);
+  });
+});

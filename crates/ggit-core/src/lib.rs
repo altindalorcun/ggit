@@ -1,5 +1,8 @@
 //! ggit-core: UI-independent core of ggit. Must not depend on Tauri.
 
+pub mod cli;
+pub mod error;
+
 /// Crate version, as declared in the workspace manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
