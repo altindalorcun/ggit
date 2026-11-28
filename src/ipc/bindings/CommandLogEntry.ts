@@ -2,6 +2,14 @@
 
 export type CommandLogEntry = { id: number, cwd: string, args: Array<string>, startedAtMs: number, durationMs: number, 
 /**
- * `None` when the process could not be spawned.
+ * `None` when the process could not be spawned or timed out.
  */
-exitCode: number | null, stdout: string, stderr: string, };
+exitCode: number | null, 
+/**
+ * At most [`MAX_LOGGED_BYTES`] of the process output.
+ */
+stdout: string, stderr: string, 
+/**
+ * Repository this command ran for, when known.
+ */
+repoId: string | null, stdoutTruncated: boolean, stderrTruncated: boolean, };

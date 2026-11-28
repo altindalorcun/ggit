@@ -13,6 +13,8 @@ pub enum GitError {
     Failed { exit_code: i32, stderr: String },
     #[error("io error: {0}")]
     Io(String),
+    #[error("git timed out after {after_ms} ms")]
+    Timeout { after_ms: u64 },
 }
 
 impl GitError {
@@ -22,6 +24,7 @@ impl GitError {
             GitError::Spawn(_) => "spawn",
             GitError::Failed { .. } => "failed",
             GitError::Io(_) => "io",
+            GitError::Timeout { .. } => "timeout",
         }
     }
 }

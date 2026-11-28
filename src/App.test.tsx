@@ -17,6 +17,9 @@ const sample: CommandLogEntry = {
   exitCode: 0,
   stdout: "",
   stderr: "",
+  repoId: null,
+  stdoutTruncated: false,
+  stderrTruncated: false,
 };
 
 describe("App", () => {

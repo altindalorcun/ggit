@@ -7,7 +7,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-tokio = { version = "1", features = ["process", "io-util", "rt"] }
+tokio = { version = "1", features = ["process", "io-util", "rt", "time", "macros"] }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 ts-rs = "10"

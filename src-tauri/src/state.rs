@@ -1,8 +1,10 @@
 use crate::session::Sessions;
-use ggit_core::cli::{CommandLogEntry, CommandSink, GitCli, GitVersion};
-use std::sync::Arc;
+use ggit_core::cli::{env, CommandLogEntry, CommandSink, GitCli, GitVersion};
+use std::ffi::OsString;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
-use tokio::sync::{watch, OnceCell};
+use tokio::sync::watch;
 
 /// Event name for Command Log entries; keep in sync with `COMMAND_LOG_EVENT` in
 /// `src/ipc/events.ts`.
@@ -28,10 +30,20 @@ impl CommandSink for TauriSink {
 
 /// A git executable that was found AND answered `--version`: the only state in
 /// which git counts as available.
+#[derive(Clone)]
 pub struct ReadyGit {
-    #[allow(dead_code)] // consumed by repository commands in later phases
-    pub cli: GitCli,
+    #[allow(dead_code)] // consumed by write commands in later phases
+    pub cli: Arc<GitCli>,
     pub version: GitVersion,
+}
+
+/// Where the git probe currently stands.
+#[derive(Clone)]
+pub enum GitStatusState {
+    Probing,
+    /// No usable git (not found, or e.g. the macOS xcode-select shim without developer tools).
+    Missing,
+    Ready(ReadyGit),
 }
 
 /// Git readiness as reported to the UI.
@@ -44,68 +56,173 @@ pub enum GitStatus {
     Ready,
 }
 
+/// Produces the PATH git is searched on and runs with. Called off the async workers.
+type PathProvider = Arc<dyn Fn() -> OsString + Send + Sync>;
+
+/// Time allowed for the login shell to report its PATH.
+const LOGIN_PATH_TIMEOUT: Duration = Duration::from_secs(3);
+
 pub struct AppState {
-    /// Filled by a background probe shortly after startup so window creation is
-    /// never delayed. Uninitialized while probing; `Some(None)` when git is missing or
-    /// unusable (e.g. the macOS xcode-select shim without developer tools).
-    git: OnceCell<Option<ReadyGit>>,
-    /// Flips to `true` once the probe has stored its outcome (lets commands await it).
-    probed: watch::Sender<bool>,
+    git: watch::Sender<GitStatusState>,
+    /// Serializes probes so concurrent `reprobe_git` calls never overlap.
+    probe_lock: tokio::sync::Mutex<()>,
+    path_provider: PathProvider,
     pub sessions: Sessions,
 }
 
 impl AppState {
+    /// Production state: PATH is the login shell's PATH (resolved once, cached) merged
+    /// with the inherited one, so a Finder-launched app still finds Homebrew's git.
     pub fn new() -> Self {
+        let login: OnceLock<Option<OsString>> = OnceLock::new();
+        Self::with_path_provider(Arc::new(move || {
+            let login = login
+                .get_or_init(|| env::resolve_login_path(None, LOGIN_PATH_TIMEOUT))
+                .clone();
+            env::effective_path(std::env::var_os("PATH"), login)
+        }))
+    }
+
+    pub fn with_path_provider(path_provider: PathProvider) -> Self {
         Self {
-            git: OnceCell::new(),
-            probed: watch::channel(false).0,
+            git: watch::channel(GitStatusState::Probing).0,
+            probe_lock: tokio::sync::Mutex::new(()),
+            path_provider,
             sessions: Sessions::new(),
         }
     }
 
     /// The ready git, or `None` while probing / when git is unusable.
     #[allow(dead_code)] // consumed by write commands in later phases
-    pub fn git(&self) -> Option<&ReadyGit> {
-        self.git.get().and_then(Option::as_ref)
-    }
-
-    /// Version of the ready git, if known.
-    pub fn git_version(&self) -> Option<&GitVersion> {
-        self.git().map(|g| &g.version)
-    }
-
-    /// Whether the probe is still running, found no usable git, or found one.
-    pub fn git_status(&self) -> GitStatus {
-        match self.git.get() {
-            None => GitStatus::Probing,
-            Some(None) => GitStatus::Missing,
-            Some(Some(_)) => GitStatus::Ready,
+    pub fn git(&self) -> Option<ReadyGit> {
+        match &*self.git.borrow() {
+            GitStatusState::Ready(g) => Some(g.clone()),
+            _ => None,
         }
     }
 
-    /// Resolves once the startup probe has finished.
-    #[allow(dead_code)] // consumed by write commands in later phases
-    pub async fn wait_git_probed(&self) {
-        let mut rx = self.probed.subscribe();
-        let _ = rx.wait_for(|done| *done).await;
+    /// Version of the ready git, if known.
+    pub fn git_version(&self) -> Option<GitVersion> {
+        self.git().map(|g| g.version)
     }
 
-    /// Finds git and runs `--version` once (so `app_info` never spawns git and
-    /// pollutes the Command Log), then stores the outcome.
+    /// Whether the probe is running, found no usable git, or found one.
+    pub fn git_status(&self) -> GitStatus {
+        match &*self.git.borrow() {
+            GitStatusState::Probing => GitStatus::Probing,
+            GitStatusState::Missing => GitStatus::Missing,
+            GitStatusState::Ready(_) => GitStatus::Ready,
+        }
+    }
+
+    /// Resolves once no probe is running; `Some` when git is ready.
+    #[allow(dead_code)] // consumed by write commands in later phases
+    pub async fn wait_git_ready(&self) -> Option<ReadyGit> {
+        let mut rx = self.git.subscribe();
+        let state = rx
+            .wait_for(|s| !matches!(s, GitStatusState::Probing))
+            .await
+            .ok()?;
+        match &*state {
+            GitStatusState::Ready(g) => Some(g.clone()),
+            _ => None,
+        }
+    }
+
+    /// Finds git and runs `--version` (so `app_info` never spawns git and pollutes the
+    /// Command Log), publishing `Probing` then `Ready` or `Missing`. Safe to call again
+    /// (e.g. after installing git); concurrent calls run one after another.
     pub async fn probe_git(&self, sink: Arc<dyn CommandSink>) {
-        let ready = match GitCli::discover(sink) {
-            Ok(cli) => cli
-                .version()
-                .await
-                .ok()
-                .map(|version| ReadyGit { cli, version }),
+        let _guard = self.probe_lock.lock().await;
+        self.git.send_replace(GitStatusState::Probing);
+        let provider = self.path_provider.clone();
+        // The login shell is a blocking child process; keep it off the async workers.
+        let path = tokio::task::spawn_blocking(move || provider())
+            .await
+            .unwrap_or_default();
+        let ready = match GitCli::discover_in(&path, sink) {
+            Ok(cli) => cli.version().await.ok().map(|version| ReadyGit {
+                cli: Arc::new(cli),
+                version,
+            }),
             Err(_) => None,
         };
-        let _ = self.git.set(ready);
-        self.probed.send_replace(true);
+        self.git.send_replace(match ready {
+            Some(g) => GitStatusState::Ready(g),
+            None => GitStatusState::Missing,
+        });
     }
 }
 
 pub fn command_sink(app: AppHandle) -> Arc<dyn CommandSink> {
     Arc::new(TauriSink::new(app))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Mutex;
+
+    struct NullSink;
+    impl CommandSink for NullSink {
+        fn record(&self, _entry: CommandLogEntry) {}
+    }
+
+    fn state_with_path(path: Arc<Mutex<OsString>>) -> AppState {
+        AppState::with_path_provider(Arc::new(move || path.lock().unwrap().clone()))
+    }
+
+    #[tokio::test]
+    async fn probe_is_missing_without_git_then_ready_after_reprobe() {
+        let empty = tempfile::tempdir().unwrap();
+        let with_git = tempfile::tempdir().unwrap();
+        let fake = with_git.path().join("git");
+        std::fs::write(&fake, "#!/bin/sh\necho 'git version 2.40.1'\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let path = Arc::new(Mutex::new(empty.path().as_os_str().to_owned()));
+        let state = state_with_path(path.clone());
+        assert_eq!(state.git_status(), GitStatus::Probing);
+
+        state.probe_git(Arc::new(NullSink)).await;
+        assert_eq!(state.git_status(), GitStatus::Missing);
+        assert!(state.wait_git_ready().await.is_none());
+
+        *path.lock().unwrap() = with_git.path().as_os_str().to_owned();
+        state.probe_git(Arc::new(NullSink)).await;
+        assert_eq!(state.git_status(), GitStatus::Ready);
+        assert_eq!(state.git_version().unwrap().raw, "git version 2.40.1");
+        assert!(state.wait_git_ready().await.is_some());
+    }
+
+    #[tokio::test]
+    async fn concurrent_probes_do_not_overlap() {
+        let with_git = tempfile::tempdir().unwrap();
+        let fake = with_git.path().join("git");
+        // Records start/end markers; overlapping probes would interleave them.
+        let log = with_git.path().join("log");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\necho start >> {l}\nsleep 0.2\necho end >> {l}\necho 'git version 2.40.1'\n",
+                l = log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = Arc::new(Mutex::new(with_git.path().as_os_str().to_owned()));
+        let state = Arc::new(state_with_path(path));
+        let (a, b) = (state.clone(), state.clone());
+        let t1 = tokio::spawn(async move { a.probe_git(Arc::new(NullSink)).await });
+        let t2 = tokio::spawn(async move { b.probe_git(Arc::new(NullSink)).await });
+        t1.await.unwrap();
+        t2.await.unwrap();
+        let lines: Vec<String> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        assert_eq!(lines, ["start", "end", "start", "end"]);
+    }
 }

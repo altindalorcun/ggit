@@ -20,6 +20,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app::app_info,
+            commands::app::reprobe_git,
             commands::repo::open_repository,
             commands::repo::close_repository,
             commands::repo::get_refs,

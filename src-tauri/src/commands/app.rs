@@ -1,7 +1,7 @@
-use crate::state::{AppState, GitStatus};
+use crate::state::{command_sink, AppState, GitStatus};
 use ggit_core::cli::GitVersion;
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, State};
 use ts_rs::TS;
 
 #[derive(Serialize, Debug, PartialEq, TS)]
@@ -36,7 +36,18 @@ pub fn build_app_info(status: GitStatus, git: Option<&GitVersion>, platform: &st
 
 #[tauri::command]
 pub fn app_info(state: State<'_, AppState>) -> AppInfo {
-    build_app_info(state.git_status(), state.git_version(), platform())
+    build_app_info(state.git_status(), state.git_version().as_ref(), platform())
+}
+
+/// Runs the git probe again (e.g. after the user installed git) and reports the result.
+#[tauri::command]
+pub async fn reprobe_git(app: AppHandle, state: State<'_, AppState>) -> Result<AppInfo, ()> {
+    state.probe_git(command_sink(app)).await;
+    Ok(build_app_info(
+        state.git_status(),
+        state.git_version().as_ref(),
+        platform(),
+    ))
 }
 
 #[cfg(test)]

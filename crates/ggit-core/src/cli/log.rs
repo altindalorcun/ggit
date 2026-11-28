@@ -23,10 +23,31 @@ pub struct CommandLogEntry {
     pub started_at_ms: u64,
     #[ts(type = "number")]
     pub duration_ms: u64,
-    /// `None` when the process could not be spawned.
+    /// `None` when the process could not be spawned or timed out.
     pub exit_code: Option<i32>,
+    /// At most [`MAX_LOGGED_BYTES`] of the process output.
     pub stdout: String,
     pub stderr: String,
+    /// Repository this command ran for, when known.
+    pub repo_id: Option<String>,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+}
+
+/// Cap for each logged stdout/stderr copy.
+pub const MAX_LOGGED_BYTES: usize = 64 * 1024;
+
+/// Cuts `s` to at most `max` bytes on a char boundary; the flag says if it was cut.
+pub(crate) fn truncate_for_log(mut s: String, max: usize) -> (String, bool) {
+    if s.len() <= max {
+        return (s, false);
+    }
+    let mut cut = max;
+    while !s.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    s.truncate(cut);
+    (s, true)
 }
 
 pub trait CommandSink: Send + Sync {

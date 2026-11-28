@@ -16,6 +16,9 @@ function entry(overrides: Partial<CommandLogEntry>): CommandLogEntry {
     exitCode: 0,
     stdout: "",
     stderr: "",
+    repoId: null,
+    stdoutTruncated: false,
+    stderrTruncated: false,
     ...overrides,
   };
 }
