@@ -26,8 +26,6 @@ git -C "$target" symbolic-ref HEAD refs/heads/main
 export LC_ALL=C
 cd "$target"
 
-# Path of file i: d<a>/d<b>/d<c>/f<i>.txt (10 x 10 x 10 directories at most).
-
 # Create all files in one awk pass (portable, avoids a fork per file).
 awk -v n="$count" 'BEGIN {
   for (i = 0; i < n; i++) {

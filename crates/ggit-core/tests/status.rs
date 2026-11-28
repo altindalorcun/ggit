@@ -398,3 +398,100 @@ fn submodule_head_moved_is_modified() {
     assert_eq!(paths(&s.unstaged), ["sm"]);
     assert_eq!(s.unstaged[0].kind, StatusKind::Modified);
 }
+
+fn git_in(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
+    Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn dirty_submodule_worktree_is_modified_not_clean() {
+    let sub = TestRepo::new();
+    sub.commit("s.txt", "1\n", "s1");
+    let t = base();
+    t.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        sub.path().to_str().unwrap(),
+        "sm",
+    ]);
+    t.git(&["commit", "-q", "-m", "add sm"]);
+    assert!(check(&t).is_clean);
+    std::fs::write(t.path().join("sm/s.txt"), "dirty\n").unwrap();
+    write(&t, "sm/untr.txt", "new");
+    let s = check(&t);
+    assert!(!s.is_clean);
+    assert_eq!(paths(&s.unstaged), ["sm"]);
+    assert_eq!(s.unstaged[0].kind, StatusKind::Modified);
+    assert!(s.untracked.is_empty());
+}
+
+#[test]
+fn stat_only_changes_count_as_needs_index_refresh() {
+    let t = base();
+    t.commit("c.txt", "three\n", "c3");
+    // Rewrite identical content: mtime changes, content does not.
+    for f in ["a.txt", "b.txt", "c.txt"] {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(t.path().join(f), std::fs::read(t.path().join(f)).unwrap()).unwrap();
+    }
+    let s = check(&t);
+    assert!(s.needs_index_refresh);
+    assert!(s.unstaged.is_empty() && s.is_clean);
+}
+
+#[cfg(unix)]
+#[test]
+fn ignored_directory_is_not_walked() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = base();
+    t.commit(".gitignore", "node_modules/\n", "ignore");
+    for i in 0..1000 {
+        write(&t, &format!("node_modules/pkg{}/f{i}.js", i % 10), "x");
+    }
+    let locked = t.path().join("node_modules/locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::write(locked.join("hidden.js"), "x").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let result = std::panic::catch_unwind(|| check(&t));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let s = result.unwrap();
+    assert!(s.is_clean);
+}
+
+#[test]
+fn deleted_by_us_conflict() {
+    let t = base();
+    t.branch("topic");
+    t.git(&["rm", "-q", "a.txt"]);
+    t.git(&["commit", "-q", "-m", "delete a"]);
+    t.checkout("topic");
+    t.commit("a.txt", "topic edit\n", "edit a");
+    t.checkout("main");
+    assert!(!git_in(t.path(), &["merge", "topic"]).status.success());
+    let s = check(&t);
+    assert_eq!(paths(&s.conflicted), ["a.txt"]);
+    assert!(s.staged.is_empty() && s.unstaged.is_empty());
+}
+
+#[test]
+fn both_added_conflict() {
+    let t = base();
+    t.branch("topic");
+    t.commit("new.txt", "main\n", "main adds");
+    t.checkout("topic");
+    t.commit("new.txt", "topic\n", "topic adds");
+    t.checkout("main");
+    assert!(!git_in(t.path(), &["merge", "topic"]).status.success());
+    let s = check(&t);
+    assert_eq!(paths(&s.conflicted), ["new.txt"]);
+    assert!(s.staged.is_empty() && s.unstaged.is_empty());
+}

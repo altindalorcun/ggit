@@ -41,6 +41,10 @@ pub struct WorkingStatus {
     pub unstaged: Vec<StatusEntry>,
     pub untracked: Vec<StatusEntry>,
     pub conflicted: Vec<StatusEntry>,
+    /// Entries git would refresh in the index (stat changed, content unchanged); the app
+    /// may run `git update-index --refresh` when this is set. gix only exposes whether any
+    /// such entries exist, not how many.
+    pub needs_index_refresh: bool,
     pub is_clean: bool,
 }
 
@@ -62,21 +66,19 @@ pub fn status(repo: &Repo) -> Result<WorkingStatus, RepoError> {
         // Worktree-side renames are not detected, like git's porcelain.
         .index_worktree_rewrites(None)
         .index_worktree_submodules(gix::status::Submodule::Given {
-            ignore: gix::submodule::config::Ignore::Dirty,
+            ignore: gix::submodule::config::Ignore::None,
             check_dirty: true,
         });
-    let iter = platform.into_iter(None).map_err(|e| git(&e))?;
+    let mut iter = platform.into_iter(None).map_err(|e| git(&e))?;
 
     let mut staged = Vec::new();
     let mut unstaged = Vec::new();
     let mut untracked = Vec::new();
     let mut conflicted = Vec::new();
-    for item in iter {
+    for item in iter.by_ref() {
         match item.map_err(|e| git(&e))? {
             gix::status::Item::TreeIndex(change) => {
-                if let Some(entry) = tree_index_entry(change) {
-                    staged.push(entry);
-                }
+                staged.push(tree_index_entry(change));
             }
             gix::status::Item::IndexWorktree(item) => match item {
                 Item::Modification {
@@ -120,11 +122,15 @@ pub fn status(repo: &Repo) -> Result<WorkingStatus, RepoError> {
         }
     }
 
+    // The iterator absorbs stat-only updates (`NeedsUpdate`) and remembers them.
+    let needs_index_refresh = iter.outcome_mut().is_some_and(|o| o.has_changes());
+
     // A conflicted path is reported only as conflicted.
     if !conflicted.is_empty() {
-        let is_conflicted = |e: &StatusEntry| conflicted.iter().any(|c| c.path == e.path);
-        staged.retain(|e| !is_conflicted(e));
-        unstaged.retain(|e| !is_conflicted(e));
+        let paths: std::collections::HashSet<&str> =
+            conflicted.iter().map(|c| c.path.as_str()).collect();
+        staged.retain(|e| !paths.contains(e.path.as_str()));
+        unstaged.retain(|e| !paths.contains(e.path.as_str()));
     }
     for list in [&mut staged, &mut unstaged, &mut untracked, &mut conflicted] {
         list.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
@@ -143,6 +149,7 @@ pub fn status(repo: &Repo) -> Result<WorkingStatus, RepoError> {
         unstaged,
         untracked,
         conflicted,
+        needs_index_refresh,
         is_clean,
     })
 }
@@ -158,7 +165,7 @@ fn type_class(mode: Mode) -> u8 {
     }
 }
 
-fn tree_index_entry(change: gix::diff::index::Change) -> Option<StatusEntry> {
+fn tree_index_entry(change: gix::diff::index::Change) -> StatusEntry {
     use gix::diff::index::Change as C;
     let (path, old_path, kind) = match change {
         C::Addition { location, .. } => (location.to_string(), None, StatusKind::Added),
@@ -193,11 +200,11 @@ fn tree_index_entry(change: gix::diff::index::Change) -> Option<StatusEntry> {
             }
         }
     };
-    Some(StatusEntry {
+    StatusEntry {
         path,
         old_path,
         kind,
-    })
+    }
 }
 
 /// Upstream short name plus (ahead, behind) of HEAD against it; `(None, 0, 0)` when
