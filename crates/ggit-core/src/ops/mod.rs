@@ -1,0 +1,202 @@
+//! Write operations as previewable plans (ADR-0002: every write goes through the git CLI).
+//!
+//! A builder validates its input and returns an [`OpPlan`]: the exact git invocations
+//! (argument vectors, optional stdin) the operation will run, plus the data a
+//! Risky Action dialog needs. Nothing touches the repository until [`execute`] runs
+//! the plan, so the UI can preview the commands first.
+
+mod commit;
+mod index;
+mod patch;
+
+pub use commit::plan_commit;
+pub use index::{
+    plan_discard, plan_discard_hunk, plan_stage, plan_stage_hunk, plan_unstage, plan_unstage_hunk,
+};
+
+use crate::cli::{CommandOutput, GitCli, GitInvocation};
+use crate::error::{ErrorKind, GitError};
+use serde::Serialize;
+use std::path::Path;
+use ts_rs::TS;
+
+/// Lines of stdin shown in a [`CommandView`].
+const PREVIEW_LINES: usize = 20;
+/// Bytes of stdin shown in a [`CommandView`].
+const PREVIEW_BYTES: usize = 4096;
+
+/// What a destructive plan loses, for the Risky Action dialog.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum RiskyConsequence {
+    /// The working-tree changes of these files (untracked files are deleted).
+    DiscardChanges { paths: Vec<String> },
+    /// One hunk of the working-tree changes of `path`; `lines` counts its added and
+    /// deleted lines.
+    DiscardHunk { path: String, lines: u32 },
+}
+
+/// One git invocation as the Command Preview shows it.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CommandView {
+    /// Arguments after `git`.
+    pub args: Vec<String>,
+    /// The first 20 lines (at most 4 KiB, lossy UTF-8) of what is piped to stdin.
+    pub stdin_preview: Option<String>,
+}
+
+/// A validated write operation, ready to preview and run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpPlan {
+    pub invocations: Vec<GitInvocation>,
+    pub risky: Option<RiskyConsequence>,
+}
+
+impl OpPlan {
+    fn single(invocation: GitInvocation) -> OpPlan {
+        OpPlan {
+            invocations: vec![invocation],
+            risky: None,
+        }
+    }
+
+    /// The invocations as the Command Preview shows them.
+    pub fn view(&self) -> Vec<CommandView> {
+        self.invocations
+            .iter()
+            .map(|inv| CommandView {
+                args: inv.args.clone(),
+                stdin_preview: inv.stdin.as_deref().map(stdin_preview),
+            })
+            .collect()
+    }
+}
+
+fn stdin_preview(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let mut end: usize = text
+        .split_inclusive('\n')
+        .take(PREVIEW_LINES)
+        .map(str::len)
+        .sum();
+    if end > PREVIEW_BYTES {
+        end = PREVIEW_BYTES;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+    }
+    text[..end].to_string()
+}
+
+/// `args` as owned strings.
+fn invocation(args: &[&str], stdin: Option<Vec<u8>>) -> GitInvocation {
+    GitInvocation {
+        args: args.iter().map(|a| a.to_string()).collect(),
+        stdin,
+    }
+}
+
+/// Runs the plan's invocations in order through `cli` (each recorded in the Command
+/// Log under `repo_id`) and stops at the first failure. `cwd` must be the working-tree
+/// root: `git apply` ignores patched paths outside the directory it runs in.
+///
+/// A non-zero exit becomes [`GitError::Failed`] whose `stderr` holds git's stderr
+/// followed by its stdout (git prints some refusals, like "nothing to commit", on
+/// stdout); pass it to [`classify_error`]. Earlier invocations are not rolled back.
+pub async fn execute(
+    cli: &GitCli,
+    cwd: &Path,
+    repo_id: Option<&str>,
+    plan: &OpPlan,
+) -> Result<Vec<CommandOutput>, GitError> {
+    let mut outputs = Vec::with_capacity(plan.invocations.len());
+    for inv in &plan.invocations {
+        let out = cli.run_invocation(cwd, inv, repo_id).await?;
+        if out.exit_code != 0 {
+            return Err(GitError::Failed {
+                exit_code: out.exit_code,
+                stderr: failure_text(&out),
+            });
+        }
+        outputs.push(out);
+    }
+    Ok(outputs)
+}
+
+fn failure_text(out: &CommandOutput) -> String {
+    match (out.stderr.trim().is_empty(), out.stdout.trim().is_empty()) {
+        (_, true) => out.stderr.clone(),
+        (true, false) => out.stdout.clone(),
+        (false, false) => format!("{}\n{}", out.stderr.trim_end(), out.stdout),
+    }
+}
+
+/// Maps git's failure output (see [`execute`]) to an error kind the UI can act on,
+/// or `None` when it is not one of the known cases. Matches git's English messages.
+pub fn classify_error(output: &str) -> Option<ErrorKind> {
+    const IDENTITY: &[&str] = &["Please tell me who you are", "identity unknown"];
+    const EMPTY: &[&str] = &["Aborting commit due to empty commit message"];
+    const NOTHING: &[&str] = &[
+        "nothing to commit",
+        "no changes added to commit",
+        "nothing added to commit",
+    ];
+    const PATCH: &[&str] = &[
+        "patch does not apply",
+        "patch failed:",
+        "does not exist in index",
+        "does not match index",
+        "already exists in index",
+        "already exists in working directory",
+        "No valid patches in input",
+        "corrupt patch",
+        "is beyond a symbolic link",
+    ];
+    let has = |needles: &[&str]| needles.iter().any(|n| output.contains(n));
+    [
+        (IDENTITY, ErrorKind::IdentityMissing),
+        (EMPTY, ErrorKind::EmptyMessage),
+        (NOTHING, ErrorKind::NothingToCommit),
+        (PATCH, ErrorKind::PatchFailed),
+    ]
+    .into_iter()
+    .find(|(needles, _)| has(needles))
+    .map(|(_, kind)| kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_keeps_whole_lines_then_caps_bytes() {
+        assert_eq!(stdin_preview(b"a\nb"), "a\nb");
+        let many: String = (0..25).map(|i| format!("{i}\n")).collect();
+        assert_eq!(
+            stdin_preview(many.as_bytes()).lines().count(),
+            PREVIEW_LINES
+        );
+        let wide = "ç".repeat(3000);
+        let p = stdin_preview(wide.as_bytes());
+        assert_eq!(p.len(), PREVIEW_BYTES);
+        assert_eq!(stdin_preview(b"\xff\n"), "\u{FFFD}\n");
+    }
+
+    #[test]
+    fn failure_text_prefers_stderr_and_keeps_stdout() {
+        let out = |stdout: &str, stderr: &str| CommandOutput {
+            exit_code: 1,
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        };
+        assert_eq!(failure_text(&out("", "err\n")), "err\n");
+        assert_eq!(
+            failure_text(&out("nothing to commit\n", "")),
+            "nothing to commit\n"
+        );
+        assert_eq!(failure_text(&out("out\n", "err\n")), "err\nout\n");
+    }
+}

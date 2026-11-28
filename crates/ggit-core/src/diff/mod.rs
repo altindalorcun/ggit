@@ -4,7 +4,7 @@
 //! indices**, `[start, end)`, into `DiffLine::text`.
 
 pub mod intraline;
-mod worktree;
+pub(crate) mod worktree;
 
 pub use worktree::{worktree_diff, DiffSide};
 
@@ -303,16 +303,18 @@ fn load_sides(repo: &gix::Repository, ch: &Change) -> Result<Option<Sides>, Repo
     Ok(Some((read_blob(repo, ch.old)?, read_blob(repo, ch.new)?)))
 }
 
-fn is_binary(bytes: &[u8]) -> bool {
+pub(crate) fn is_binary(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(BINARY_SNIFF)].contains(&0)
 }
 
-fn strip_eol(line: &str) -> &str {
-    let l = line.strip_suffix('\n').unwrap_or(line);
-    l.strip_suffix('\r').unwrap_or(l)
+/// A line without its trailing `\n` / `\r\n`.
+fn strip_eol(line: &[u8]) -> &[u8] {
+    let l = line.strip_suffix(b"\n").unwrap_or(line);
+    l.strip_suffix(b"\r").unwrap_or(l)
 }
 
-fn range_header(start0: usize, len: usize) -> (u32, String) {
+/// `(start, header text)` of one side of a hunk header, from a 0-based start and length.
+pub(crate) fn range_header(start0: usize, len: usize) -> (u32, String) {
     // Git prints the line *before* the range for empty ranges, and omits ",1".
     let start = if len == 0 { start0 } else { start0 + 1 } as u32;
     let s = if len == 1 {
@@ -324,8 +326,8 @@ fn range_header(start0: usize, len: usize) -> (u32, String) {
 }
 
 /// Splits on `\n` only (like git), keeping the terminators.
-fn split_lines(s: &str) -> Vec<&str> {
-    s.split_inclusive('\n').collect()
+fn split_lines(s: &[u8]) -> Vec<&[u8]> {
+    s.split_inclusive(|&c| c == b'\n').collect()
 }
 
 fn diff_config() -> similar::TextDiffConfig {
@@ -335,8 +337,7 @@ fn diff_config() -> similar::TextDiffConfig {
 }
 
 fn count_lines(old: &[u8], new: &[u8]) -> (u32, u32) {
-    let (o, n) = (String::from_utf8_lossy(old), String::from_utf8_lossy(new));
-    let (a, b) = (split_lines(&o), split_lines(&n));
+    let (a, b) = (split_lines(old), split_lines(new));
     let diff = diff_config().diff_slices(&a, &b);
     let (mut add, mut del) = (0u32, 0u32);
     for c in diff.iter_all_changes() {
@@ -375,57 +376,125 @@ fn apply_intraline(lines: &mut [DiffLine]) {
     }
 }
 
-fn build_hunks(old: &[u8], new: &[u8]) -> (Vec<Hunk>, bool) {
-    let (o, n) = (String::from_utf8_lossy(old), String::from_utf8_lossy(new));
-    let (a, b) = (split_lines(&o), split_lines(&n));
+/// One line of a [`RawHunk`]: its kind, 1-based line numbers and exact bytes,
+/// including the `\n` terminator when the line has one.
+pub(crate) struct RawLine<'a> {
+    pub kind: LineKind,
+    pub old_no: Option<u32>,
+    pub new_no: Option<u32>,
+    pub bytes: &'a [u8],
+}
+
+/// A hunk over raw bytes. Display hunks ([`Hunk`]) and patches (`ops::patch`) are both
+/// derived from these, so a hunk index means the same lines in both.
+pub(crate) struct RawHunk<'a> {
+    /// 0-based start and length of the hunk on each side.
+    pub old_start0: usize,
+    pub old_len: usize,
+    pub new_start0: usize,
+    pub new_len: usize,
+    pub lines: Vec<RawLine<'a>>,
+}
+
+impl RawHunk<'_> {
+    pub(crate) fn header(&self) -> String {
+        let (_, old_h) = range_header(self.old_start0, self.old_len);
+        let (_, new_h) = range_header(self.new_start0, self.new_len);
+        format!("@@ -{old_h} +{new_h} @@")
+    }
+}
+
+/// Every hunk of the LF-split, byte-exact line diff of `old` -> `new`
+/// (Myers, [`CONTEXT`] lines of context). Lines compare as raw bytes, so distinct
+/// invalid UTF-8 never collapses into equal replacement characters.
+pub(crate) fn raw_hunks<'a>(old: &'a [u8], new: &'a [u8]) -> Vec<RawHunk<'a>> {
+    let (a, b) = (split_lines(old), split_lines(new));
     let diff = diff_config().diff_slices(&a, &b);
     let mut hunks = Vec::new();
-    let mut budget = MAX_DIFF_LINES;
-    let mut truncated = false;
     for group in diff.grouped_ops(CONTEXT) {
-        if budget == 0 {
-            truncated = true;
-            break;
-        }
         let (Some(first), Some(last)) = (group.first(), group.last()) else {
             continue;
         };
         let old_start0 = first.old_range().start;
         let new_start0 = first.new_range().start;
-        let old_len = last.old_range().end - old_start0;
-        let new_len = last.new_range().end - new_start0;
-        let (old_start, old_h) = range_header(old_start0, old_len);
-        let (new_start, new_h) = range_header(new_start0, new_len);
-
         let mut lines = Vec::new();
         for op in &group {
             for c in diff.iter_changes(op) {
-                let kind = match c.tag() {
-                    ChangeTag::Equal => LineKind::Context,
-                    ChangeTag::Delete => LineKind::Del,
-                    ChangeTag::Insert => LineKind::Add,
+                let (kind, bytes) = match (c.tag(), c.old_index(), c.new_index()) {
+                    (ChangeTag::Equal, Some(o), _) => (LineKind::Context, a[o]),
+                    (ChangeTag::Delete, Some(o), _) => (LineKind::Del, a[o]),
+                    (ChangeTag::Insert, _, Some(n)) => (LineKind::Add, b[n]),
+                    // similar always sets the index of the side a change belongs to.
+                    _ => continue,
                 };
-                lines.push(DiffLine {
+                lines.push(RawLine {
                     kind,
                     old_no: c.old_index().map(|i| i as u32 + 1),
                     new_no: c.new_index().map(|i| i as u32 + 1),
-                    text: strip_eol(c.value()).to_string(),
-                    highlights: Vec::new(),
+                    bytes,
                 });
             }
         }
-        if lines.len() > budget {
-            lines.truncate(budget);
+        hunks.push(RawHunk {
+            old_start0,
+            old_len: last.old_range().end - old_start0,
+            new_start0,
+            new_len: last.new_range().end - new_start0,
+            lines,
+        });
+    }
+    hunks
+}
+
+/// How many leading hunks of `hunks` [`build_hunks`] shows in full (it truncates after
+/// [`MAX_DIFF_LINES`] lines). Only these may be turned into patches.
+pub(crate) fn complete_hunks(hunks: &[RawHunk<'_>]) -> usize {
+    let mut budget = MAX_DIFF_LINES;
+    hunks
+        .iter()
+        .take_while(|h| {
+            let fits = h.lines.len() <= budget;
+            budget = budget.saturating_sub(h.lines.len());
+            fits
+        })
+        .count()
+}
+
+fn build_hunks(old: &[u8], new: &[u8]) -> (Vec<Hunk>, bool) {
+    let mut hunks = Vec::new();
+    let mut budget = MAX_DIFF_LINES;
+    let mut truncated = false;
+    for raw in raw_hunks(old, new) {
+        if budget == 0 {
+            truncated = true;
+            break;
+        }
+        let header = raw.header();
+        let mut lines: Vec<DiffLine> = raw
+            .lines
+            .iter()
+            .take(budget)
+            .map(|l| DiffLine {
+                kind: l.kind,
+                old_no: l.old_no,
+                new_no: l.new_no,
+                text: String::from_utf8_lossy(strip_eol(l.bytes)).into_owned(),
+                highlights: Vec::new(),
+            })
+            .collect();
+        if lines.len() < raw.lines.len() {
             truncated = true;
         }
         budget -= lines.len();
         apply_intraline(&mut lines);
+        let (old_start, _) = range_header(raw.old_start0, raw.old_len);
+        let (new_start, _) = range_header(raw.new_start0, raw.new_len);
         hunks.push(Hunk {
-            header: format!("@@ -{old_h} +{new_h} @@"),
+            header,
             old_start,
-            old_lines: old_len as u32,
+            old_lines: raw.old_len as u32,
             new_start,
-            new_lines: new_len as u32,
+            new_lines: raw.new_len as u32,
             lines,
         });
     }
@@ -516,6 +585,9 @@ mod tests {
     #[test]
     fn timeout_constant_and_lf_only_splitting() {
         assert_eq!(DIFF_TIMEOUT, std::time::Duration::from_millis(1500));
-        assert_eq!(split_lines("a\rb\nc"), vec!["a\rb\n", "c"]);
+        assert_eq!(
+            split_lines(b"a\rb\nc"),
+            vec![b"a\rb\n".as_slice(), b"c".as_slice()]
+        );
     }
 }

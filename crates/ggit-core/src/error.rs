@@ -21,6 +21,18 @@ pub enum ErrorKind {
     InvalidPath,
     /// The path has unmerged index stages; it has no single staged/unstaged diff.
     Conflicted,
+    /// A commit message is empty (after trimming, or after git's `--cleanup=strip`).
+    EmptyMessage,
+    /// The requested hunk cannot be turned into a patch: it no longer exists, or the
+    /// file is binary, too large, a submodule, a type change or truncated in the diff.
+    HunkUnavailable,
+    // Write operations, classified from git's output (`ops::classify_error`)
+    /// git has no user name/email to commit with.
+    IdentityMissing,
+    /// `git commit` found nothing staged.
+    NothingToCommit,
+    /// `git apply` rejected a hunk patch (the file changed since the plan was built).
+    PatchFailed,
     // GitError
     /// The git executable is missing (not on PATH).
     GitNotFound,

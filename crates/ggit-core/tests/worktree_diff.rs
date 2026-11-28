@@ -23,7 +23,7 @@ fn git_diff(t: &TestRepo, args: &[&str]) -> String {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    String::from_utf8(out.stdout).expect("utf8 diff")
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 fn oracle(t: &TestRepo, side: DiffSide, path: &str) -> HunkSummary {
@@ -402,4 +402,16 @@ fn dot_git_components_are_rejected_at_any_depth() {
     for ok in [".gitignore", ".github/x", "a.git", "x/.gitattributes"] {
         resolve_worktree_path(t.path(), ok).unwrap_or_else(|e| panic!("{ok:?}: {e}"));
     }
+}
+
+#[test]
+fn distinct_non_utf8_lines_are_not_equal() {
+    // Lossy decoding maps both lines to U+FFFD U+FFFD; they must still differ.
+    let t = TestRepo::new();
+    std::fs::write(t.path().join("b.txt"), b"x\n\xff\xfe\ny\n").unwrap();
+    t.git(&["add", "b.txt"]);
+    t.git(&["commit", "-q", "-m", "base"]);
+    write(&t, "b.txt", b"x\n\xfe\xff\ny\n");
+    let d = check(&t, DiffSide::Unstaged, "b.txt");
+    assert_eq!(d.hunks[0].lines[1].text, "\u{FFFD}\u{FFFD}");
 }

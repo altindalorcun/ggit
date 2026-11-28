@@ -19,9 +19,10 @@ fn is_dot_git(name: &std::ffi::OsStr) -> bool {
 ///
 /// Lexical rules: non-empty, relative, no NUL, and every component is `Normal`
 /// (so `..`, `.`, absolute paths and Windows prefixes are rejected). Every *parent*
-/// component must then exist as a real directory (checked with `symlink_metadata`):
-/// a symlinked or non-directory parent is rejected, so the result can never reach
-/// outside `root` through a link. The final component is not inspected and may be a
+/// component that exists must then be a real directory (checked with
+/// `symlink_metadata`): a symlinked or non-directory parent is rejected, so the result
+/// can never reach outside `root` through a link. A missing parent ends the check (see
+/// the caveats below). The final component is not inspected and may be a
 /// symlink or missing. Any component equal to `.git` (ASCII case-insensitive, also
 /// with trailing dots or spaces, at any depth) is rejected. All rejections are
 /// `RepoError::InvalidPath`.

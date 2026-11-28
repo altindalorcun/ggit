@@ -26,6 +26,10 @@ pub enum RepoError {
     InvalidPath(String),
     #[error("{0} is conflicted")]
     Conflicted(String),
+    #[error("commit message is empty")]
+    EmptyMessage,
+    #[error("hunk unavailable: {0}")]
+    HunkUnavailable(String),
 }
 
 impl RepoError {
@@ -37,6 +41,8 @@ impl RepoError {
             RepoError::PathNotChanged(_) => ErrorKind::PathNotChanged,
             RepoError::InvalidPath(_) => ErrorKind::InvalidPath,
             RepoError::Conflicted(_) => ErrorKind::Conflicted,
+            RepoError::EmptyMessage => ErrorKind::EmptyMessage,
+            RepoError::HunkUnavailable(_) => ErrorKind::HunkUnavailable,
         }
     }
 }

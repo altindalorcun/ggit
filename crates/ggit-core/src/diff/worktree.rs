@@ -20,33 +20,60 @@ pub enum DiffSide {
     Untracked,
 }
 
-/// One side's content: a size-checked blob, a gitlink, or nothing.
-enum Side {
+/// The git mode of a blob side, as written in patch headers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BlobMode {
+    Regular,
+    Executable,
+    Symlink,
+}
+
+impl BlobMode {
+    pub(crate) fn octal(self) -> &'static str {
+        match self {
+            BlobMode::Regular => "100644",
+            BlobMode::Executable => "100755",
+            BlobMode::Symlink => "120000",
+        }
+    }
+}
+
+/// One side's content: a size-checked blob with its mode, a gitlink, or nothing.
+pub(crate) enum Side {
     Absent,
     Gitlink,
     TooLarge,
-    Bytes(Vec<u8>),
+    Bytes(Vec<u8>, BlobMode),
 }
 
-fn blob_side(g: &gix::Repository, id: gix::ObjectId, is_gitlink: bool) -> Result<Side, RepoError> {
-    if is_gitlink {
+fn blob_side(
+    g: &gix::Repository,
+    id: gix::ObjectId,
+    mode: Option<BlobMode>,
+) -> Result<Side, RepoError> {
+    let Some(mode) = mode else {
         return Ok(Side::Gitlink);
-    }
+    };
     if g.find_header(id).map_err(|e| git_err(&e))?.size() > MAX_DIFF_BYTES {
         return Ok(Side::TooLarge);
     }
     Ok(Side::Bytes(
         g.find_object(id).map_err(|e| git_err(&e))?.detach().data,
+        mode,
     ))
 }
 
-/// Whether the index holds unmerged (stage 1-3) entries for `path`.
-fn is_conflicted(g: &gix::Repository, path: &str) -> Result<bool, RepoError> {
+/// Whether `index` holds unmerged (stage 1-3) entries for `path`.
+pub(crate) fn has_conflict_stages(index: &gix::index::State, path: &str) -> bool {
     use gix::index::entry::Stage;
-    let index = g.index_or_empty().map_err(|e| git_err(&e))?;
-    Ok([Stage::Base, Stage::Ours, Stage::Theirs]
+    [Stage::Base, Stage::Ours, Stage::Theirs]
         .into_iter()
-        .any(|st| index.entry_by_path_and_stage(path.into(), st).is_some()))
+        .any(|st| index.entry_by_path_and_stage(path.into(), st).is_some())
+}
+
+fn is_conflicted(g: &gix::Repository, path: &str) -> Result<bool, RepoError> {
+    let index = g.index_or_empty().map_err(|e| git_err(&e))?;
+    Ok(has_conflict_stages(&index, path))
 }
 
 fn head_side(g: &gix::Repository, path: &str) -> Result<Side, RepoError> {
@@ -62,22 +89,48 @@ fn head_side(g: &gix::Repository, path: &str) -> Result<Side, RepoError> {
         .lookup_entry_by_path(Path::new(path))
         .map_err(|e| git_err(&e))?
     {
-        Some(e) if !e.mode().is_tree() => blob_side(g, e.object_id(), e.mode().is_commit()),
+        Some(e) if !e.mode().is_tree() => {
+            let m = e.mode();
+            let mode = if m.is_commit() {
+                None
+            } else if m.is_link() {
+                Some(BlobMode::Symlink)
+            } else if m.is_executable() {
+                Some(BlobMode::Executable)
+            } else {
+                Some(BlobMode::Regular)
+            };
+            blob_side(g, e.object_id(), mode)
+        }
         _ => Ok(Side::Absent),
     }
 }
 
 fn index_side(g: &gix::Repository, path: &str) -> Result<Side, RepoError> {
+    use gix::index::entry::Mode;
     let index = g.index_or_empty().map_err(|e| git_err(&e))?;
     match index.entry_by_path(path.into()) {
-        Some(e) => blob_side(g, e.id, e.mode == gix::index::entry::Mode::COMMIT),
+        Some(e) => {
+            let mode = match e.mode {
+                Mode::COMMIT => None,
+                Mode::SYMLINK => Some(BlobMode::Symlink),
+                Mode::FILE_EXECUTABLE => Some(BlobMode::Executable),
+                _ => Some(BlobMode::Regular),
+            };
+            blob_side(g, e.id, mode)
+        }
         None => Ok(Side::Absent),
     }
 }
 
+/// Whether git records the executable bit (`core.fileMode`, default on).
+fn trusts_exec_bit(g: &gix::Repository) -> bool {
+    cfg!(unix) && g.config_snapshot().boolean("core.fileMode").unwrap_or(true)
+}
+
 /// The working-tree file at `path`: a symlink reads as its target text (like git),
 /// a missing file as `Absent`. Size is checked from metadata before reading.
-fn worktree_side(root: &Path, path: &str) -> Result<Side, RepoError> {
+fn worktree_side(root: &Path, path: &str, exec_bit: bool) -> Result<Side, RepoError> {
     let full = resolve_worktree_path(root, path)?;
     let meta = match std::fs::symlink_metadata(&full) {
         Ok(m) => m,
@@ -90,7 +143,7 @@ fn worktree_side(root: &Path, path: &str) -> Result<Side, RepoError> {
         let bytes = std::os::unix::ffi::OsStrExt::as_bytes(target.as_os_str()).to_vec();
         #[cfg(not(unix))]
         let bytes = target.to_string_lossy().into_owned().into_bytes();
-        return Ok(Side::Bytes(bytes));
+        return Ok(Side::Bytes(bytes, BlobMode::Symlink));
     }
     if meta.is_dir() {
         // A nested repository (untracked submodule) counts as a gitlink.
@@ -105,7 +158,63 @@ fn worktree_side(root: &Path, path: &str) -> Result<Side, RepoError> {
     if meta.len() > MAX_DIFF_BYTES {
         return Ok(Side::TooLarge);
     }
-    Ok(Side::Bytes(std::fs::read(&full).map_err(|e| git_err(&e))?))
+    #[cfg(unix)]
+    let executable =
+        exec_bit && std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0;
+    #[cfg(not(unix))]
+    let executable = {
+        let _ = exec_bit; // the executable bit is not recorded on this platform
+        false
+    };
+    let mode = if executable {
+        BlobMode::Executable
+    } else {
+        BlobMode::Regular
+    };
+    Ok(Side::Bytes(
+        std::fs::read(&full).map_err(|e| git_err(&e))?,
+        mode,
+    ))
+}
+
+/// The old and new side of `path` for `side`, after the same validation as
+/// [`worktree_diff`] (bare repo, invalid path, conflict, path absent on its sides).
+pub(crate) fn sides(repo: &Repo, path: &str, side: DiffSide) -> Result<(Side, Side), RepoError> {
+    let g = repo.gix();
+    if g.is_bare() {
+        return Err(RepoError::Bare(repo.id()));
+    }
+    let root = repo.id();
+    let root = Path::new(&root);
+    resolve_worktree_path(root, path)?;
+    if side != DiffSide::Untracked && is_conflicted(&g, path)? {
+        return Err(RepoError::Conflicted(path.to_string()));
+    }
+    let exec_bit = trusts_exec_bit(&g);
+    let (old, new) = match side {
+        DiffSide::Staged => (head_side(&g, path)?, index_side(&g, path)?),
+        DiffSide::Unstaged => {
+            let old = index_side(&g, path)?;
+            // A gitlink in the index is never read from the working tree.
+            let new = if matches!(old, Side::Gitlink) {
+                Side::Absent
+            } else {
+                worktree_side(root, path, exec_bit)?
+            };
+            (old, new)
+        }
+        DiffSide::Untracked => (Side::Absent, worktree_side(root, path, exec_bit)?),
+    };
+    // An unstaged diff needs an index entry, an untracked one a file.
+    let missing = match side {
+        DiffSide::Staged => matches!((&old, &new), (Side::Absent, Side::Absent)),
+        DiffSide::Unstaged => matches!(old, Side::Absent),
+        DiffSide::Untracked => matches!(new, Side::Absent),
+    };
+    if missing {
+        return Err(RepoError::PathNotChanged(path.to_string()));
+    }
+    Ok((old, new))
 }
 
 /// Diff of one file's working-copy state, with the same shape and limits as a commit
@@ -120,39 +229,7 @@ fn worktree_side(root: &Path, path: &str) -> Result<Side, RepoError> {
 /// `RepoError::Conflicted`, and one that is not a plain repo-relative path (or has a
 /// symlinked parent directory) with `RepoError::InvalidPath`.
 pub fn worktree_diff(repo: &Repo, path: &str, side: DiffSide) -> Result<FileDiff, RepoError> {
-    let g = repo.gix();
-    if g.is_bare() {
-        return Err(RepoError::Bare(repo.id()));
-    }
-    let root = repo.id();
-    let root = Path::new(&root);
-    resolve_worktree_path(root, path)?;
-    if side != DiffSide::Untracked && is_conflicted(&g, path)? {
-        return Err(RepoError::Conflicted(path.to_string()));
-    }
-    let (old, new) = match side {
-        DiffSide::Staged => (head_side(&g, path)?, index_side(&g, path)?),
-        DiffSide::Unstaged => {
-            let old = index_side(&g, path)?;
-            // A gitlink in the index is never read from the working tree.
-            let new = if matches!(old, Side::Gitlink) {
-                Side::Absent
-            } else {
-                worktree_side(root, path)?
-            };
-            (old, new)
-        }
-        DiffSide::Untracked => (Side::Absent, worktree_side(root, path)?),
-    };
-    // An unstaged diff needs an index entry, an untracked one a file.
-    let missing = match side {
-        DiffSide::Staged => matches!((&old, &new), (Side::Absent, Side::Absent)),
-        DiffSide::Unstaged => matches!(old, Side::Absent),
-        DiffSide::Untracked => matches!(new, Side::Absent),
-    };
-    if missing {
-        return Err(RepoError::PathNotChanged(path.to_string()));
-    }
+    let (old, new) = sides(repo, path, side)?;
     let path = path.to_string();
     match (old, new) {
         (Side::Gitlink, _) | (_, Side::Gitlink) => Ok(FileDiff {
@@ -165,7 +242,7 @@ pub fn worktree_diff(repo: &Repo, path: &str, side: DiffSide) -> Result<FileDiff
         }),
         (o, n) => {
             let bytes = |s: Side| match s {
-                Side::Bytes(b) => b,
+                Side::Bytes(b, _) => b,
                 _ => Vec::new(),
             };
             Ok(FileDiff::from_bytes(path, &bytes(o), &bytes(n)))
