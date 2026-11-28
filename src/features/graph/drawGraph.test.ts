@@ -83,11 +83,35 @@ describe("drawGraph", () => {
 
   it("draws merge commits hollow: the node is cleared and stroked, not filled", () => {
     const { ctx, calls } = mockContext();
-    drawGraph(ctx, [merge], OPTS);
+    drawGraph(ctx, [merge], { ...OPTS, merges: [true] });
     const arcAt = calls.findIndex((c) => c.name === "arc");
     const after = calls.slice(arcAt + 1).map((c) => c.name);
-    expect(after).toContain("stroke");
+    expect(after).toEqual(["fill", "stroke"]);
     expect(ctx.globalCompositeOperation).toBe("source-over");
+  });
+
+  it("takes merge-ness from the flag, even when the other parent is outside the walk", () => {
+    // A merge whose second parent was not walked (e.g. shallow): no merge edge at all.
+    const shallowMerge: GraphRow = {
+      lane: 0,
+      color: 0,
+      edges: [{ fromLane: 0, toLane: 0, color: 0, kind: "pass" }],
+    };
+    const hollow = mockContext();
+    drawGraph(hollow.ctx, [shallowMerge, root], { ...OPTS, merges: [true, false] });
+    const firstArc = hollow.calls.findIndex((c) => c.name === "arc");
+    expect(hollow.calls.slice(firstArc + 1, firstArc + 3).map((c) => c.name)).toEqual([
+      "fill",
+      "stroke",
+    ]);
+    expect(hollow.calls[firstArc].args[2]).toBeLessThan(4);
+
+    // Without the flag, a row with a merge edge is a plain filled node.
+    const filled = mockContext();
+    drawGraph(filled.ctx, [merge], OPTS);
+    const arcAt = filled.calls.findIndex((c) => c.name === "arc");
+    expect(filled.calls[arcAt].args[2]).toBe(4);
+    expect(filled.calls.slice(arcAt + 1).map((c) => c.name)).toEqual(["fill"]);
   });
 
   it("rings the HEAD node with the accent color", () => {

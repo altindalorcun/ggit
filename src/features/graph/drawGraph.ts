@@ -33,6 +33,12 @@ export interface DrawGraphOptions {
   accent?: string;
   /** CSS-pixel y of `rows[0]`'s top edge on the canvas (default 0). */
   offsetY?: number;
+  /**
+   * Aligned with `rows`: true for merge commits (>= 2 parents), drawn hollow. Taken from
+   * the commit's parents, not its edges: a merge whose other parent is outside the walk
+   * has no merge edge but is still a merge.
+   */
+  merges?: readonly boolean[];
 }
 
 /** Horizontal inset of lane 0 inside the graph column (half of its 12px slack). */
@@ -49,11 +55,6 @@ export function laneX(lane: number, laneWidth: number): number {
   return GRAPH_PADDING + lane * laneWidth + laneWidth / 2;
 }
 
-/** A merge commit is the only kind of row that sends a `merge` edge out of its own lane. */
-function isMerge(row: GraphRow): boolean {
-  return row.edges.some((e) => e.kind === "merge" && e.fromLane === row.lane);
-}
-
 /**
  * Draws `rows` (one per consecutive commit row, `undefined` = not loaded yet) onto
  * `ctx`. Each edge runs from its row's center line to the next row's: straight for
@@ -65,7 +66,17 @@ export function drawGraph(
   rows: readonly (GraphRow | undefined)[],
   opts: DrawGraphOptions,
 ): void {
-  const { rowHeight, laneWidth, firstIndex, colors, dpr, headRow, accent, offsetY = 0 } = opts;
+  const {
+    rowHeight,
+    laneWidth,
+    firstIndex,
+    colors,
+    dpr,
+    headRow,
+    accent,
+    offsetY = 0,
+    merges,
+  } = opts;
   const half = rowHeight / 2;
   const bend = rowHeight * 0.55;
   const color = (i: number) => colors[i % colors.length] ?? "";
@@ -125,7 +136,7 @@ export function drawGraph(
     }
 
     ctx.beginPath();
-    if (isMerge(row)) {
+    if (merges?.[k]) {
       // Hollow: clear the lines inside (the row's own background shows), then outline.
       ctx.arc(x, y, NODE_RADIUS - HOLLOW_LINE_WIDTH / 2, 0, TAU);
       ctx.globalCompositeOperation = "destination-out";

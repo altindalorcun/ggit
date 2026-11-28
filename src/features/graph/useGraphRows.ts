@@ -12,6 +12,24 @@ const RANGE_DEBOUNCE_MS = 60;
 /** ...but a long, continuous scroll still loads pages on the way. */
 const RANGE_MAX_WAIT_MS = 150;
 
+/**
+ * Pages out of the observed range are dropped from the cache this long after they leave
+ * it, so a long scroll through a large history doesn't retain every page.
+ */
+const PAGE_GC_MS = 45_000;
+
+/** commit id -> row index, built once per cached page on first lookup. */
+const pageIndexes = new WeakMap<GraphPage, Map<string, number>>();
+
+function indexOfPage(page: GraphPage): Map<string, number> {
+  let index = pageIndexes.get(page);
+  if (!index) {
+    index = new Map(page.rows.map((r) => [r.commit.id, r.index]));
+    pageIndexes.set(page, index);
+  }
+  return index;
+}
+
 export const graphPageKey = (repoId: string | null, page: number) =>
   ["graph", repoId, page] as const;
 
@@ -69,14 +87,14 @@ export function useGraphRows(repoId: string | null): GraphRows {
   const meta = client.getQueryData<GraphPage>(graphPageKey(repoId, 0));
   const lastPage =
     meta === undefined ? range[1] : Math.max(0, Math.ceil(meta.total / GRAPH_PAGE_SIZE) - 1);
-  const pageIndexes = useMemo(() => {
+  const observedPages = useMemo(() => {
     const out = [0];
     for (let p = Math.max(1, range[0]); p <= Math.min(range[1], lastPage); p++) out.push(p);
     return out;
   }, [range, lastPage]);
 
   const results = useQueries({
-    queries: pageIndexes.map((page) => ({
+    queries: observedPages.map((page) => ({
       queryKey: graphPageKey(repoId, page),
       queryFn: async () => {
         try {
@@ -86,6 +104,7 @@ export function useGraphRows(repoId: string | null): GraphRows {
         }
       },
       enabled: repoId !== null,
+      gcTime: PAGE_GC_MS,
       // Pages are large and immutable once fetched: skip the deep structural compare.
       structuralSharing: false,
     })),
@@ -97,8 +116,8 @@ export function useGraphRows(repoId: string | null): GraphRows {
   let pagesKey = "";
   results.forEach((r, i) => {
     if (r.data) {
-      pages.set(pageIndexes[i], r.data.rows);
-      pagesKey += `${pageIndexes[i]}@${r.dataUpdatedAt},`;
+      pages.set(observedPages[i], r.data.rows);
+      pagesKey += `${observedPages[i]}@${r.dataUpdatedAt},`;
     }
     if (r.error && !error) error = toIpcError(r.error);
   });
@@ -121,8 +140,8 @@ export function useGraphRows(repoId: string | null): GraphRows {
   const findIndex = useCallback(
     (commitId: string) => {
       for (const [, page] of client.getQueriesData<GraphPage>({ queryKey: ["graph", repoId] })) {
-        const hit = page?.rows.find((r) => r.commit.id === commitId);
-        if (hit) return hit.index;
+        const hit = page && indexOfPage(page).get(commitId);
+        if (hit !== undefined) return hit;
       }
       return undefined;
     },

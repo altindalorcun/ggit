@@ -4,6 +4,23 @@ import type { GraphRow } from "../../ipc/bindings/GraphRow";
 import { drawGraph } from "./drawGraph";
 import styles from "./GraphView.module.css";
 
+/** Backing-store height cap in device pixels (WebKit/GPU texture limits, memory). */
+export const MAX_BACKING_PX = 8192;
+
+/**
+ * Rows the canvas covers: the viewport plus half a viewport above and below, cut down
+ * so the backing store stays within MAX_BACKING_PX. A viewport too tall even for that
+ * is drawn at a reduced pixel ratio rather than left partly blank.
+ */
+export function canvasWindow(viewportRows: number, rowHeight: number, dpr: number) {
+  const buffer = Math.ceil(viewportRows / 2) + 1;
+  const capRows = Math.floor(MAX_BACKING_PX / (rowHeight * dpr));
+  const windowRows = Math.max(viewportRows + 2, Math.min(viewportRows + 2 * buffer, capRows));
+  const scale = Math.min(dpr, MAX_BACKING_PX / (windowRows * rowHeight));
+  const margin = Math.floor((windowRows - viewportRows) / 4);
+  return { windowRows, margin, scale };
+}
+
 const LANE_TOKENS = Array.from({ length: 8 }, (_, i) => `--lane-${i}`);
 
 interface Palette {
@@ -70,7 +87,8 @@ export interface GraphCanvasProps {
 
 /**
  * One canvas for the whole graph column. It lives inside the scrolled content and
- * covers the viewport plus one viewport above and below, so native scrolling moves
+ * covers the viewport plus about half a viewport above and below (see
+ * `canvasWindow`), so native scrolling moves
  * lines and rows together with no lag; it is repositioned and redrawn (in
  * `requestAnimationFrame`) only when the viewport nears its edge, when rows load,
  * or when size, theme or pixel density change.
@@ -97,24 +115,25 @@ export const GraphCanvas = memo(function GraphCanvas(props: GraphCanvasProps) {
     if (!canvas || !scrollElement) return;
     const viewportRows = Math.ceil(scrollElement.clientHeight / rowHeight);
     if (viewportRows === 0) return;
-    const windowRows = viewportRows * 3 + 2;
+    const { windowRows, margin, scale } = canvasWindow(viewportRows, rowHeight, v.dpr);
     const scrollRow = Math.max(0, Math.floor((scrollElement.scrollTop - paddingStart) / rowHeight));
-    const margin = Math.floor(viewportRows / 2);
     const end = v.first + windowRows;
     const outside =
       v.first < 0 ||
       v.rows !== windowRows ||
-      (v.first > 0 && scrollRow - v.first < margin) ||
-      (end < total && end - (scrollRow + viewportRows) < margin);
+      scrollRow < v.first + (v.first > 0 ? margin : 0) ||
+      scrollRow + viewportRows > end - (end < total ? margin : 0);
     if (!outside && !v.dirty) return;
 
-    if (outside) v.first = Math.max(0, scrollRow - viewportRows);
+    if (outside) {
+      v.first = Math.max(0, scrollRow - Math.floor((windowRows - viewportRows) / 2));
+    }
     v.rows = windowRows;
     v.dirty = false;
 
     const cssHeight = windowRows * rowHeight;
-    const backingWidth = Math.round(width * v.dpr);
-    const backingHeight = Math.round(cssHeight * v.dpr);
+    const backingWidth = Math.round(width * scale);
+    const backingHeight = Math.min(MAX_BACKING_PX, Math.round(cssHeight * scale));
     if (canvas.width !== backingWidth) canvas.width = backingWidth;
     if (canvas.height !== backingHeight) canvas.height = backingHeight;
     canvas.style.width = `${width}px`;
@@ -127,10 +146,12 @@ export const GraphCanvas = memo(function GraphCanvas(props: GraphCanvasProps) {
     const from = Math.max(0, v.first - 1);
     const to = Math.min(total - 1, v.first + windowRows);
     const rows: (GraphRow | undefined)[] = [];
+    const merges: boolean[] = [];
     let headRow: number | undefined;
     for (let i = from; i <= to; i++) {
       const row = getRow(i);
       rows.push(row?.graph);
+      merges.push((row?.commit.parents.length ?? 0) >= 2);
       if (row && row.commit.id === headId) headRow = i;
     }
     drawGraph(ctx, rows, {
@@ -139,8 +160,9 @@ export const GraphCanvas = memo(function GraphCanvas(props: GraphCanvasProps) {
       firstIndex: from,
       colors: v.palette.lanes,
       accent: v.palette.accent,
-      dpr: v.dpr,
+      dpr: scale,
       headRow,
+      merges,
       offsetY: (from - v.first) * rowHeight,
     });
   }, []);
