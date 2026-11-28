@@ -1,0 +1,31 @@
+{
+  "app": { "name": "ggit" },
+  "welcome": {
+    "title": "Welcome to ggit",
+    "subtitle": "A fast, friendly Git client.",
+    "openRepository": "Open Repository",
+    "cloneRepository": "Clone Repository",
+    "newRepository": "New Repository",
+    "tutorialTitle": "New to Git?",
+    "tutorialBody": "Take a short interactive tutorial and learn the basics by doing.",
+    "startTutorial": "Start Tutorial",
+    "recent": "Recent",
+    "noRecent": "No recent repositories yet."
+  },
+  "toolbar": { "commandLog": "Command Log" },
+  "commandLog": {
+    "title": "Command Log",
+    "empty": "No commands have run yet.",
+    "clear": "Clear",
+    "exitCode": "Exit code",
+    "duration": "Duration",
+    "failed": "Failed",
+    "succeeded": "Succeeded"
+  },
+  "common": {
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "close": "Close",
+    "dismiss": "Dismiss"
+  }
+}
