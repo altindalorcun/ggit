@@ -6,7 +6,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Debug, PartialEq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct AppInfo {
     pub app_version: String,
     pub git_status: GitStatus,

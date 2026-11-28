@@ -8,7 +8,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct RefsSnapshot {
     pub local: Vec<LocalBranch>,
     pub remotes: Vec<RemoteGroup>,
@@ -18,7 +18,7 @@ pub struct RefsSnapshot {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct LocalBranch {
     pub name: String,
     pub target: String,
@@ -29,7 +29,7 @@ pub struct LocalBranch {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct RemoteGroup {
     pub remote: String,
     pub branches: Vec<RemoteBranch>,
@@ -37,7 +37,7 @@ pub struct RemoteGroup {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct RemoteBranch {
     /// Branch name without the remote prefix.
     pub name: String,
@@ -47,7 +47,7 @@ pub struct RemoteBranch {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct TagRef {
     pub name: String,
     /// Peeled commit id.
@@ -57,7 +57,7 @@ pub struct TagRef {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct StashEntry {
     pub index: u32,
     pub message: String,

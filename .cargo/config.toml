@@ -1,0 +1,4 @@
+# ts-rs writes every exported binding (and its dependencies) here, relative to the repo
+# root, so cross-crate imports stay sibling-relative inside src/ipc/bindings.
+[env]
+TS_RS_EXPORT_DIR = { value = "src/ipc/bindings", relative = true }

@@ -13,7 +13,7 @@ pub(crate) fn next_id() -> u64 {
 
 #[derive(Serialize, Clone, Debug, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct CommandLogEntry {
     #[ts(type = "number")]
     pub id: u64,

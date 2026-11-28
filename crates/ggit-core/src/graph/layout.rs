@@ -14,7 +14,7 @@ use ts_rs::TS;
 /// Kind of a line segment between two consecutive rows.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub enum EdgeKind {
     /// A lane continuing to the next row.
     Pass,
@@ -26,7 +26,7 @@ pub enum EdgeKind {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 /// Line segment from a lane on this row's center line to a lane on the next
 /// row's center line.
 pub struct Edge {
@@ -39,7 +39,7 @@ pub struct Edge {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct GraphRow {
     /// Lane of this row's commit.
     pub lane: u16,
@@ -50,7 +50,7 @@ pub struct GraphRow {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct GraphLayout {
     /// One row per input commit, in input order.
     pub rows: Vec<GraphRow>,

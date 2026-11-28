@@ -47,7 +47,7 @@ impl Serialize for AppError {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct CommitSummary {
     pub id: String,
     /// First 7 hex characters of `id`.
@@ -63,7 +63,7 @@ pub struct CommitSummary {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct GraphPageRow {
     pub index: u32,
     pub commit: CommitSummary,
@@ -72,7 +72,7 @@ pub struct GraphPageRow {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct GraphPage {
     pub total: u32,
     pub max_lanes: u16,

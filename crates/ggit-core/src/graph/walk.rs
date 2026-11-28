@@ -22,7 +22,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct CommitInfo {
     pub id: String,
     pub parents: Vec<String>,

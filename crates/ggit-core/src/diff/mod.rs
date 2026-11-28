@@ -23,7 +23,7 @@ pub const DIFF_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "lowercase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub enum FileStatus {
     Added,
     Modified,
@@ -34,7 +34,7 @@ pub enum FileStatus {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct ChangedFile {
     pub path: String,
     pub old_path: Option<String>,
@@ -48,7 +48,7 @@ pub struct ChangedFile {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct CommitDetail {
     pub id: String,
     pub parents: Vec<String>,
@@ -66,7 +66,7 @@ pub struct CommitDetail {
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "lowercase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub enum LineKind {
     Context,
     Add,
@@ -75,7 +75,7 @@ pub enum LineKind {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct DiffLine {
     pub kind: LineKind,
     pub old_no: Option<u32>,
@@ -88,7 +88,7 @@ pub struct DiffLine {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct Hunk {
     pub header: String,
     pub old_start: u32,
@@ -100,7 +100,7 @@ pub struct Hunk {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct FileDiff {
     pub path: String,
     pub binary: bool,

@@ -37,7 +37,7 @@ pub struct ReadyGit {
 /// Git readiness as reported to the UI.
 #[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../src/ipc/bindings/")]
+#[ts(export)]
 pub enum GitStatus {
     Probing,
     Missing,

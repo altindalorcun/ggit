@@ -42,7 +42,7 @@ impl Serialize for RepoError {
 /// Shape of [`RepoError`] as it crosses IPC.
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct RepoErrorShape {
     pub kind: String,
     pub message: String,
@@ -50,7 +50,7 @@ pub struct RepoErrorShape {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub enum HeadState {
     Branch {
         name: String,
@@ -66,7 +66,7 @@ pub enum HeadState {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, export_to = "../../../src/ipc/bindings/")]
+#[ts(export)]
 pub struct RepoSummary {
     pub id: RepoId,
     pub name: String,
