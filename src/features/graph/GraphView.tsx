@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { GitCommitHorizontal } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -9,7 +8,8 @@ import type { RepoTab } from "../../app/store/tabs";
 import { toast, Tooltip } from "../../design/primitives";
 import type { GraphPageRow } from "../../ipc/bindings/GraphPageRow";
 import { toIpcError } from "../../ipc/errors";
-import { findCommitRow, getRefs } from "../../ipc/repo";
+import { findCommitRow } from "../../ipc/repo";
+import { useRefs } from "../repo/useRefs";
 import { buildBadgeMap } from "./badges";
 import type { Badge } from "./badges";
 import { formatAbsoluteDate, formatDate } from "./formatDate";
@@ -391,17 +391,7 @@ export interface GraphViewProps {
 export function GraphView({ tab, onScrolledChange }: GraphViewProps) {
   const { t } = useTranslation();
   const rows = useGraphRows(tab.repoId);
-  const refs = useQuery({
-    queryKey: ["refs", tab.repoId],
-    queryFn: async () => {
-      try {
-        return await getRefs(tab.repoId ?? "");
-      } catch (e) {
-        throw toIpcError(e);
-      }
-    },
-    enabled: tab.repoId !== null,
-  });
+  const refs = useRefs(tab.repoId);
 
   const head = tab.head;
   const badges = useMemo(() => buildBadgeMap(refs.data, head), [refs.data, head]);

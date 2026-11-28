@@ -54,7 +54,9 @@
     "cancel": "Cancel",
     "confirm": "Confirm",
     "close": "Close",
-    "dismiss": "Dismiss"
+    "dismiss": "Dismiss",
+    "copied": "Copied",
+    "retry": "Try again"
   },
   "errors": {
     "unexpectedTitle": "Something went wrong",
@@ -72,5 +74,57 @@
     "loadFailed": "Couldn't load the commit graph: {{message}}",
     "withUpstream": "{{name}}, in sync with {{upstream}}",
     "upstreamHere": ", in sync with {{upstream}}"
+  },
+  "sidebar": {
+    "label": "Branches, tags and stashes",
+    "filter": "Filter",
+    "filterPlaceholder": "Filter",
+    "local": "Local",
+    "remotes": "Remotes",
+    "tags": "Tags",
+    "stashes": "Stashes",
+    "none": "None",
+    "noMatches": "No refs match “{{filter}}”",
+    "currentBranch": "current branch",
+    "loading": "Loading refs…",
+    "loadFailed": "Couldn't load refs: {{message}}"
+  },
+  "detail": {
+    "empty": "No commit selected",
+    "emptyHint": "Select a commit to see its details.",
+    "loading": "Loading commit…",
+    "loadFailed": "Couldn't load the commit: {{message}}",
+    "copySha": "Copy SHA",
+    "copyFailed": "Couldn't copy to the clipboard",
+    "sha": "SHA",
+    "parents_one": "Parent",
+    "parents_other": "Parents",
+    "selectParent": "Select parent {{sha}}",
+    "authored": "Authored",
+    "committedBy": "Committed by {{name}}",
+    "files_one": "{{count}} changed file",
+    "files_other": "{{count}} changed files",
+    "noFiles": "No file changes",
+    "binary": "binary",
+    "tooLarge": "too large",
+    "renamedFrom": "from {{path}}",
+    "status": {
+      "added": "Added",
+      "modified": "Modified",
+      "deleted": "Deleted",
+      "renamed": "Renamed",
+      "typechange": "Type changed"
+    }
+  },
+  "diff": {
+    "label": "Diff of {{path}}",
+    "back": "Back to graph",
+    "loading": "Loading diff…",
+    "loadFailed": "Couldn't load the diff: {{message}}",
+    "binary": "Binary file not shown.",
+    "tooLarge": "This file is too large to display.",
+    "truncated": "This diff was truncated. The rest of the file isn't shown.",
+    "empty": "No content changes.",
+    "lines": "{{additions}} additions, {{deletions}} deletions"
   }
 }

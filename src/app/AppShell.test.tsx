@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { isMac } from "../design/platform";
 import { useCommandLog } from "../features/command-log/store";
+import { useDiffView } from "../features/commit-detail/diffStore";
+import { useSelection } from "../features/graph/selection";
 import { summaryFor } from "../test/summary";
 import { initI18n } from "../i18n";
 import { AppShell } from "./AppShell";
@@ -14,6 +16,24 @@ vi.mock("../design/platform", () => ({ isMac: vi.fn(() => false) }));
 vi.mock("../ipc/repo", () => ({
   getGraphPage: vi.fn(async () => ({ total: 0, maxLanes: 0, rows: [] })),
   getRefs: vi.fn(async () => ({ local: [], remotes: [], tags: [], stashes: [] })),
+  findCommitRow: vi.fn(async () => null),
+  getCommitDetail: vi.fn(() => new Promise(() => {})),
+  getFileDiff: vi.fn(async () => ({
+    path: "src/a.ts",
+    binary: false,
+    tooLarge: false,
+    truncated: false,
+    hunks: [
+      {
+        header: "@@ -1 +1 @@",
+        oldStart: 1,
+        oldLines: 1,
+        newStart: 1,
+        newLines: 1,
+        lines: [{ kind: "add", oldNo: null, newNo: 1, text: "hello diff", highlights: [] }],
+      },
+    ],
+  })),
 }));
 
 function renderShell() {
@@ -32,6 +52,8 @@ describe("AppShell", () => {
   beforeEach(() => {
     useTabs.setState({ tabs: [], activeId: null, restoring: false });
     useCommandLog.setState({ entries: [], open: false });
+    useDiffView.setState({ open: null });
+    useSelection.setState({ selectedByTab: {} });
   });
 
   afterEach(() => {
@@ -111,5 +133,60 @@ describe("AppShell", () => {
     vi.mocked(isMac).mockReturnValue(false);
     renderShell();
     expect(screen.getByTestId("toolbar")).not.toHaveAttribute("data-platform", "mac");
+  });
+
+  describe("diff view", () => {
+    const COMMIT = "c".repeat(40);
+
+    function openDiff(tabId: string) {
+      act(() => {
+        useSelection.getState().select(tabId, COMMIT);
+        useDiffView.getState().openDiff({ tabId, commitId: COMMIT, path: "src/a.ts" });
+      });
+    }
+
+    it("shows the diff over the graph, keeping the graph mounted, and Esc returns", async () => {
+      const tabId = useTabs.getState().openTab(summaryFor("/work/ggit"));
+      renderShell();
+      const graph = screen.getByTestId("graph-view");
+      openDiff(tabId);
+
+      expect(await screen.findByText("hello diff")).toBeInTheDocument();
+      expect(screen.getByTestId("main")).toContainElement(screen.getByTestId("diff-view"));
+      expect(screen.getByTestId("graph-view")).toBe(graph);
+      expect(graph.parentElement).toHaveAttribute("inert");
+
+      await userEvent.setup().keyboard("{Escape}");
+      expect(screen.queryByTestId("diff-view")).not.toBeInTheDocument();
+      expect(screen.getByTestId("graph-view")).toBe(graph);
+      expect(graph.parentElement).not.toHaveAttribute("inert");
+      expect(useSelection.getState().selectedByTab[tabId]).toBe(COMMIT);
+    });
+
+    it("closes the diff when switching tabs", async () => {
+      const first = useTabs.getState().openTab(summaryFor("/work/one"));
+      const second = useTabs.getState().openTab(summaryFor("/work/two"));
+      act(() => useTabs.getState().activate(first));
+      renderShell();
+      openDiff(first);
+      expect(await screen.findByTestId("diff-view")).toBeInTheDocument();
+
+      act(() => useTabs.getState().activate(second));
+      expect(screen.queryByTestId("diff-view")).not.toBeInTheDocument();
+      expect(useDiffView.getState().open).toBeNull();
+
+      act(() => useTabs.getState().activate(first));
+      expect(screen.queryByTestId("diff-view")).not.toBeInTheDocument();
+    });
+
+    it("closes the diff when another commit is selected", async () => {
+      const tabId = useTabs.getState().openTab(summaryFor("/work/ggit"));
+      renderShell();
+      openDiff(tabId);
+      expect(await screen.findByTestId("diff-view")).toBeInTheDocument();
+      act(() => useSelection.getState().select(tabId, "d".repeat(40)));
+      expect(screen.queryByTestId("diff-view")).not.toBeInTheDocument();
+      expect(useDiffView.getState().open).toBeNull();
+    });
   });
 });

@@ -6,13 +6,19 @@ import { useTranslation } from "react-i18next";
 import { spring, useReducedMotionSafe } from "../design/motion";
 import { isMac } from "../design/platform";
 import { CommandLogPanel } from "../features/command-log/CommandLogPanel";
+import { CommitDetailPanel } from "../features/commit-detail/CommitDetailPanel";
+import { useDiffView } from "../features/commit-detail/diffStore";
+import { DiffView } from "../features/commit-detail/DiffView";
 import { GraphView } from "../features/graph/GraphView";
+import { useSelectedCommit } from "../features/graph/selection";
 import { useCommandLog } from "../features/command-log/store";
+import { RefsSidebar } from "../features/sidebar/RefsSidebar";
 import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
 import { DETAIL_REGION_ID } from "./regions";
 import { Resizer } from "./Resizer";
 import { useLayout } from "./store/layout";
 import { useTabs } from "./store/tabs";
+import type { RepoTab } from "./store/tabs";
 import { REPO_PANEL_ID, tabElementId } from "./TabBar";
 import { COMMAND_LOG_REGION_ID, Toolbar } from "./Toolbar";
 import styles from "./AppShell.module.css";
@@ -83,6 +89,45 @@ function CommandLogDock() {
   );
 }
 
+interface RepoMainProps {
+  tab: RepoTab;
+  onScrolledChange(scrolled: boolean): void;
+}
+
+/**
+ * The main region of a Repository Tab: the commit graph, with a file diff laid over it.
+ * The graph stays mounted (hidden and inert) under the diff, so returning to it keeps
+ * its scroll position and selection. A diff belongs to one tab and commit: switching
+ * tabs or selecting another commit closes it.
+ */
+function RepoMain({ tab, onScrolledChange }: RepoMainProps) {
+  const open = useDiffView((s) => s.open);
+  const close = useDiffView((s) => s.close);
+  const selectedId = useSelectedCommit(tab.id);
+  const diff = open && open.tabId === tab.id && open.commitId === selectedId ? open : null;
+
+  useEffect(() => {
+    if (open && !diff) close();
+  }, [open, diff, close]);
+
+  return (
+    <>
+      <div className={styles.graphLayer} inert={diff !== null} data-hidden={diff ? "" : undefined}>
+        <GraphView tab={tab} onScrolledChange={onScrolledChange} />
+      </div>
+      {diff && (
+        <DiffView
+          key={`${diff.commitId}:${diff.path}`}
+          tab={tab}
+          commitId={diff.commitId}
+          path={diff.path}
+          onClose={close}
+        />
+      )}
+    </>
+  );
+}
+
 /**
  * Window layout: translucent toolbar floating over sidebar · main · detail, with the
  * Command Log docked at the bottom. With no Repository Tab open, main shows the
@@ -96,6 +141,7 @@ export function AppShell() {
   const sidebarWidth = useLayout((s) => s.sidebar);
   const detailWidth = useLayout((s) => s.detail);
   const toggleLog = useCommandLog((s) => s.toggle);
+  const diffOpen = useDiffView((s) => s.open !== null);
   const [scrolled, setScrolled] = useState(false);
   const mac = isMac();
 
@@ -109,7 +155,8 @@ export function AppShell() {
 
   return (
     <div className={styles.shell} data-platform={mac ? "mac" : undefined}>
-      <Toolbar scrolled={scrolled} />
+      {/* The diff has its own header under the toolbar: no scroll-edge hairline over it */}
+      <Toolbar scrolled={scrolled && !diffOpen} />
       <div className={styles.body}>
         {hasTabs && (
           <>
@@ -118,7 +165,9 @@ export function AppShell() {
               aria-label={t("layout.sidebar")}
               className={styles.sidebar}
               style={{ width: sidebarWidth }}
-            />
+            >
+              {activeTab && <RefsSidebar key={activeTab.id} tab={activeTab} />}
+            </aside>
             <Resizer region="sidebar" axis="x" direction={1} label={t("layout.resizeSidebar")} />
           </>
         )}
@@ -132,7 +181,7 @@ export function AppShell() {
             : {})}
         >
           {activeTab ? (
-            <GraphView key={activeTab.id} tab={activeTab} onScrolledChange={setScrolled} />
+            <RepoMain key={activeTab.id} tab={activeTab} onScrolledChange={setScrolled} />
           ) : hasTabs ? null : (
             <WelcomeScreen />
           )}
@@ -147,7 +196,9 @@ export function AppShell() {
               aria-label={t("layout.detail")}
               className={styles.detail}
               style={{ width: detailWidth }}
-            />
+            >
+              {activeTab && <CommitDetailPanel key={activeTab.id} tab={activeTab} />}
+            </aside>
           </>
         )}
       </div>

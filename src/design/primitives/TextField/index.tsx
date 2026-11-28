@@ -12,6 +12,8 @@ export interface TextFieldProps extends Omit<
   onChange: (value: string) => void;
   /** Inline validation message; marks the field invalid and describes it. */
   error?: string;
+  /** Keeps the label for assistive tech only (e.g. a filter field with a placeholder). */
+  hideLabel?: boolean;
 }
 
 export function TextField({
@@ -19,6 +21,7 @@ export function TextField({
   value,
   onChange,
   error,
+  hideLabel = false,
   id,
   className,
   "aria-describedby": describedBy,
@@ -30,7 +33,7 @@ export function TextField({
 
   return (
     <div className={clsx(styles.field, className)}>
-      <label htmlFor={inputId} className={styles.label}>
+      <label htmlFor={inputId} className={hideLabel ? styles.srOnly : styles.label}>
         {label}
       </label>
       <input

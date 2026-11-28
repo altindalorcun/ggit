@@ -70,6 +70,9 @@
   --diff-del-bg: #fde4d6;
   --diff-add-text: #06705f;
   --diff-del-text: #b5321a;
+  /* Intra-line changes: a deeper step of the line tint */
+  --diff-add-highlight: #a3dcd5;
+  --diff-del-highlight: #f9c0a4;
 
   /* Shape */
   --radius-sm: 4px;
@@ -209,6 +212,8 @@
     --diff-del-bg: #4a261b;
     --diff-add-text: #4fd1be;
     --diff-del-text: #ff8f6b;
+    --diff-add-highlight: #23605d;
+    --diff-del-highlight: #7a3b27;
 
     --shadow-popover:
       0 0 0 0.5px rgb(255 255 255 / 0.1), 0 2px 6px rgb(0 0 0 / 0.3),
@@ -265,6 +270,8 @@
   --diff-del-bg: #4a261b;
   --diff-add-text: #4fd1be;
   --diff-del-text: #ff8f6b;
+  --diff-add-highlight: #23605d;
+  --diff-del-highlight: #7a3b27;
 
   --shadow-popover:
     0 0 0 0.5px rgb(255 255 255 / 0.1), 0 2px 6px rgb(0 0 0 / 0.3),

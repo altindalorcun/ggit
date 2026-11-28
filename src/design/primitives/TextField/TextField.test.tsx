@@ -43,4 +43,11 @@ describe("TextField", () => {
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(input).toHaveAccessibleDescription("Name cannot contain “..”");
   });
+
+  it("keeps a hidden label as the accessible name", () => {
+    render(<TextField label="Filter refs" hideLabel value="" onChange={() => {}} type="search" />);
+    const label = screen.getByText("Filter refs");
+    expect(screen.getByRole("searchbox", { name: "Filter refs" })).toBeInTheDocument();
+    expect(label.className).toMatch(/srOnly/);
+  });
 });

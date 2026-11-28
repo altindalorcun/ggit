@@ -1,0 +1,292 @@
+/*
+ * Unified diff over the graph: calm monospace on the window surface, line tints from
+ * the diff tokens, intra-line changes one step deeper. Long lines never wrap; the
+ * whole diff scrolls sideways while the line-number gutter stays pinned.
+ */
+
+.view {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-top: var(--toolbar-height);
+  background: var(--bg-window);
+}
+
+.view:focus {
+  outline: none;
+}
+
+.bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 40px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border-bottom: 1px solid var(--separator);
+}
+
+.title {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: var(--tracking-md);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+}
+
+.dir {
+  flex: 0 100000 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  letter-spacing: var(--tracking-sm);
+  text-overflow: ellipsis;
+}
+
+.counts {
+  flex: none;
+}
+
+/* Diff body */
+
+.scroller {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-bottom: var(--space-6);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0;
+  line-height: 20px;
+  font-variant-ligatures: none;
+  tab-size: 4;
+  user-select: text;
+}
+
+.scroller:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+.flow {
+  width: max-content;
+}
+
+.virtual {
+  position: relative;
+}
+
+.line,
+.hunk {
+  display: flex;
+  height: 20px;
+  white-space: pre;
+}
+
+/* Gutter: old and new numbers, pinned while the text scrolls sideways */
+.gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  background: var(--bg-window);
+  user-select: none;
+}
+
+.no {
+  box-sizing: content-box;
+  width: var(--digits, 3ch);
+  padding: 0 var(--space-2) 0 var(--space-2);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.no:first-child {
+  padding-right: 0;
+}
+
+/* Hairline between the numbers and the +/− sign */
+.no:nth-child(2) {
+  box-shadow: inset -1px 0 0 var(--separator);
+}
+
+.sign {
+  flex: none;
+  width: 2ch;
+  padding-left: var(--space-2);
+  box-sizing: content-box;
+  color: var(--text-tertiary);
+  user-select: none;
+}
+
+.text {
+  flex: 1;
+  padding-right: var(--space-6);
+}
+
+.line[data-kind="add"],
+.line[data-kind="add"] .gutter {
+  background: var(--diff-add-bg);
+}
+
+.line[data-kind="del"],
+.line[data-kind="del"] .gutter {
+  background: var(--diff-del-bg);
+}
+
+.line[data-kind="add"] .no,
+.line[data-kind="add"] .sign {
+  color: var(--diff-add-text);
+}
+
+.line[data-kind="del"] .no,
+.line[data-kind="del"] .sign {
+  color: var(--diff-del-text);
+}
+
+.mark {
+  border-radius: 2px;
+  color: inherit;
+}
+
+.line[data-kind="add"] .mark {
+  background: var(--diff-add-highlight);
+}
+
+.line[data-kind="del"] .mark {
+  background: var(--diff-del-highlight);
+}
+
+/* Hunk header: a quiet divider with its position and enclosing context */
+.hunk {
+  margin-top: var(--space-2);
+  color: var(--text-secondary);
+  background: var(--bg-panel);
+  box-shadow:
+    inset 0 1px 0 var(--separator),
+    inset 0 -1px 0 var(--separator);
+}
+
+.hunk[data-first] {
+  margin-top: 0;
+  box-shadow: inset 0 -1px 0 var(--separator);
+}
+
+.hunkText {
+  position: sticky;
+  left: 0;
+  padding: 0 var(--space-3);
+}
+
+/* Notices (binary, too large, empty, truncated) */
+
+.notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  flex: 1;
+  padding: var(--space-6);
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  text-align: center;
+}
+
+.notice p {
+  margin: 0;
+}
+
+.noticeIcon {
+  width: 24px;
+  height: 24px;
+  color: var(--text-tertiary);
+}
+
+.truncated {
+  position: sticky;
+  left: 0;
+  max-width: 100%;
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-4);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+}
+
+.error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  flex: 1;
+  padding: var(--space-6);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.error p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.skeletons {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: var(--space-4);
+}
+
+.skeleton {
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-contrast: more) {
+  .mark {
+    outline: 1px solid currentColor;
+  }
+
+  .skeleton {
+    background: var(--separator);
+  }
+}

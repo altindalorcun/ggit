@@ -55,8 +55,21 @@
 
 /* The graph scrolls itself, edge to edge, starting under the floating toolbar */
 .main[data-content="graph"] {
+  position: relative;
   overflow: hidden;
   padding-top: 0;
+}
+
+.graphLayer {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Under an open diff: hidden but laid out, so its scroll position survives */
+.graphLayer[data-hidden] {
+  visibility: hidden;
 }
 
 .detail {

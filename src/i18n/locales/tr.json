@@ -54,7 +54,9 @@
     "cancel": "İptal",
     "confirm": "Onayla",
     "close": "Kapat",
-    "dismiss": "Gizle"
+    "dismiss": "Gizle",
+    "copied": "Kopyalandı",
+    "retry": "Tekrar dene"
   },
   "errors": {
     "unexpectedTitle": "Bir şeyler ters gitti",
@@ -72,5 +74,57 @@
     "loadFailed": "Commit grafiği yüklenemedi: {{message}}",
     "withUpstream": "{{name}}, {{upstream}} ile aynı commit'te",
     "upstreamHere": ", {{upstream}} ile aynı commit'te"
+  },
+  "sidebar": {
+    "label": "Branch'ler, tag'ler ve stash'ler",
+    "filter": "Filtrele",
+    "filterPlaceholder": "Filtrele",
+    "local": "Yerel",
+    "remotes": "Remote'lar",
+    "tags": "Tag'ler",
+    "stashes": "Stash'ler",
+    "none": "Yok",
+    "noMatches": "“{{filter}}” ile eşleşen ref yok",
+    "currentBranch": "geçerli branch",
+    "loading": "Ref'ler yükleniyor…",
+    "loadFailed": "Ref'ler yüklenemedi: {{message}}"
+  },
+  "detail": {
+    "empty": "Seçili commit yok",
+    "emptyHint": "Ayrıntılarını görmek için bir commit seç.",
+    "loading": "Commit yükleniyor…",
+    "loadFailed": "Commit yüklenemedi: {{message}}",
+    "copySha": "SHA'yı kopyala",
+    "copyFailed": "Panoya kopyalanamadı",
+    "sha": "SHA",
+    "parents_one": "Üst commit",
+    "parents_other": "Üst commit'ler",
+    "selectParent": "{{sha}} üst commit'ini seç",
+    "authored": "Yazıldı",
+    "committedBy": "Commit'leyen: {{name}}",
+    "files_one": "{{count}} dosya değişti",
+    "files_other": "{{count}} dosya değişti",
+    "noFiles": "Dosya değişikliği yok",
+    "binary": "ikili",
+    "tooLarge": "çok büyük",
+    "renamedFrom": "eski adı {{path}}",
+    "status": {
+      "added": "Eklendi",
+      "modified": "Değiştirildi",
+      "deleted": "Silindi",
+      "renamed": "Yeniden adlandırıldı",
+      "typechange": "Türü değişti"
+    }
+  },
+  "diff": {
+    "label": "{{path}} diff'i",
+    "back": "Grafiğe dön",
+    "loading": "Diff yükleniyor…",
+    "loadFailed": "Diff yüklenemedi: {{message}}",
+    "binary": "İkili dosya gösterilmiyor.",
+    "tooLarge": "Bu dosya gösterilemeyecek kadar büyük.",
+    "truncated": "Bu diff kısaltıldı. Dosyanın geri kalanı gösterilmiyor.",
+    "empty": "İçerik değişikliği yok.",
+    "lines": "{{additions}} ekleme, {{deletions}} silme"
   }
 }

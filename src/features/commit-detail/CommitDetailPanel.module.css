@@ -1,0 +1,281 @@
+/*
+ * Commit detail: the summary leads (largest, semibold), the body reads as prose,
+ * metadata steps down to small secondary labels; one column, generous rhythm.
+ */
+
+.commit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4) var(--space-6);
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.summary {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: var(--tracking-lg);
+  line-height: var(--leading-lg);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.body {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* Author */
+
+.author {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  /* Lane colors are dark in light mode and light in dark mode: the window color reads on both */
+  color: var(--bg-window);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  user-select: none;
+}
+
+.authorText {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.authorName,
+.authorEmail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.authorName {
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  font-weight: 500;
+  letter-spacing: var(--tracking-md);
+  line-height: var(--leading-md);
+}
+
+.authorEmail {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+}
+
+/* Facts: label column + value column */
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: var(--leading-md);
+}
+
+.facts dt {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+}
+
+.facts dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  user-select: text;
+}
+
+.facts time {
+  font-variant-numeric: tabular-nums;
+}
+
+.committer {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+}
+
+.shaRow {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  /* The copy button is taller than a line: keep the baseline grid calm */
+  margin-block: -3px !important;
+}
+
+.sha {
+  min-width: 0;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Too narrow for one line: two even halves of 20, never a short orphan */
+@container (max-width: 300px) {
+  .sha {
+    max-width: 20.5ch;
+    word-break: break-all;
+  }
+}
+
+.parents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.parent {
+  height: 20px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 0.5px var(--border-control);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: 0;
+  cursor: default;
+  transition:
+    background-color var(--duration-fade) ease,
+    transform var(--duration-press) var(--ease-out);
+}
+
+.parent:hover {
+  background: var(--bg-pressed);
+}
+
+.parent:active {
+  transform: scale(var(--press-scale));
+}
+
+/* Empty / error */
+
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: 100%;
+  padding: var(--space-6) var(--space-5);
+  text-align: center;
+}
+
+.state[role="alert"] {
+  gap: var(--space-3);
+}
+
+.stateIcon {
+  width: 28px;
+  height: 28px;
+  margin-bottom: var(--space-2);
+  color: var(--text-tertiary);
+}
+
+.stateTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: var(--tracking-md);
+}
+
+.stateHint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+  overflow-wrap: anywhere;
+}
+
+/* Loading: placeholders at the final rhythm */
+
+.skeletonWrap {
+  padding: var(--space-4);
+}
+
+.skeleton {
+  display: block;
+  height: 8px;
+  margin-bottom: 12px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+}
+
+.skeletonAuthor {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-5) 0 var(--space-5);
+}
+
+.skeletonAuthor .skeleton {
+  margin: 0;
+}
+
+.skeletonAvatar {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--bg-hover);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-contrast: more) {
+  .skeleton,
+  .skeletonAvatar {
+    background: var(--separator);
+  }
+
+  .parent {
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+}

@@ -1,0 +1,267 @@
+/*
+ * Refs source list (macOS sidebar style): quiet section headers, 24px rows with an
+ * inset rounded highlight, icons aligned on one column under the header titles.
+ */
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 0 var(--space-2) var(--space-4);
+}
+
+.filter {
+  padding: var(--space-2) var(--space-1) var(--space-2);
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+}
+
+.list {
+  margin: 0;
+  padding: 0 0 var(--space-1);
+  list-style: none;
+}
+
+.section + .section {
+  margin-top: var(--space-2);
+}
+
+.nested,
+.nested + .nested {
+  margin-top: 0;
+}
+
+/* Clips the rows while their height animates */
+.body {
+  overflow: hidden;
+}
+
+/* Section header: small, semibold, secondary (a label, not a control that shouts) */
+.header,
+.groupHeader,
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--duration-fade) ease;
+}
+
+.header {
+  gap: var(--space-1);
+  height: 24px;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+}
+
+.groupHeader {
+  gap: var(--space-1);
+  height: 24px;
+  padding: 0 var(--space-2) 0 var(--space-1);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+}
+
+.groupHeader .rowIcon {
+  margin-right: 2px;
+}
+
+.headerTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.count {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-2);
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--tracking-sm);
+}
+
+.chevron {
+  flex: none;
+  color: var(--text-tertiary);
+  transition: transform var(--duration-popover) var(--ease-spring);
+}
+
+[aria-expanded="true"] > .chevron {
+  transform: rotate(90deg);
+}
+
+/* Rows: icon column lines up under the header title */
+.row {
+  gap: 6px;
+  height: 24px;
+  padding: 0 var(--space-2) 0 20px;
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: 1;
+}
+
+.nested .row,
+.nested .none {
+  padding-left: 40px;
+}
+
+.header:hover,
+.groupHeader:hover,
+.row:hover {
+  background: var(--bg-hover);
+}
+
+/* Feedback on press */
+.header:active,
+.groupHeader:active,
+.row:active {
+  background: var(--bg-pressed);
+}
+
+.row[aria-current="true"] {
+  background: var(--bg-selected);
+}
+
+.header:focus-visible,
+.groupHeader:focus-visible,
+.row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+.rowIcon {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.row[aria-current="true"] .rowIcon {
+  color: var(--accent);
+}
+
+.name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.headName {
+  font-weight: 600;
+}
+
+/* HEAD's branch: the sidebar's one accent */
+.headDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* Gives way to the name first: it shrinks faster (weighted by its width) when tight */
+.secondary {
+  flex: 0 3 auto;
+  min-width: 0;
+  max-width: 45%;
+  margin-left: auto;
+  overflow: hidden;
+  padding-left: var(--space-2);
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.none {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding-left: 20px;
+  color: var(--text-tertiary);
+  font-size: var(--text-md);
+}
+
+.noMatches {
+  margin: var(--space-3) var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+}
+
+/* Loading / error */
+
+.loading {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: var(--space-3) var(--space-2) 0 20px;
+}
+
+.skeleton {
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+}
+
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+}
+
+.state p {
+  margin: 0;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .skeleton {
+    background: var(--separator);
+  }
+
+  .row[aria-current="true"] {
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+}
