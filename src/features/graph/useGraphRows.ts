@@ -45,6 +45,8 @@ export interface GraphRows {
   findIndex(commitId: string): number | undefined;
   /** Reports the visible row range; pages for it ± 1 are fetched (debounced). */
   setVisibleRange(start: number, end: number): void;
+  /** Refetches the observed pages that failed. */
+  retry(): void;
 }
 
 function pageRange(start: number, end: number): [number, number] {
@@ -153,7 +155,15 @@ export function useGraphRows(repoId: string | null): GraphRows {
   else if (first.error) status = "error";
   else if (!first.data) status = "loading";
 
+  const retry = useCallback(() => {
+    void client.refetchQueries({
+      queryKey: ["graph", repoId],
+      predicate: (q) => q.state.status === "error",
+    });
+  }, [client, repoId]);
+
   return {
+    retry,
     status,
     error,
     total: first.data?.total ?? 0,

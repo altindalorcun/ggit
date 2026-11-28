@@ -4,6 +4,7 @@ import { useTabs } from "../../app/store/tabs";
 import { toast } from "../../design/primitives";
 import { toIpcError } from "../../ipc/errors";
 import { closeRepository, openRepository, pickDirectory } from "../../ipc/repo";
+import { forgetRepo } from "./forgetRepo";
 import { useRecentRepos } from "./recent";
 
 /** Opens in flight (key: path, or "" for the picker): a double-click must not stack dialogs. */
@@ -45,6 +46,7 @@ export function closeRepositoryTab(tabId: string): boolean {
   useTabs.getState().closeTab(tabId);
   // Not restored yet: there is no backend session to release.
   if (tab.repoId !== null) {
+    forgetRepo(tab.repoId, tab.id);
     closeRepository(tab.repoId).catch((e: unknown) => {
       console.error("ggit: could not close repository", e);
     });

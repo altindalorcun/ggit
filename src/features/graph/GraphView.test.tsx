@@ -21,6 +21,12 @@ vi.mock("../../ipc/repo", () => ({
   findCommitRow: vi.fn(),
 }));
 
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("../../design/primitives", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  toast,
+}));
+
 // Spy on the per-row formatter: it runs once per rendered row.
 vi.mock("./formatDate", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./formatDate")>();
@@ -246,6 +252,31 @@ describe("GraphView", () => {
     vi.mocked(getRefs).mockResolvedValue({ local: [], remotes: [], tags: [], stashes: [] });
     renderView(<GraphView tab={tab("/r/a")} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("disk on fire");
+  });
+
+  it("retries a failed first page from the error state", async () => {
+    vi.mocked(getGraphPage).mockRejectedValueOnce({ kind: "io", message: "disk on fire" });
+    mockRepo(10);
+    vi.mocked(getGraphPage).mockRejectedValueOnce({ kind: "io", message: "disk on fire" });
+    const user = userEvent.setup();
+    renderView(<GraphView tab={tab("/r/retry")} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("disk on fire");
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Commit 0")).toBeInTheDocument();
+  });
+
+  it("toasts a later error once, not again when the view remounts", async () => {
+    toast.mockClear();
+    mockRepo(10);
+    vi.mocked(getRefs).mockRejectedValue({ kind: "io", message: "refs broke" });
+    const { rerenderView } = renderView(<GraphView tab={tab("/r/once")} />);
+    await screen.findByText("Commit 0");
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    rerenderView(<div />);
+    rerenderView(<GraphView tab={tab("/r/once")} />);
+    await screen.findByText("Commit 0");
+    expect(toast).toHaveBeenCalledTimes(1);
   });
 
   it("re-renders only the rows that scroll into view, and fetches pages around them", async () => {

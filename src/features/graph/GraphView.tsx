@@ -5,7 +5,7 @@ import type { KeyboardEvent, PointerEvent, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { DETAIL_REGION_ID } from "../../app/regions";
 import type { RepoTab } from "../../app/store/tabs";
-import { toast, Tooltip } from "../../design/primitives";
+import { Button, toast, Tooltip } from "../../design/primitives";
 import type { GraphPageRow } from "../../ipc/bindings/GraphPageRow";
 import { toIpcError } from "../../ipc/errors";
 import { findCommitRow } from "../../ipc/repo";
@@ -20,6 +20,17 @@ import { useSelectedCommit, useSelection } from "./selection";
 import { useGraphRows } from "./useGraphRows";
 import type { GraphRows } from "./useGraphRows";
 import styles from "./GraphView.module.css";
+
+/**
+ * Last error toasted per repository. Module-level so a remount (tab switch) doesn't
+ * toast the same failure again; cleared when the error goes away.
+ */
+const toasted = new Map<string, string>();
+
+/** Forgets what was toasted for `repoId` (its tab was closed). */
+export function forgetGraphToasts(repoId: string): void {
+  toasted.delete(repoId);
+}
 
 export const ROW_HEIGHT = 28;
 export const LANE_WIDTH = 14;
@@ -335,6 +346,8 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
             paddingStart={inset}
             getRow={getRow}
             headId={headId}
+            visibleLanes={Math.min(Math.max(maxLanes, 1), MAX_VISIBLE_LANES)}
+            overflowing={maxLanes > MAX_VISIBLE_LANES}
           />
           {items.map((item) => {
             const row = getRow(item.index);
@@ -405,9 +418,16 @@ export function GraphView({ tab, onScrolledChange }: GraphViewProps) {
   const laterError = rows.status === "ready" ? rows.error : null;
   const refsError = refs.error ? toIpcError(refs.error) : null;
   const message = laterError?.message ?? refsError?.message ?? null;
+  const repoId = tab.repoId;
   useEffect(() => {
-    if (message !== null) toast(t("graph.loadFailed", { message }), { kind: "error" });
-  }, [message, t]);
+    if (repoId === null) return;
+    if (message === null) {
+      toasted.delete(repoId);
+    } else if (toasted.get(repoId) !== message) {
+      toasted.set(repoId, message);
+      toast(t("graph.loadFailed", { message }), { kind: "error" });
+    }
+  }, [repoId, message, t]);
 
   let body;
   if (rows.status === "idle" || rows.status === "loading") {
@@ -418,6 +438,9 @@ export function GraphView({ tab, onScrolledChange }: GraphViewProps) {
         <p className={styles.stateTitle}>
           {t("graph.loadFailed", { message: rows.error?.message ?? "" })}
         </p>
+        <Button size="sm" onClick={rows.retry}>
+          {t("common.retry")}
+        </Button>
       </div>
     );
   } else if (rows.total === 0) {

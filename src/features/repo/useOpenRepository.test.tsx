@@ -226,15 +226,22 @@ describe("restoreTabs", () => {
     expect(useTabs.getState().activeId).toBe("tab:/r/b");
   });
 
-  it("dedupes persisted paths that resolve to the same canonical path", async () => {
+  it("treats a folder that resolved to another repository as failed and releases it", async () => {
+    // /r/a/sub lost its own .git; discovery walked up to /r/a.
     useTabs.setState({
-      tabs: [persistedTab("/r/a"), persistedTab("/link/a")],
-      activeId: "tab:/link/a",
+      tabs: [persistedTab("/r/a/sub"), persistedTab("/r/b")],
+      activeId: "tab:/r/a/sub",
     });
-    repo.openRepository.mockImplementation(async () => summaryFor("/r/a"));
+    repo.openRepository.mockImplementation(async (p: string) =>
+      summaryFor(p === "/r/a/sub" ? "/r/a" : p),
+    );
+    repo.closeRepository.mockResolvedValue(undefined);
     await restoreTabs();
-    expect(useTabs.getState().tabs.map((t) => t.id)).toEqual(["tab:/r/a"]);
-    expect(useTabs.getState().activeId).toBe("tab:/r/a");
-    expect(repo.closeRepository).not.toHaveBeenCalled();
+    expect(useTabs.getState().tabs.map((t) => t.id)).toEqual(["tab:/r/b"]);
+    expect(useTabs.getState().activeId).toBe("tab:/r/b");
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast.mock.calls[0][0]).toContain("sub");
+    expect(repo.closeRepository).toHaveBeenCalledWith("/r/a");
   });
+
 });

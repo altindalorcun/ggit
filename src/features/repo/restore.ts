@@ -4,6 +4,7 @@ import type { RepoTab } from "../../app/store/tabs";
 import { toast } from "../../design/primitives";
 import type { RepoSummary } from "../../ipc/bindings/RepoSummary";
 import { closeRepository, openRepository } from "../../ipc/repo";
+import { forgetRepo } from "./forgetRepo";
 
 /**
  * Re-opens the persisted tabs once at startup (call after i18n init). Tabs whose
@@ -21,9 +22,19 @@ export async function restoreTabs(): Promise<void> {
     const results = await Promise.allSettled(persisted.map((t) => openRepository(t.path)));
     const opened = new Map<string, RepoSummary>(); // persisted tab id -> summary
     const failedIds = new Set<string>();
+    // Sessions opened for a folder that resolved to a different repository (it lost its
+    // own `.git` and discovery walked up to an enclosing one): failures, released below.
+    const stray: [string, RepoSummary][] = [];
     results.forEach((r, i) => {
-      if (r.status === "fulfilled") opened.set(persisted[i].id, r.value);
-      else failedIds.add(persisted[i].id);
+      if (r.status !== "fulfilled") {
+        failedIds.add(persisted[i].id);
+      } else if (r.value.path !== persisted[i].path) {
+        // Persisted paths are canonical, so a different path means a different repository.
+        failedIds.add(persisted[i].id);
+        stray.push([persisted[i].id, r.value]);
+      } else {
+        opened.set(persisted[i].id, r.value);
+      }
     });
 
     const current = useTabs.getState();
@@ -63,9 +74,11 @@ export async function restoreTabs(): Promise<void> {
     // unless another surviving tab shares the same backend repository.
     const kept = new Set(next.map((t) => t.repoId));
     const live = new Set(current.tabs.map((t) => t.id));
-    for (const [persistedId, summary] of opened) {
-      if (live.has(persistedId) || kept.has(summary.id)) continue;
+    for (const [persistedId, summary] of [...opened, ...stray]) {
+      if (live.has(persistedId) && opened.has(persistedId)) continue;
+      if (kept.has(summary.id)) continue;
       kept.add(summary.id);
+      forgetRepo(summary.id, persistedId);
       closeRepository(summary.id).catch((e: unknown) => {
         console.error("ggit: could not close repository", e);
       });
