@@ -57,22 +57,29 @@ pub fn resolve_login_path(shell: Option<&Path>, timeout: Duration) -> Option<OsS
     let mut stdout = child.stdout.take()?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        // Stop at the closing marker: a daemon started by the shell's rc files may keep
+        // stdout open long after the shell printed the PATH.
         let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
+        let mut chunk = [0u8; 4096];
+        loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    if extract_marked(&String::from_utf8_lossy(&buf)).is_some() {
+                        break;
+                    }
+                }
+            }
+        }
         let _ = tx.send(buf);
     });
-    match rx.recv_timeout(timeout) {
-        Ok(buf) => {
-            let _ = child.wait();
-            let text = String::from_utf8_lossy(&buf);
-            extract_marked(&text).map(OsString::from)
-        }
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            None
-        }
-    }
+    let received = rx.recv_timeout(timeout);
+    let _ = child.kill();
+    let _ = child.wait();
+    let buf = received.ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    extract_marked(&text).map(OsString::from)
 }
 
 #[cfg(not(unix))]

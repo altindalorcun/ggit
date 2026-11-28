@@ -16,6 +16,9 @@ gix = { version = "0.91", default-features = false, features = ["sha1", "paralle
 tempfile = { version = "3", optional = true }
 similar = "2"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [features]
 testing = ["dep:tempfile"]
 

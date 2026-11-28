@@ -196,7 +196,7 @@ mod tests {
         assert!(state.wait_git_ready().await.is_some());
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn concurrent_probes_do_not_overlap() {
         let with_git = tempfile::tempdir().unwrap();
         let fake = with_git.path().join("git");
@@ -205,7 +205,7 @@ mod tests {
         std::fs::write(
             &fake,
             format!(
-                "#!/bin/sh\necho start >> {l}\nsleep 0.2\necho end >> {l}\necho 'git version 2.40.1'\n",
+                "#!/bin/sh\necho start >> {l}\n/bin/sleep 0.2\necho end >> {l}\necho 'git version 2.40.1'\n",
                 l = log.display()
             ),
         )

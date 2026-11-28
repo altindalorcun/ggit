@@ -1,7 +1,7 @@
 use crate::state::{command_sink, AppState, GitStatus};
 use ggit_core::cli::GitVersion;
 use serde::Serialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use ts_rs::TS;
 
 #[derive(Serialize, Debug, PartialEq, TS)]
@@ -41,13 +41,12 @@ pub fn app_info(state: State<'_, AppState>) -> AppInfo {
 
 /// Runs the git probe again (e.g. after the user installed git) and reports the result.
 #[tauri::command]
-pub async fn reprobe_git(app: AppHandle, state: State<'_, AppState>) -> Result<AppInfo, ()> {
-    state.probe_git(command_sink(app)).await;
-    Ok(build_app_info(
-        state.git_status(),
-        state.git_version().as_ref(),
-        platform(),
-    ))
+// Takes only an owned handle: async commands with borrowed args must return `Result`, and a
+// `()` error would reject with null.
+pub async fn reprobe_git(app: AppHandle) -> AppInfo {
+    let state = app.state::<AppState>();
+    state.probe_git(command_sink(app.clone())).await;
+    build_app_info(state.git_status(), state.git_version().as_ref(), platform())
 }
 
 #[cfg(test)]

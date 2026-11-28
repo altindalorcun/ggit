@@ -53,3 +53,23 @@ pub(crate) fn truncate_for_log(mut s: String, max: usize) -> (String, bool) {
 pub trait CommandSink: Send + Sync {
     fn record(&self, entry: CommandLogEntry);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_input_is_untouched() {
+        assert_eq!(truncate_for_log("abc".into(), 3), ("abc".into(), false));
+    }
+
+    #[test]
+    fn cut_walks_back_to_a_char_boundary() {
+        // 3-byte chars: the 64 KiB cap (65536 = 3 * 21845 + 1) lands mid-char.
+        let s = "€".repeat(30_000);
+        let (cut, truncated) = truncate_for_log(s, MAX_LOGGED_BYTES);
+        assert!(truncated);
+        assert_eq!(cut.len(), 3 * 21_845);
+        assert!(cut.chars().all(|c| c == '€'));
+    }
+}

@@ -195,3 +195,94 @@ async fn discover_in_uses_given_path_and_passes_it_to_children() {
         .unwrap();
     assert!(matches!(err, GitError::NotFound));
 }
+
+#[test]
+fn login_path_returns_without_waiting_for_inherited_stdout_holders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shell = script(
+        tmp.path(),
+        "daemonsh",
+        r#"printf "\n__GGIT_PATH__/opt/fake/bin__GGIT_PATH__"
+/bin/sleep 10"#,
+    );
+    let start = Instant::now();
+    let got = resolve_login_path(Some(&shell), Duration::from_secs(3));
+    assert_eq!(got, Some(os("/opt/fake/bin")));
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "took {:?}",
+        start.elapsed()
+    );
+}
+
+fn pid_alive(pid: i32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[tokio::test]
+async fn timeout_kills_grandchildren_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pidfile = tmp.path().join("pid");
+    let fake = script(
+        tmp.path(),
+        "hookgit",
+        &format!(
+            "/bin/sleep 30 &\necho $! > {}\nexec /bin/sleep 30",
+            pidfile.display()
+        ),
+    );
+    let git = GitCli::with_path(fake, Arc::new(VecSink::default()))
+        .with_timeout(Duration::from_millis(500));
+    let err = git.run(tmp.path(), &["status"]).await.unwrap_err();
+    assert!(matches!(err, GitError::Timeout { .. }), "got {err:?}");
+    let pid: i32 = std::fs::read_to_string(&pidfile)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while pid_alive(pid) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!pid_alive(pid), "grandchild {pid} survived the timeout");
+}
+
+#[tokio::test]
+async fn detached_grandchild_holding_pipes_does_not_hang_or_time_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = script(tmp.path(), "gcgit", "echo done\n(/bin/sleep 5 &)\nexit 0");
+    let git =
+        GitCli::with_path(fake, Arc::new(VecSink::default())).with_timeout(Duration::from_secs(30));
+    let start = Instant::now();
+    let out = git.run(tmp.path(), &["status"]).await.unwrap();
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stdout.trim(), "done");
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "took {:?}",
+        start.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn stderr_is_truncated_independently() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = script(
+        tmp.path(),
+        "errgit",
+        "echo ok\ni=0; while [ $i -lt 70000 ]; do printf x >&2; i=$((i+1)); done",
+    );
+    let sink = Arc::new(VecSink::default());
+    let git = GitCli::with_path(fake, sink.clone());
+    let out = git.run(tmp.path(), &["x"]).await.unwrap();
+    assert_eq!(out.stderr.len(), 70_000);
+    let entries = sink.0.lock().unwrap();
+    assert!(entries[0].stderr_truncated);
+    assert_eq!(entries[0].stderr.len(), MAX_LOGGED_BYTES);
+    assert!(!entries[0].stdout_truncated);
+}

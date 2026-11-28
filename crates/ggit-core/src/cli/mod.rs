@@ -9,7 +9,7 @@ use crate::error::GitError;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -45,6 +45,9 @@ pub fn parse_git_version(s: &str) -> Option<GitVersion> {
         raw: s.trim().to_string(),
     })
 }
+
+/// How long to keep reading pipes after git exited (detached grandchildren may hold them).
+const PIPE_GRACE: Duration = Duration::from_millis(500);
 
 /// Default wall-clock limit for one git invocation.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -207,10 +210,14 @@ impl GitCli {
         }
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+                                         // TODO(windows): job object, so a timeout also kills hooks and helpers.
+        #[cfg(unix)]
+        cmd.process_group(0); // own group, so a timeout can kill hooks and helpers too
         let mut child = cmd.spawn().map_err(RunFailure::Io)?;
+        let pid = child.id();
         let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
+        let (out_buf, mut out_task) = spawn_reader(child.stdout.take());
+        let (err_buf, mut err_task) = spawn_reader(child.stderr.take());
         let input = inv.stdin.as_deref().unwrap_or_default();
 
         let work = async {
@@ -220,13 +227,33 @@ impl GitCli {
                     let _ = stdin.write_all(input).await;
                 }
             };
-            let (_, out, err, status) =
-                tokio::join!(write, read_all(stdout), read_all(stderr), child.wait());
-            (status, out, err)
+            let (_, status) = tokio::join!(write, child.wait());
+            let status = status.map_err(RunFailure::Io)?;
+            // Detached grandchildren (e.g. `gc --auto`) may hold the pipes open; once git
+            // itself has exited, give the readers a short grace and keep what they got.
+            let _ = tokio::time::timeout(PIPE_GRACE, async {
+                let _ = tokio::join!(&mut out_task, &mut err_task);
+            })
+            .await;
+            Ok::<_, RunFailure>(status.code())
         };
-        match tokio::time::timeout(self.timeout, work).await {
-            Ok((status, out, err)) => Ok((status.map_err(RunFailure::Io)?.code(), out, err)),
+        let result = tokio::time::timeout(self.timeout, work).await;
+        out_task.abort();
+        err_task.abort();
+        match result {
+            Ok(code) => {
+                let take = |b: &Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *lock(b));
+                Ok((code?, take(&out_buf), take(&err_buf)))
+            }
             Err(_) => {
+                #[cfg(unix)]
+                if let Some(pid) = pid {
+                    // SAFETY: killpg only signals the process group we created above.
+                    unsafe {
+                        libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+                    }
+                }
+                let _ = pid;
                 let _ = child.kill().await;
                 Err(RunFailure::Timeout)
             }
@@ -255,10 +282,25 @@ enum RunFailure {
     Timeout,
 }
 
-async fn read_all<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>) -> Vec<u8> {
-    let mut buf = Vec::new();
-    if let Some(mut p) = pipe {
-        let _ = p.read_to_end(&mut buf).await;
-    }
-    buf
+fn lock(b: &Mutex<Vec<u8>>) -> std::sync::MutexGuard<'_, Vec<u8>> {
+    b.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Reads a pipe into a shared buffer so partial output survives an aborted reader.
+fn spawn_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
+    pipe: Option<R>,
+) -> (Arc<Mutex<Vec<u8>>>, tokio::task::JoinHandle<()>) {
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let shared = buf.clone();
+    let task = tokio::spawn(async move {
+        let Some(mut p) = pipe else { return };
+        let mut chunk = [0u8; 8192];
+        while let Ok(n) = p.read(&mut chunk).await {
+            if n == 0 {
+                break;
+            }
+            lock(&shared).extend_from_slice(&chunk[..n]);
+        }
+    });
+    (buf, task)
 }
