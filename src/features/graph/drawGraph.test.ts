@@ -142,4 +142,24 @@ describe("drawGraph", () => {
     const arc = calls.find((c) => c.name === "arc");
     expect(arc?.args.slice(0, 2)).toEqual([x(0), 14 - 28]);
   });
+
+  it("clamps nodes and edge endpoints beyond the visible lanes to the last visible lane", () => {
+    const deep: GraphRow = {
+      lane: 15,
+      color: 0,
+      edges: [
+        { fromLane: 15, toLane: 14, color: 0, kind: "pass" },
+        { fromLane: 15, toLane: 3, color: 1, kind: "branch" },
+      ],
+    };
+    const { ctx, calls } = mockContext();
+    drawGraph(ctx, [deep, root], { ...OPTS, visibleLanes: 12 });
+    const arc = calls.find((c) => c.name === "arc");
+    expect(arc?.args.slice(0, 2)).toEqual([x(11), 14]);
+    // 15 -> 14 collapses into a straight line on lane 11; 15 -> 3 curves from lane 11.
+    const move = calls.filter((c) => c.name === "moveTo");
+    expect(move.every((c) => c.args[0] === x(11))).toBe(true);
+    expect(calls.filter((c) => c.name === "lineTo")[0].args[0]).toBe(x(11));
+    expect(calls.find((c) => c.name === "bezierCurveTo")?.args[4]).toBe(x(3));
+  });
 });

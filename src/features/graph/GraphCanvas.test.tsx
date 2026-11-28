@@ -77,6 +77,8 @@ function props(overrides: Partial<GraphCanvasProps>): GraphCanvasProps {
     paddingStart: 0,
     getRow: () => undefined,
     headId: null,
+    visibleLanes: 2,
+    overflowing: false,
     ...overrides,
   };
 }
@@ -103,6 +105,13 @@ describe("GraphCanvas", () => {
   it("is hidden from assistive technology", () => {
     const { container } = render(<GraphCanvas {...props({})} />);
     expect(container.querySelector("canvas")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("fades the right edge only when lanes overflow the column", () => {
+    const { container, rerender } = render(<GraphCanvas {...props({})} />);
+    expect(container.querySelector("canvas")).not.toHaveAttribute("data-overflowing");
+    rerender(<GraphCanvas {...props({ overflowing: true })} />);
+    expect(container.querySelector("canvas")).toHaveAttribute("data-overflowing", "true");
   });
 
   it("sizes the backing store by the device pixel ratio", async () => {

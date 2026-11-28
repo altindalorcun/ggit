@@ -59,6 +59,11 @@
   pointer-events: none;
 }
 
+/* More lanes than fit: the right edge fades out instead of cutting lanes off */
+.canvasOverflow {
+  mask-image: linear-gradient(to right, #000 calc(100% - 8px), transparent);
+}
+
 /* Rows */
 
 .row {

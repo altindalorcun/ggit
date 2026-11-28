@@ -39,6 +39,11 @@ export interface DrawGraphOptions {
    * has no merge edge but is still a merge.
    */
   merges?: readonly boolean[];
+  /**
+   * Number of lanes the column can show. Nodes and edge endpoints in lanes beyond it are
+   * clamped to the last visible lane (default: unlimited).
+   */
+  visibleLanes?: number;
 }
 
 /** Horizontal inset of lane 0 inside the graph column (half of its 12px slack). */
@@ -76,7 +81,9 @@ export function drawGraph(
     accent,
     offsetY = 0,
     merges,
+    visibleLanes = Infinity,
   } = opts;
+  const laneAt = (lane: number) => laneX(Math.min(lane, visibleLanes - 1), laneWidth);
   const half = rowHeight / 2;
   const bend = rowHeight * 0.55;
   const color = (i: number) => colors[i % colors.length] ?? "";
@@ -102,8 +109,8 @@ export function drawGraph(
           ctx.beginPath();
           started = true;
         }
-        const x1 = laneX(e.fromLane, laneWidth);
-        const x2 = laneX(e.toLane, laneWidth);
+        const x1 = laneAt(e.fromLane);
+        const x2 = laneAt(e.toLane);
         ctx.moveTo(x1, y1);
         if (x1 === x2) ctx.lineTo(x2, y2);
         else ctx.bezierCurveTo(x1, y1 + bend, x2, y2 - bend, x2, y2);
@@ -119,7 +126,7 @@ export function drawGraph(
   for (let k = 0; k < rows.length; k++) {
     const row = rows[k];
     if (!row) continue;
-    const x = laneX(row.lane, laneWidth);
+    const x = laneAt(row.lane);
     const y = offsetY + k * rowHeight + half;
     const fill = color(row.color);
 

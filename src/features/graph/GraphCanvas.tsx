@@ -83,6 +83,10 @@ export interface GraphCanvasProps {
   paddingStart: number;
   getRow(index: number): GraphPageRow | undefined;
   headId: string | null;
+  /** Lanes the column can show; deeper lanes are clamped to the last one. */
+  visibleLanes: number;
+  /** More lanes exist than fit: fade the column's right edge. */
+  overflowing: boolean;
 }
 
 /**
@@ -109,8 +113,17 @@ export const GraphCanvas = memo(function GraphCanvas(props: GraphCanvasProps) {
   const draw = useCallback(() => {
     const v = view.current;
     v.frame = 0;
-    const { scrollElement, total, rowHeight, laneWidth, width, paddingStart, getRow, headId } =
-      latest.current;
+    const {
+      scrollElement,
+      total,
+      rowHeight,
+      laneWidth,
+      width,
+      paddingStart,
+      getRow,
+      headId,
+      visibleLanes,
+    } = latest.current;
     const canvas = canvasRef.current;
     if (!canvas || !scrollElement) return;
     const viewportRows = Math.ceil(scrollElement.clientHeight / rowHeight);
@@ -157,6 +170,7 @@ export const GraphCanvas = memo(function GraphCanvas(props: GraphCanvasProps) {
     drawGraph(ctx, rows, {
       rowHeight,
       laneWidth,
+      visibleLanes,
       firstIndex: from,
       colors: v.palette.lanes,
       accent: v.palette.accent,
@@ -198,11 +212,16 @@ export const GraphCanvas = memo(function GraphCanvas(props: GraphCanvasProps) {
   }, [scrollElement, schedule]);
 
   // Data, geometry, theme or density changed: redraw in place.
-  const { getRow, total, width, paddingStart, headId } = props;
+  const { getRow, total, width, paddingStart, headId, visibleLanes, overflowing } = props;
   useEffect(() => {
     view.current.dirty = true;
     schedule();
-  }, [getRow, total, width, paddingStart, headId, palette, dpr, schedule]);
+  }, [getRow, total, width, paddingStart, headId, visibleLanes, palette, dpr, schedule]);
 
-  return <canvas ref={canvasRef} className={styles.canvas} aria-hidden="true" />;
+  return <canvas
+      ref={canvasRef}
+      className={overflowing ? `${styles.canvas} ${styles.canvasOverflow}` : styles.canvas}
+      data-overflowing={overflowing || undefined}
+      aria-hidden="true"
+    />;
 });
