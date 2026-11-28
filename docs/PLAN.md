@@ -18,7 +18,7 @@ Environment notes for every agent:
 |---|-------|----------|------|
 | 0 | Foundation | Workspace, Tauri app boots, design tokens + primitives, i18n, app shell, git CLI runner + Command Log | [phase-0-foundation.md](./plans/phase-0-foundation.md) |
 | 1 | Open repo & graph | Welcome Screen, open repo, Repository Tabs, gitoxide log walk, lane layout, virtualized graph, sidebar refs, commit detail + diff, perf benchmark | [phase-1-open-repo-and-graph.md](./plans/phase-1-open-repo-and-graph.md) |
-| 2 | Working copy | Status via gitoxide, fs watcher, stage/unstage file & hunk, discard, commit/amend, Command Preview | — |
+| 2 | Working copy | Login-shell PATH resolution for GUI launches (macOS Finder/Dock) before the first write, status via gitoxide, fs watcher, stage/unstage file & hunk, discard, commit/amend, Command Preview, Command Log entries tagged by repo + stdout truncation | — |
 | 3 | Branches, tags, stash, merge | Branch CRUD/checkout, tags, stash, merge, Risky Action dialogs, Action tooltips, ⌘K palette | — |
 | 4 | Remotes | Clone, init, fetch/pull/push, askpass prompt, divergence dialog, progress streaming | — |
 | 5 | Conflicts | Conflict detection, ours/theirs per file & hunk, result editor, mergetool, continue/abort | — |
