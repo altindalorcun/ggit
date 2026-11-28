@@ -1,0 +1,3 @@
+# Tauri 2 + Rust core with a React/TypeScript UI
+
+ggit must be fast, light on memory, and ship on macOS and Debian first with Windows to follow. We chose Tauri 2 (Rust core, system webview, React + TypeScript UI) over Electron (150MB+ bundles and high RAM — the main complaint about existing Git GUIs), per-platform native toolkits (three UIs to maintain), and Flutter/Qt (harder to reach Apple-grade UI polish). The cost: we depend on each OS's webview (WKWebView, WebKitGTK 4.1, WebView2), so rendering differences must be tested per platform, and the minimum Linux target is Debian 12 / Ubuntu 22.04.

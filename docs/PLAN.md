@@ -1,0 +1,30 @@
+# ggit — Roadmap & Progress
+
+Spec: [SPEC.md](./SPEC.md) · Glossary: [../GLOSSARY.md](../GLOSSARY.md) · ADRs: [adr/](./adr)
+
+**Resuming after an interruption (e.g. usage limit):** read this file top to bottom, find the first unchecked task in the current phase, check `git log --oneline -20` to confirm what actually landed, then continue. The Progress Log at the bottom is the source of truth for what was verified.
+
+## Execution model
+The orchestrator (main Claude session) plans, dispatches one implementer sub-agent per task, then a reviewer sub-agent per task, and records results here. Each phase has its own detailed plan in `docs/plans/`. Sub-agents commit only the paths they touched (`git add <paths>`, never `git add -A`).
+
+Environment notes for every agent:
+- Rust: `export PATH="$HOME/.cargo/bin:$PATH"` (rustup installed without profile changes).
+- Node 25 / npm 11. Package manager: **npm**.
+- Docker is available for Debian 12 build/test verification.
+
+## Phases
+
+| # | Phase | Delivers | Plan |
+|---|-------|----------|------|
+| 0 | Foundation | Workspace, Tauri app boots, design tokens + primitives, i18n, app shell, git CLI runner + Command Log | [phase-0-foundation.md](./plans/phase-0-foundation.md) |
+| 1 | Open repo & graph | Welcome Screen, open repo, Repository Tabs, gitoxide log walk, lane layout, virtualized graph, sidebar refs, commit detail + diff, perf benchmark | phase-1 (written when Phase 0 lands) |
+| 2 | Working copy | Status via gitoxide, fs watcher, stage/unstage file & hunk, discard, commit/amend, Command Preview | — |
+| 3 | Branches, tags, stash, merge | Branch CRUD/checkout, tags, stash, merge, Risky Action dialogs, Action tooltips, ⌘K palette | — |
+| 4 | Remotes | Clone, init, fetch/pull/push, askpass prompt, divergence dialog, progress streaming | — |
+| 5 | Conflicts | Conflict detection, ours/theirs per file & hunk, result editor, mergetool, continue/abort | — |
+| 6 | First run & Tutorial | git/identity check, Settings, Tutorial Missions on Practice Repository | — |
+| 7 | Packaging & polish | .dmg / .deb / AppImage, Debian 12 verification in Docker, perf pass, a11y, i18n completeness | — |
+
+## Progress Log
+<!-- Newest last. One line per verified task: date · phase.task · result · commit -->
+- 2026-11-28 · setup · grilling complete, SPEC + ADR-0001/0002 + GLOSSARY written, Rust 1.100 installed, git repo initialised
