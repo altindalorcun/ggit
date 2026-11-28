@@ -1,0 +1,303 @@
+/*
+ * Commit graph. The scroller fills the main region edge to edge and starts under the
+ * floating toolbar (rows are inset by --toolbar-height), so history scrolls beneath
+ * the translucent chrome.
+ */
+
+.view {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.scroller {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* Keyboard focus is shown on the selected row, not around the whole list */
+.scroller:focus-visible {
+  outline: none;
+}
+
+.content {
+  position: relative;
+  width: 100%;
+}
+
+/* One canvas over the graph column; transparent, so row highlights show through */
+.canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* Rows */
+
+.row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+  padding-right: var(--space-3);
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: 1;
+}
+
+/* Inset, rounded highlight (macOS list style) */
+.row::before {
+  content: "";
+  position: absolute;
+  inset: 1px var(--space-1);
+  border-radius: var(--radius-md);
+  pointer-events: none;
+}
+
+.row:hover::before {
+  background: var(--bg-hover);
+}
+
+.row[aria-selected="true"]::before {
+  background: var(--bg-selected);
+}
+
+.scroller:focus-visible .row[aria-selected="true"]::before {
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+.row > * {
+  position: relative; /* above the highlight */
+}
+
+.graphCell {
+  flex: none;
+  align-self: stretch;
+}
+
+.message {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-right: var(--space-4);
+}
+
+.summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.author,
+.date {
+  flex: none;
+  overflow: hidden;
+  padding-right: var(--space-3);
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.author {
+  width: 128px;
+}
+
+.date {
+  width: 108px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sha {
+  flex: none;
+  width: 60px;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: 0;
+  /* Optical centering: the smaller mono face otherwise rides high against the UI text */
+  padding-top: 1px;
+}
+
+/* Ref badges */
+
+.badges {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+  max-width: 55%;
+  min-width: 0;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 0.5px var(--border-control);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: var(--tracking-sm);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.badgeText {
+  min-width: 0;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.badgeIcon {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  opacity: 0.75;
+}
+
+/* HEAD (its branch, or a detached HEAD): the one accent on the row */
+.badgeHead {
+  background: var(--bg-selected);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.badgeRemote {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.badgeTag {
+  color: var(--text-secondary);
+}
+
+.badgeMore {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.badgeList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Rows not loaded yet: quiet placeholders at the final row height (no layout jump) */
+
+.skeletonCell {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  padding-right: var(--space-4);
+}
+
+.skeleton {
+  display: block;
+  height: 8px;
+  max-width: 420px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+}
+
+.loading {
+  flex: 1;
+  overflow: hidden;
+  padding-top: var(--toolbar-height);
+}
+
+.loadingRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 28px;
+  padding-left: 9px;
+}
+
+.skeletonDot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bg-hover);
+}
+
+/* Empty / error states */
+
+.state {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--toolbar-height) var(--space-6) var(--space-6);
+  text-align: center;
+}
+
+.stateIcon {
+  width: 32px;
+  height: 32px;
+  margin-bottom: var(--space-2);
+  color: var(--text-tertiary);
+}
+
+.stateTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: var(--tracking-lg);
+  line-height: var(--leading-lg);
+}
+
+.stateHint {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-contrast: more) {
+  .badge {
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+
+  .badgeHead {
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+
+  .skeleton,
+  .skeletonDot {
+    background: var(--separator);
+  }
+}

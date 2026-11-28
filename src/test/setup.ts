@@ -19,3 +19,7 @@ if (!("ResizeObserver" in globalThis)) {
 
 // jsdom does not implement scrolling; Motion restores scroll after measuring `height: auto`.
 window.scrollTo = () => {};
+
+// jsdom has no canvas backend (and logs "Not implemented" on getContext): report none.
+HTMLCanvasElement.prototype.getContext = (() =>
+  null) as typeof HTMLCanvasElement.prototype.getContext;

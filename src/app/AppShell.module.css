@@ -53,6 +53,12 @@
   background: var(--bg-window);
 }
 
+/* The graph scrolls itself, edge to edge, starting under the floating toolbar */
+.main[data-content="graph"] {
+  overflow: hidden;
+  padding-top: 0;
+}
+
 .detail {
   flex: none;
   background: var(--bg-panel);

@@ -38,7 +38,13 @@ export async function restoreTabs(): Promise<void> {
         idMap.set(tab.id, id);
         if (emitted.has(id)) continue;
         emitted.add(id);
-        next.push({ id, repoId: summary.id, path: summary.path, name: summary.name || tab.name });
+        next.push({
+          id,
+          repoId: summary.id,
+          path: summary.path,
+          name: summary.name || tab.name,
+          head: summary.head,
+        });
       } else if (failedIds.has(tab.id)) {
         failedNames.push(tab.name);
       } else if (!emitted.has(tab.id)) {

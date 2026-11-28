@@ -63,5 +63,14 @@
     "openFailed": "Couldn't open the repository: {{message}}",
     "notARepository": "This folder isn't a Git repository",
     "restoreFailed": "Couldn't reopen: {{names}}"
+  },
+  "graph": {
+    "label": "Commit graph",
+    "loading": "Loading commits…",
+    "empty": "No commits yet",
+    "emptyHint": "Commits you make will appear here.",
+    "loadFailed": "Couldn't load the commit graph: {{message}}",
+    "withUpstream": "{{name}}, in sync with {{upstream}}",
+    "upstreamHere": ", in sync with {{upstream}}"
   }
 }

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import type { HeadState } from "../../ipc/bindings/HeadState";
 import type { RepoSummary } from "../../ipc/bindings/RepoSummary";
 
 export const TABS_STORAGE_KEY = "ggit.tabs.v1";
@@ -16,6 +17,8 @@ export interface RepoTab {
   path: string;
   /** Last path segment, shown on the tab. */
   name: string;
+  /** HEAD as of opening; absent until the repository is open (never persisted). */
+  head?: HeadState;
 }
 
 interface TabsState {
@@ -76,7 +79,9 @@ export const useTabs = create<TabsState>()(
         if (existing) {
           set((s) => ({
             activeId: existing.id,
-            tabs: s.tabs.map((t) => (t.id === existing.id ? { ...t, repoId: summary.id } : t)),
+            tabs: s.tabs.map((t) =>
+              t.id === existing.id ? { ...t, repoId: summary.id, head: summary.head } : t,
+            ),
           }));
           return existing.id;
         }
@@ -85,6 +90,7 @@ export const useTabs = create<TabsState>()(
           repoId: summary.id,
           path: summary.path,
           name: summary.name || lastSegment(summary.path),
+          head: summary.head,
         };
         set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
         return tab.id;

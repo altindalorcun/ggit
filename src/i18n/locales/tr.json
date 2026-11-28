@@ -63,5 +63,14 @@
     "openFailed": "Repo açılamadı: {{message}}",
     "notARepository": "Bu klasör bir Git reposu değil",
     "restoreFailed": "Şunlar yeniden açılamadı: {{names}}"
+  },
+  "graph": {
+    "label": "Commit grafiği",
+    "loading": "Commit'ler yükleniyor…",
+    "empty": "Henüz commit yok",
+    "emptyHint": "Yaptığın commit'ler burada görünecek.",
+    "loadFailed": "Commit grafiği yüklenemedi: {{message}}",
+    "withUpstream": "{{name}}, {{upstream}} ile aynı commit'te",
+    "upstreamHere": ", {{upstream}} ile aynı commit'te"
   }
 }

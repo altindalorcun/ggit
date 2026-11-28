@@ -6,8 +6,10 @@ import { useTranslation } from "react-i18next";
 import { spring, useReducedMotionSafe } from "../design/motion";
 import { isMac } from "../design/platform";
 import { CommandLogPanel } from "../features/command-log/CommandLogPanel";
+import { GraphView } from "../features/graph/GraphView";
 import { useCommandLog } from "../features/command-log/store";
 import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
+import { DETAIL_REGION_ID } from "./regions";
 import { Resizer } from "./Resizer";
 import { useLayout } from "./store/layout";
 import { useTabs } from "./store/tabs";
@@ -90,6 +92,7 @@ export function AppShell() {
   const { t } = useTranslation();
   const activeId = useTabs((s) => s.activeId);
   const hasTabs = useTabs((s) => s.tabs.length > 0);
+  const activeTab = useTabs((s) => s.tabs.find((tab) => tab.id === s.activeId) ?? null);
   const sidebarWidth = useLayout((s) => s.sidebar);
   const detailWidth = useLayout((s) => s.detail);
   const toggleLog = useCommandLog((s) => s.toggle);
@@ -122,18 +125,25 @@ export function AppShell() {
         <main
           data-testid="main"
           className={styles.main}
+          data-content={activeTab ? "graph" : undefined}
           onScroll={onMainScroll}
           {...(hasTabs && activeId
             ? { id: REPO_PANEL_ID, role: "tabpanel", "aria-labelledby": tabElementId(activeId) }
             : {})}
         >
-          {hasTabs ? null : <WelcomeScreen />}
+          {activeTab ? (
+            <GraphView key={activeTab.id} tab={activeTab} onScrolledChange={setScrolled} />
+          ) : hasTabs ? null : (
+            <WelcomeScreen />
+          )}
         </main>
         {hasTabs && (
           <>
             <Resizer region="detail" axis="x" direction={-1} label={t("layout.resizeDetail")} />
             <aside
               data-testid="detail"
+              id={DETAIL_REGION_ID}
+              tabIndex={-1}
               aria-label={t("layout.detail")}
               className={styles.detail}
               style={{ width: detailWidth }}

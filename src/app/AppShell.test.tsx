@@ -1,3 +1,4 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,9 +7,22 @@ import { useCommandLog } from "../features/command-log/store";
 import { summaryFor } from "../test/summary";
 import { initI18n } from "../i18n";
 import { AppShell } from "./AppShell";
+import { createQueryClient } from "./queryClient";
 import { useTabs } from "./store/tabs";
 
 vi.mock("../design/platform", () => ({ isMac: vi.fn(() => false) }));
+vi.mock("../ipc/repo", () => ({
+  getGraphPage: vi.fn(async () => ({ total: 0, maxLanes: 0, rows: [] })),
+  getRefs: vi.fn(async () => ({ local: [], remotes: [], tags: [], stashes: [] })),
+}));
+
+function renderShell() {
+  return render(
+    <QueryClientProvider client={createQueryClient()}>
+      <AppShell />
+    </QueryClientProvider>,
+  );
+}
 
 describe("AppShell", () => {
   beforeAll(async () => {
@@ -26,7 +40,7 @@ describe("AppShell", () => {
   });
 
   it("shows the Welcome Screen and no sidebar when no tabs are open", () => {
-    render(<AppShell />);
+    renderShell();
     expect(screen.getByRole("heading", { name: "Welcome to ggit" })).toBeInTheDocument();
     expect(screen.queryByTestId("sidebar")).not.toBeInTheDocument();
     expect(screen.queryByTestId("detail")).not.toBeInTheDocument();
@@ -38,16 +52,27 @@ describe("AppShell", () => {
     act(() => {
       useTabs.getState().openTab(summaryFor("/work/ggit"));
     });
-    render(<AppShell />);
+    renderShell();
     expect(screen.getByTestId("sidebar")).toBeInTheDocument();
     expect(screen.getByTestId("detail")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "ggit" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("heading", { name: "Welcome to ggit" })).not.toBeInTheDocument();
   });
 
+  it("shows the active tab's commit graph in the main region", async () => {
+    act(() => {
+      useTabs.getState().openTab(summaryFor("/work/ggit"));
+    });
+    renderShell();
+    const main = screen.getByTestId("main");
+    expect(main).toContainElement(screen.getByTestId("graph-view"));
+    // The mocked repository has no commits.
+    expect(await screen.findByText("No commits yet")).toBeInTheDocument();
+  });
+
   it("toggles the Command Log from the toolbar button", async () => {
     const user = userEvent.setup();
-    render(<AppShell />);
+    renderShell();
     const toggle = screen.getByRole("button", { name: "Command Log" });
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByTestId("command-log")).not.toBeInTheDocument();
@@ -61,7 +86,7 @@ describe("AppShell", () => {
   it("toggles the Command Log with Ctrl+J off macOS", async () => {
     vi.mocked(isMac).mockReturnValue(false);
     const user = userEvent.setup();
-    render(<AppShell />);
+    renderShell();
     await user.keyboard("{Control>}j{/Control}");
     expect(useCommandLog.getState().open).toBe(true);
     await user.keyboard("{Meta>}j{/Meta}");
@@ -71,7 +96,7 @@ describe("AppShell", () => {
   it("toggles the Command Log with Cmd+J on macOS", async () => {
     vi.mocked(isMac).mockReturnValue(true);
     const user = userEvent.setup();
-    render(<AppShell />);
+    renderShell();
     await user.keyboard("{Meta>}j{/Meta}");
     expect(useCommandLog.getState().open).toBe(true);
     await user.keyboard("{Meta>}j{/Meta}");
@@ -80,11 +105,11 @@ describe("AppShell", () => {
 
   it("insets the toolbar for the traffic lights on macOS only", () => {
     vi.mocked(isMac).mockReturnValue(true);
-    const { unmount } = render(<AppShell />);
+    const { unmount } = renderShell();
     expect(screen.getByTestId("toolbar")).toHaveAttribute("data-platform", "mac");
     unmount();
     vi.mocked(isMac).mockReturnValue(false);
-    render(<AppShell />);
+    renderShell();
     expect(screen.getByTestId("toolbar")).not.toHaveAttribute("data-platform", "mac");
   });
 });
