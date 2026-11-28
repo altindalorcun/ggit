@@ -14,6 +14,7 @@ ts-rs = "10"
 which = "7"
 gix = { version = "0.91", default-features = false, features = ["sha1", "revision", "blob-diff", "status", "index"] }
 tempfile = { version = "3", optional = true }
+similar = "2"
 
 [features]
 testing = ["dep:tempfile"]

@@ -1,0 +1,436 @@
+//! Commit detail and per-file diffs (reads via gitoxide, line diff via `similar`).
+//!
+//! All line numbers are 1-based. Highlight ranges are **char (Unicode scalar)
+//! indices**, `[start, end)`, into `DiffLine::text`.
+
+pub mod intraline;
+
+use crate::repo::{Repo, RepoError};
+use gix::bstr::ByteSlice;
+use serde::Serialize;
+use similar::{Algorithm, ChangeTag, TextDiff};
+use ts_rs::TS;
+
+/// Maximum diff lines (context included) returned for one file.
+pub const MAX_DIFF_LINES: usize = 5_000;
+/// A file is binary when a NUL occurs in the first this-many bytes of either side.
+const BINARY_SNIFF: usize = 8_000;
+const CONTEXT: usize = 3;
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "../../../src/ipc/bindings/")]
+pub enum FileStatus {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Typechange,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/ipc/bindings/")]
+pub struct ChangedFile {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub status: FileStatus,
+    pub additions: u32,
+    pub deletions: u32,
+    pub binary: bool,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/ipc/bindings/")]
+pub struct CommitDetail {
+    pub id: String,
+    pub parents: Vec<String>,
+    pub message: String,
+    pub author_name: String,
+    pub author_email: String,
+    #[ts(type = "number")]
+    pub author_time: i64,
+    pub committer_name: String,
+    pub committer_email: String,
+    #[ts(type = "number")]
+    pub committer_time: i64,
+    pub files: Vec<ChangedFile>,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "../../../src/ipc/bindings/")]
+pub enum LineKind {
+    Context,
+    Add,
+    Del,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/ipc/bindings/")]
+pub struct DiffLine {
+    pub kind: LineKind,
+    pub old_no: Option<u32>,
+    pub new_no: Option<u32>,
+    /// Line text without the trailing `\n` / `\r\n`.
+    pub text: String,
+    /// Changed ranges within `text` as `[start, end)` char (Unicode scalar) indices.
+    pub highlights: Vec<[u32; 2]>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/ipc/bindings/")]
+pub struct Hunk {
+    pub header: String,
+    pub old_start: u32,
+    pub old_lines: u32,
+    pub new_start: u32,
+    pub new_lines: u32,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../../src/ipc/bindings/")]
+pub struct FileDiff {
+    pub path: String,
+    pub binary: bool,
+    pub truncated: bool,
+    pub hunks: Vec<Hunk>,
+}
+
+fn git_err(e: &dyn std::fmt::Display) -> RepoError {
+    RepoError::Git(e.to_string())
+}
+
+/// One side-resolved change between a commit and its first parent.
+struct Change {
+    path: String,
+    old_path: Option<String>,
+    status: FileStatus,
+    old: Option<(gix::ObjectId, gix::object::tree::EntryMode)>,
+    new: Option<(gix::ObjectId, gix::object::tree::EntryMode)>,
+}
+
+impl Change {
+    fn is_gitlink(&self) -> bool {
+        [self.old, self.new]
+            .iter()
+            .flatten()
+            .any(|(_, m)| m.is_commit())
+    }
+}
+
+fn resolve_commit<'r>(repo: &'r gix::Repository, id: &str) -> Result<gix::Commit<'r>, RepoError> {
+    let spec = repo.rev_parse_single(id).map_err(|e| git_err(&e))?;
+    spec.object()
+        .map_err(|e| git_err(&e))?
+        .peel_to_commit()
+        .map_err(|e| git_err(&e))
+}
+
+fn changes_of(repo: &gix::Repository, commit: &gix::Commit<'_>) -> Result<Vec<Change>, RepoError> {
+    let new_tree = commit.tree().map_err(|e| git_err(&e))?;
+    let old_tree = match commit.parent_ids().next() {
+        Some(p) => Some(
+            repo.find_commit(p)
+                .map_err(|e| git_err(&e))?
+                .tree()
+                .map_err(|e| git_err(&e))?,
+        ),
+        None => None,
+    };
+    let opts = gix::diff::Options::default().with_rewrites(Some(gix::diff::Rewrites::default()));
+    let raw = repo
+        .diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), opts)
+        .map_err(|e| git_err(&e))?;
+
+    use gix::object::tree::diff::ChangeDetached as C;
+    let mut out = Vec::new();
+    for ch in raw {
+        match ch {
+            C::Addition {
+                location,
+                entry_mode,
+                id,
+                ..
+            } if !entry_mode.is_tree() => out.push(Change {
+                path: location.to_str_lossy().into_owned(),
+                old_path: None,
+                status: FileStatus::Added,
+                old: None,
+                new: Some((id, entry_mode)),
+            }),
+            C::Deletion {
+                location,
+                entry_mode,
+                id,
+                ..
+            } if !entry_mode.is_tree() => out.push(Change {
+                path: location.to_str_lossy().into_owned(),
+                old_path: None,
+                status: FileStatus::Deleted,
+                old: Some((id, entry_mode)),
+                new: None,
+            }),
+            C::Modification {
+                location,
+                previous_entry_mode,
+                previous_id,
+                entry_mode,
+                id,
+            } if !entry_mode.is_tree() && !previous_entry_mode.is_tree() => {
+                let same_kind = previous_entry_mode.kind() == entry_mode.kind()
+                    || (previous_entry_mode.is_blob() && entry_mode.is_blob());
+                out.push(Change {
+                    path: location.to_str_lossy().into_owned(),
+                    old_path: None,
+                    status: if same_kind {
+                        FileStatus::Modified
+                    } else {
+                        FileStatus::Typechange
+                    },
+                    old: Some((previous_id, previous_entry_mode)),
+                    new: Some((id, entry_mode)),
+                });
+            }
+            C::Rewrite {
+                source_location,
+                location,
+                source_entry_mode,
+                source_id,
+                entry_mode,
+                id,
+                ..
+            } if !entry_mode.is_tree() => out.push(Change {
+                path: location.to_str_lossy().into_owned(),
+                old_path: Some(source_location.to_str_lossy().into_owned()),
+                status: FileStatus::Renamed,
+                old: Some((source_id, source_entry_mode)),
+                new: Some((id, entry_mode)),
+            }),
+            // Directory entries, and a file<->directory flip's tree half.
+            _ => {}
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+fn read_blob(
+    repo: &gix::Repository,
+    side: Option<(gix::ObjectId, gix::object::tree::EntryMode)>,
+) -> Result<Vec<u8>, RepoError> {
+    match side {
+        Some((id, mode)) if !mode.is_commit() => {
+            Ok(repo.find_object(id).map_err(|e| git_err(&e))?.detach().data)
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+fn is_binary(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(BINARY_SNIFF)].contains(&0)
+}
+
+fn strip_eol(line: &str) -> &str {
+    let l = line.strip_suffix('\n').unwrap_or(line);
+    l.strip_suffix('\r').unwrap_or(l)
+}
+
+fn range_header(start0: usize, len: usize) -> (u32, String) {
+    // Git prints the line *before* the range for empty ranges, and omits ",1".
+    let start = if len == 0 { start0 } else { start0 + 1 } as u32;
+    let s = if len == 1 {
+        start.to_string()
+    } else {
+        format!("{start},{len}")
+    };
+    (start, s)
+}
+
+fn line_diff<'a>(old: &'a str, new: &'a str) -> TextDiff<'a, 'a, 'a, str> {
+    TextDiff::configure()
+        .algorithm(Algorithm::Myers)
+        .diff_lines(old, new)
+}
+
+fn count_lines(old: &[u8], new: &[u8]) -> (u32, u32) {
+    let (o, n) = (String::from_utf8_lossy(old), String::from_utf8_lossy(new));
+    let diff = line_diff(&o, &n);
+    let (mut add, mut del) = (0u32, 0u32);
+    for c in diff.iter_all_changes() {
+        match c.tag() {
+            ChangeTag::Insert => add += 1,
+            ChangeTag::Delete => del += 1,
+            ChangeTag::Equal => {}
+        }
+    }
+    (add, del)
+}
+
+/// Pairs the i-th deleted with the i-th added line of every contiguous change block.
+fn apply_intraline(lines: &mut [DiffLine]) {
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].kind != LineKind::Del {
+            i += 1;
+            continue;
+        }
+        let del_start = i;
+        while i < lines.len() && lines[i].kind == LineKind::Del {
+            i += 1;
+        }
+        let add_start = i;
+        while i < lines.len() && lines[i].kind == LineKind::Add {
+            i += 1;
+        }
+        let pairs = (add_start - del_start).min(i - add_start);
+        for k in 0..pairs {
+            let (o, n) =
+                intraline::highlight(&lines[del_start + k].text, &lines[add_start + k].text);
+            lines[del_start + k].highlights = o;
+            lines[add_start + k].highlights = n;
+        }
+    }
+}
+
+fn build_hunks(old: &[u8], new: &[u8]) -> (Vec<Hunk>, bool) {
+    let (o, n) = (String::from_utf8_lossy(old), String::from_utf8_lossy(new));
+    let diff = line_diff(&o, &n);
+    let mut hunks = Vec::new();
+    let mut budget = MAX_DIFF_LINES;
+    let mut truncated = false;
+    for group in diff.grouped_ops(CONTEXT) {
+        if budget == 0 {
+            truncated = true;
+            break;
+        }
+        let (Some(first), Some(last)) = (group.first(), group.last()) else {
+            continue;
+        };
+        let old_start0 = first.old_range().start;
+        let new_start0 = first.new_range().start;
+        let old_len = last.old_range().end - old_start0;
+        let new_len = last.new_range().end - new_start0;
+        let (old_start, old_h) = range_header(old_start0, old_len);
+        let (new_start, new_h) = range_header(new_start0, new_len);
+
+        let mut lines = Vec::new();
+        for op in &group {
+            for c in diff.iter_changes(op) {
+                let kind = match c.tag() {
+                    ChangeTag::Equal => LineKind::Context,
+                    ChangeTag::Delete => LineKind::Del,
+                    ChangeTag::Insert => LineKind::Add,
+                };
+                lines.push(DiffLine {
+                    kind,
+                    old_no: c.old_index().map(|i| i as u32 + 1),
+                    new_no: c.new_index().map(|i| i as u32 + 1),
+                    text: strip_eol(c.value()).to_string(),
+                    highlights: Vec::new(),
+                });
+            }
+        }
+        if lines.len() > budget {
+            lines.truncate(budget);
+            truncated = true;
+        }
+        budget -= lines.len();
+        apply_intraline(&mut lines);
+        hunks.push(Hunk {
+            header: format!("@@ -{old_h} +{new_h} @@"),
+            old_start,
+            old_lines: old_len as u32,
+            new_start,
+            new_lines: new_len as u32,
+            lines,
+        });
+    }
+    (hunks, truncated)
+}
+
+/// Details of `id` (any rev resolving to a commit) and its changed files,
+/// diffed against the first parent (the empty tree for a root commit).
+pub fn commit_detail(repo: &Repo, id: &str) -> Result<CommitDetail, RepoError> {
+    let g = repo.gix();
+    let commit = resolve_commit(&g, id)?;
+    let changes = changes_of(&g, &commit)?;
+
+    let mut files = Vec::with_capacity(changes.len());
+    for ch in &changes {
+        let (mut additions, mut deletions, mut binary) = (0, 0, false);
+        if !ch.is_gitlink() {
+            let old = read_blob(&g, ch.old)?;
+            let new = read_blob(&g, ch.new)?;
+            binary = is_binary(&old) || is_binary(&new);
+            if !binary {
+                (additions, deletions) = count_lines(&old, &new);
+            }
+        }
+        files.push(ChangedFile {
+            path: ch.path.clone(),
+            old_path: ch.old_path.clone(),
+            status: if ch.is_gitlink() && ch.status == FileStatus::Typechange {
+                FileStatus::Typechange
+            } else {
+                ch.status
+            },
+            additions,
+            deletions,
+            binary,
+        });
+    }
+
+    let author = commit.author().map_err(|e| git_err(&e))?;
+    let committer = commit.committer().map_err(|e| git_err(&e))?;
+    let message = commit
+        .message_raw_sloppy()
+        .to_str_lossy()
+        .trim_end()
+        .to_string();
+    Ok(CommitDetail {
+        id: commit.id().to_string(),
+        parents: commit.parent_ids().map(|p| p.to_string()).collect(),
+        message,
+        author_name: author.name.to_str_lossy().into_owned(),
+        author_email: author.email.to_str_lossy().into_owned(),
+        author_time: author.seconds(),
+        committer_name: committer.name.to_str_lossy().into_owned(),
+        committer_email: committer.email.to_str_lossy().into_owned(),
+        committer_time: committer.seconds(),
+        files,
+    })
+}
+
+/// Diff of one file (`path` = its path in `id`, or the new path of a rename)
+/// against the first parent, with 3 lines of context.
+pub fn file_diff(repo: &Repo, id: &str, path: &str) -> Result<FileDiff, RepoError> {
+    let g = repo.gix();
+    let commit = resolve_commit(&g, id)?;
+    let ch = changes_of(&g, &commit)?
+        .into_iter()
+        .find(|c| c.path == path)
+        .ok_or_else(|| RepoError::Git(format!("{path} is not changed in {id}")))?;
+    let mut diff = FileDiff {
+        path: ch.path.clone(),
+        binary: false,
+        truncated: false,
+        hunks: Vec::new(),
+    };
+    if ch.is_gitlink() {
+        return Ok(diff);
+    }
+    let old = read_blob(&g, ch.old)?;
+    let new = read_blob(&g, ch.new)?;
+    if is_binary(&old) || is_binary(&new) {
+        diff.binary = true;
+        return Ok(diff);
+    }
+    (diff.hunks, diff.truncated) = build_hunks(&old, &new);
+    Ok(diff)
+}
