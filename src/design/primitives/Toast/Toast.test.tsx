@@ -1,11 +1,40 @@
 import { act, render, screen, waitForElementToBeRemoved } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { useReducedMotion } from "motion/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Toaster, toast } from ".";
+
+vi.mock("motion/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("motion/react")>()),
+  useReducedMotion: vi.fn(() => false),
+}));
 
 describe("toast + Toaster", () => {
   afterEach(() => {
     act(() => toast.dismiss());
+    vi.mocked(useReducedMotion).mockReturnValue(false);
+  });
+
+  it("rises from below by default", () => {
+    render(<Toaster dismissLabel="Dismiss" />);
+    act(() => {
+      toast("Committed 3 files", { kind: "success" });
+    });
+
+    const item = screen.getByText("Committed 3 files").closest("li") as HTMLElement;
+    expect(item.style.transform).toMatch(/translateY\(12px\)/);
+  });
+
+  it("only fades (no translate/scale) when reduced motion is on", () => {
+    vi.mocked(useReducedMotion).mockReturnValue(true);
+    render(<Toaster dismissLabel="Dismiss" />);
+    act(() => {
+      toast("Committed 3 files", { kind: "success" });
+    });
+
+    const item = screen.getByText("Committed 3 files").closest("li") as HTMLElement;
+    expect(item.style.opacity).toBe("0");
+    expect(item.style.transform).toMatch(/^(none)?$/);
   });
 
   it("announces success politely and errors assertively", () => {

@@ -123,31 +123,42 @@
   --duration-fade: 150ms;
   --duration-popover: 250ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  /* Critically damped spring (bounce 0) sampled as a CSS easing curve */
-  --ease-spring: linear(
-    0,
-    0.079,
-    0.236,
-    0.403,
-    0.551,
-    0.671,
-    0.764,
-    0.833,
-    0.883,
-    0.919,
-    0.944,
-    0.962,
-    0.974,
-    0.983,
-    0.988,
-    0.992,
-    0.995,
-    0.997,
-    0.998,
-    1
-  );
+  /*
+   * Spring-like ease-out fallback. Engines older than Safari 17.2 / current WebKitGTK
+   * lack linear(); a custom property using it would make every animation that
+   * references it invalid, so the real curve is applied under @supports below.
+   */
+  --ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
   --press-scale: 0.97;
   --popover-scale: 0.96;
+}
+
+/* Critically damped spring (bounce 0) sampled as a CSS easing curve */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --ease-spring: linear(
+      0,
+      0.079,
+      0.236,
+      0.403,
+      0.551,
+      0.671,
+      0.764,
+      0.833,
+      0.883,
+      0.919,
+      0.944,
+      0.962,
+      0.974,
+      0.983,
+      0.988,
+      0.992,
+      0.995,
+      0.997,
+      0.998,
+      1
+    );
+  }
 }
 
 /* Dark is its own palette, not inverted light: elevated surfaces get lighter. */
@@ -269,13 +280,27 @@
  */
 
 @media (prefers-contrast: more) {
+  /*
+   * Plain values first: custom properties never "fall back" at parse time, so a
+   * color-mix() value on an engine without it (macOS 12 WebKit) would leave the
+   * property invalid. #8e8e93 is >= 3:1 on both window backgrounds.
+   */
   :root:root:root {
-    --separator: color-mix(in srgb, var(--text-primary) 45%, transparent);
-    --border-control: color-mix(in srgb, var(--text-primary) 55%, transparent);
-    --text-secondary: color-mix(in srgb, var(--text-primary) 82%, var(--bg-window));
-    --text-tertiary: color-mix(in srgb, var(--text-primary) 68%, var(--bg-window));
+    --separator: #8e8e93;
+    --border-control: #8e8e93;
+    --text-secondary: var(--text-primary);
+    --text-tertiary: var(--text-primary);
     --bg-toolbar: var(--bg-window);
     --material-blur: none;
+  }
+
+  @supports (color: color-mix(in srgb, red, blue)) {
+    :root:root:root {
+      --separator: color-mix(in srgb, var(--text-primary) 45%, transparent);
+      --border-control: color-mix(in srgb, var(--text-primary) 55%, transparent);
+      --text-secondary: color-mix(in srgb, var(--text-primary) 82%, var(--bg-window));
+      --text-tertiary: color-mix(in srgb, var(--text-primary) 68%, var(--bg-window));
+    }
   }
 }
 

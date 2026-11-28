@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Variants } from "motion/react";
 import { useEffect, useState } from "react";
 import { create } from "zustand";
@@ -56,10 +56,13 @@ function ToastRow({
   entry,
   dismissLabel,
   variants,
+  animateLayout,
 }: {
   entry: ToastEntry;
   dismissLabel: string;
   variants: Variants;
+  /** Off under reduced motion: siblings jump into place instead of sliding. */
+  animateLayout: boolean;
 }) {
   const [paused, setPaused] = useState(false);
 
@@ -73,7 +76,7 @@ function ToastRow({
 
   return (
     <motion.li
-      layout
+      layout={animateLayout}
       className={styles.item}
       variants={variants}
       initial="hidden"
@@ -114,6 +117,7 @@ export interface ToasterProps {
 export function Toaster({ dismissLabel }: ToasterProps) {
   const toasts = useToastStore((s) => s.toasts);
   const variants = useReducedMotionSafe(toastVariants);
+  const reduced = useReducedMotion() ?? false;
 
   return (
     <div className={styles.viewport} aria-live="polite" aria-relevant="additions text">
@@ -125,6 +129,7 @@ export function Toaster({ dismissLabel }: ToasterProps) {
               entry={entry}
               dismissLabel={dismissLabel}
               variants={variants}
+              animateLayout={!reduced}
             />
           ))}
         </AnimatePresence>

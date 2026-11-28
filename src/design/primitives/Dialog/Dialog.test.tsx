@@ -1,7 +1,13 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { useReducedMotion } from "motion/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from ".";
+
+vi.mock("motion/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("motion/react")>()),
+  useReducedMotion: vi.fn(() => false),
+}));
 
 function renderDialog(onOpenChange = vi.fn()) {
   render(
@@ -19,6 +25,24 @@ function renderDialog(onOpenChange = vi.fn()) {
 }
 
 describe("Dialog", () => {
+  afterEach(() => {
+    vi.mocked(useReducedMotion).mockReturnValue(false);
+  });
+
+  it("springs in from a smaller scale by default", () => {
+    renderDialog();
+    expect(screen.getByRole("dialog").style.transform).toMatch(/scale\(0\.96\)/);
+  });
+
+  it("only fades (no scale transform) when reduced motion is on", () => {
+    vi.mocked(useReducedMotion).mockReturnValue(true);
+    renderDialog();
+
+    const panel = screen.getByRole("dialog");
+    expect(panel.style.opacity).toBe("0");
+    expect(panel.style.transform).toMatch(/^(none)?$/);
+  });
+
   it("Esc calls onOpenChange(false)", async () => {
     const user = userEvent.setup();
     const onOpenChange = renderDialog();
