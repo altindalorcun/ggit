@@ -1,6 +1,6 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import type { CommandLogEntry } from "../../ipc/bindings/CommandLogEntry";
 import { CommandLogPanel } from "./CommandLogPanel";
@@ -88,5 +88,27 @@ describe("CommandLogPanel", () => {
     const panel = screen.getByRole("region", { name: "Command Log" });
     await user.click(within(panel).getByRole("button", { name: "Clear" }));
     expect(useCommandLog.getState().entries).toEqual([]);
+  });
+
+  describe("auto-scroll", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it("follows new output again after Clear", () => {
+      vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1000);
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100);
+      useCommandLog.setState({ entries: [entry({ id: 1 })] });
+      render(<CommandLogPanel />);
+
+      // The user scrolls away from the bottom: no longer sticking.
+      const list = screen.getByRole("list", { name: "Commands" });
+      list.scrollTop = 0;
+      fireEvent.scroll(list);
+
+      act(() => useCommandLog.getState().clear());
+      act(() => useCommandLog.getState().append(entry({ id: 2 })));
+
+      const next = screen.getByRole("list", { name: "Commands" });
+      expect(next.scrollTop).toBe(1000);
+    });
   });
 });

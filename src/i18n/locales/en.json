@@ -52,5 +52,10 @@
     "confirm": "Confirm",
     "close": "Close",
     "dismiss": "Dismiss"
+  },
+  "errors": {
+    "unexpectedTitle": "Something went wrong",
+    "unexpectedBody": "ggit hit an unexpected problem. Reloading usually fixes it.",
+    "reload": "Reload"
   }
 }

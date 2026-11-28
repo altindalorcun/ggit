@@ -38,6 +38,16 @@ function useToggleShortcut(toggle: () => void) {
   }, [toggle]);
 }
 
+/** Keeps panel sizes inside the window: on mount (covers rehydrated sizes) and on resize. */
+function useFitLayoutToWindow() {
+  useEffect(() => {
+    const fit = () => useLayout.getState().fitToWindow();
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+}
+
 function CommandLogDock() {
   const { t } = useTranslation();
   const open = useCommandLog((s) => s.open);
@@ -87,6 +97,7 @@ export function AppShell() {
   const mac = isMac();
 
   useToggleShortcut(toggleLog);
+  useFitLayoutToWindow();
 
   function onMainScroll(e: UIEvent<HTMLElement>) {
     const next = e.currentTarget.scrollTop > 0;

@@ -8,6 +8,9 @@ describe("Resizer", () => {
   beforeEach(() => {
     localStorage.clear();
     useLayout.setState(useLayout.getInitialState());
+    // A roomy window so only the static limits apply.
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 2000 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 1200 });
   });
 
   it("is a keyboard-operable separator", async () => {

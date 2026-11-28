@@ -65,4 +65,17 @@ describe("useTabs", () => {
     useTabs.getState().activate("nope");
     expect(useTabs.getState().activeId).toBe(a);
   });
+
+  it("opening after a restore never duplicates an id", () => {
+    useTabs.setState({
+      tabs: [{ id: "tab:/r/a", path: "/r/a", name: "a" }],
+      activeId: "tab:/r/a",
+    });
+    const restored = useTabs.getState().openTab("/r/a");
+    const fresh = useTabs.getState().openTab("/r/b");
+    const ids = useTabs.getState().tabs.map((t) => t.id);
+    expect(restored).toBe("tab:/r/a");
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain(fresh);
+  });
 });

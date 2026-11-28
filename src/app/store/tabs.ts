@@ -22,7 +22,10 @@ function lastSegment(path: string): string {
   return parts[parts.length - 1] ?? path;
 }
 
-let nextId = 1;
+/** Stable, path-derived id: restoring persisted tabs can never collide with new ones. */
+function tabIdFor(path: string): string {
+  return `tab:${path}`;
+}
 
 export const useTabs = create<TabsState>()((set, get) => ({
   tabs: [],
@@ -34,7 +37,7 @@ export const useTabs = create<TabsState>()((set, get) => ({
       set({ activeId: existing.id });
       return existing.id;
     }
-    const tab: RepoTab = { id: `tab-${nextId++}`, path, name: lastSegment(path) };
+    const tab: RepoTab = { id: tabIdFor(path), path, name: lastSegment(path) };
     set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
     return tab.id;
   },

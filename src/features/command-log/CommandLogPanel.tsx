@@ -99,6 +99,8 @@ export function CommandLogPanel({ id }: CommandLogPanelProps) {
 
   // Follow new output only while the user is already at the bottom.
   useLayoutEffect(() => {
+    // After Clear the list unmounts, so its scroll position no longer matters.
+    if (entries.length === 0) stickToBottom.current = true;
     const list = listRef.current;
     if (list && stickToBottom.current) list.scrollTop = list.scrollHeight;
   }, [entries]);

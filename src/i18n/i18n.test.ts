@@ -40,4 +40,11 @@ describe("initI18n", () => {
     const en2 = await initI18n("en-US");
     expect(en2.t("welcome.openRepository")).toBe("Open Repository");
   });
+
+  it("keeps <html lang> in sync with the language", async () => {
+    const i18n = await initI18n("tr-TR");
+    expect(document.documentElement.lang).toBe("tr");
+    await i18n.changeLanguage("en");
+    expect(document.documentElement.lang).toBe("en");
+  });
 });

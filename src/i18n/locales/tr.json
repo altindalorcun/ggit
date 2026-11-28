@@ -52,5 +52,10 @@
     "confirm": "Onayla",
     "close": "Kapat",
     "dismiss": "Gizle"
+  },
+  "errors": {
+    "unexpectedTitle": "Bir şeyler ters gitti",
+    "unexpectedBody": "ggit beklenmedik bir sorunla karşılaştı. Yeniden yüklemek genellikle çözer.",
+    "reload": "Yeniden yükle"
   }
 }

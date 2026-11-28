@@ -3,6 +3,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import App from "./App";
+import { toast } from "./design/primitives";
 import { useCommandLog } from "./features/command-log/store";
 import { initI18n } from "./i18n";
 import type { CommandLogEntry } from "./ipc/bindings/CommandLogEntry";
@@ -37,6 +38,14 @@ describe("App", () => {
   it("launches into the Welcome Screen", () => {
     render(<App />);
     expect(screen.getByRole("heading", { name: "Welcome to ggit" })).toBeInTheDocument();
+  });
+
+  it("shows toasts", async () => {
+    render(<App />);
+    act(() => {
+      toast("Saved it");
+    });
+    expect(await screen.findByText("Saved it")).toBeInTheDocument();
   });
 
   it("appends command-log events to the store", async () => {

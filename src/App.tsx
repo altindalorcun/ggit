@@ -1,6 +1,8 @@
 import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { AppShell } from "./app/AppShell";
-import { TooltipProvider } from "./design/primitives";
+import { ErrorBoundary } from "./app/ErrorBoundary";
+import { Toaster, TooltipProvider } from "./design/primitives";
 import { useCommandLog } from "./features/command-log/store";
 import { onCommandLog } from "./ipc/events";
 
@@ -26,11 +28,15 @@ function useCommandLogEvents() {
 }
 
 function App() {
+  const { t } = useTranslation();
   useCommandLogEvents();
   return (
-    <TooltipProvider>
-      <AppShell />
-    </TooltipProvider>
+    <ErrorBoundary>
+      <TooltipProvider>
+        <AppShell />
+        <Toaster dismissLabel={t("common.dismiss")} />
+      </TooltipProvider>
+    </ErrorBoundary>
   );
 }
 
