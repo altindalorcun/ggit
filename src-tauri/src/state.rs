@@ -1,4 +1,4 @@
-use ggit_core::cli::{CommandLogEntry, CommandSink, GitCli};
+use ggit_core::cli::{CommandLogEntry, CommandSink, GitCli, GitVersion};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 
@@ -22,14 +22,21 @@ impl CommandSink for TauriSink {
 
 pub struct AppState {
     /// `None` when git is not installed; the app still boots.
+    #[allow(dead_code)] // consumed by repository commands in later tasks
     pub git: Option<GitCli>,
+    /// Resolved once at startup so `app_info` does not spawn git (and
+    /// pollute the Command Log) on every call.
+    pub git_version: Option<GitVersion>,
 }
 
 impl AppState {
     pub fn new(app: AppHandle) -> Self {
         let sink: Arc<dyn CommandSink> = Arc::new(TauriSink::new(app));
-        Self {
-            git: GitCli::discover(sink).ok(),
-        }
+        let git = GitCli::discover(sink).ok();
+        let git_version = match &git {
+            Some(g) => tauri::async_runtime::block_on(g.version()).ok(),
+            None => None,
+        };
+        Self { git, git_version }
     }
 }

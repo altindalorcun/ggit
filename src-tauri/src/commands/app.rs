@@ -34,11 +34,7 @@ pub fn build_app_info(git: Option<&GitVersion>, platform: &str) -> AppInfo {
 
 #[tauri::command]
 pub async fn app_info(state: State<'_, AppState>) -> Result<AppInfo, ()> {
-    let version = match &state.git {
-        Some(git) => git.version().await.ok(),
-        None => None,
-    };
-    Ok(build_app_info(version.as_ref(), platform()))
+    Ok(build_app_info(state.git_version.as_ref(), platform()))
 }
 
 #[cfg(test)]
