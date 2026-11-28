@@ -1,9 +1,10 @@
 //! Staged, unstaged and untracked file diffs (reads via gitoxide and `std::fs`).
 
 use super::{git_err, FileDiff, MAX_DIFF_BYTES};
+use crate::paths::resolve_worktree_path;
 use crate::repo::{Repo, RepoError};
 use serde::Deserialize;
-use std::path::{Component, Path};
+use std::path::Path;
 use ts_rs::TS;
 
 /// Which pair of sides a working-copy diff compares.
@@ -39,6 +40,15 @@ fn blob_side(g: &gix::Repository, id: gix::ObjectId, is_gitlink: bool) -> Result
     ))
 }
 
+/// Whether the index holds unmerged (stage 1-3) entries for `path`.
+fn is_conflicted(g: &gix::Repository, path: &str) -> Result<bool, RepoError> {
+    use gix::index::entry::Stage;
+    let index = g.index_or_empty().map_err(|e| git_err(&e))?;
+    Ok([Stage::Base, Stage::Ours, Stage::Theirs]
+        .into_iter()
+        .any(|st| index.entry_by_path_and_stage(path.into(), st).is_some()))
+}
+
 fn head_side(g: &gix::Repository, path: &str) -> Result<Side, RepoError> {
     if g.head().map_err(|e| git_err(&e))?.is_unborn() {
         return Ok(Side::Absent);
@@ -68,7 +78,7 @@ fn index_side(g: &gix::Repository, path: &str) -> Result<Side, RepoError> {
 /// The working-tree file at `path`: a symlink reads as its target text (like git),
 /// a missing file as `Absent`. Size is checked from metadata before reading.
 fn worktree_side(root: &Path, path: &str) -> Result<Side, RepoError> {
-    let full = root.join(path);
+    let full = resolve_worktree_path(root, path)?;
     let meta = match std::fs::symlink_metadata(&full) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Side::Absent),
@@ -76,9 +86,18 @@ fn worktree_side(root: &Path, path: &str) -> Result<Side, RepoError> {
     };
     if meta.file_type().is_symlink() {
         let target = std::fs::read_link(&full).map_err(|e| git_err(&e))?;
-        return Ok(Side::Bytes(
-            target.to_string_lossy().into_owned().into_bytes(),
-        ));
+        #[cfg(unix)]
+        let bytes = std::os::unix::ffi::OsStrExt::as_bytes(target.as_os_str()).to_vec();
+        #[cfg(not(unix))]
+        let bytes = target.to_string_lossy().into_owned().into_bytes();
+        return Ok(Side::Bytes(bytes));
+    }
+    if meta.is_dir() {
+        // A nested repository (untracked submodule) counts as a gitlink.
+        if full.join(".git").exists() {
+            return Ok(Side::Gitlink);
+        }
+        return Err(RepoError::Git(format!("{path} is a directory")));
     }
     if !meta.is_file() {
         return Err(RepoError::Git(format!("{path} is not a regular file")));
@@ -97,24 +116,32 @@ fn worktree_side(root: &Path, path: &str) -> Result<Side, RepoError> {
 /// index. A symlink in the working tree diffs as its target path; a gitlink
 /// (submodule) yields `submodule: true` and no hunks. A file deleted in the working
 /// tree diffs as all lines deleted. A path with no content on either side fails with
-/// `RepoError::PathNotChanged`.
+/// `RepoError::PathNotChanged`, one with unmerged index stages with
+/// `RepoError::Conflicted`, and one that is not a plain repo-relative path (or has a
+/// symlinked parent directory) with `RepoError::InvalidPath`.
 pub fn worktree_diff(repo: &Repo, path: &str, side: DiffSide) -> Result<FileDiff, RepoError> {
     let g = repo.gix();
     if g.is_bare() {
         return Err(RepoError::Bare(repo.id()));
     }
-    if path.is_empty()
-        || !Path::new(path)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
-    {
-        return Err(RepoError::Git(format!("invalid path: {path}")));
-    }
     let root = repo.id();
     let root = Path::new(&root);
+    resolve_worktree_path(root, path)?;
+    if side != DiffSide::Untracked && is_conflicted(&g, path)? {
+        return Err(RepoError::Conflicted(path.to_string()));
+    }
     let (old, new) = match side {
         DiffSide::Staged => (head_side(&g, path)?, index_side(&g, path)?),
-        DiffSide::Unstaged => (index_side(&g, path)?, worktree_side(root, path)?),
+        DiffSide::Unstaged => {
+            let old = index_side(&g, path)?;
+            // A gitlink in the index is never read from the working tree.
+            let new = if matches!(old, Side::Gitlink) {
+                Side::Absent
+            } else {
+                worktree_side(root, path)?
+            };
+            (old, new)
+        }
         DiffSide::Untracked => (Side::Absent, worktree_side(root, path)?),
     };
     // An unstaged diff needs an index entry, an untracked one a file.

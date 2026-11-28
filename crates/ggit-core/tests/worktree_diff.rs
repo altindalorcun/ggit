@@ -1,6 +1,7 @@
 //! Working-copy diffs, checked against `git diff` as the oracle (hunk headers and +/- counts).
 
 use ggit_core::diff::{worktree_diff, DiffSide, FileDiff, LineKind, MAX_DIFF_BYTES};
+use ggit_core::paths::resolve_worktree_path;
 use ggit_core::repo::{open, RepoError};
 use ggit_core::testing::TestRepo;
 use std::process::Command;
@@ -239,10 +240,141 @@ fn symlink_diffs_as_its_target_text() {
     assert!(d.no_newline_at_eof.old && d.no_newline_at_eof.new);
 }
 
+fn is_invalid_path(e: &RepoError) -> bool {
+    matches!(e, RepoError::InvalidPath(_))
+        && serde_json::to_value(e).unwrap()["kind"] == "invalidPath"
+}
+
 #[test]
-fn rejects_paths_escaping_the_repo() {
+fn lexically_invalid_paths_are_rejected() {
     let t = TestRepo::new();
     t.commit("a.txt", "a\n", "base");
     let repo = open(t.path()).unwrap();
-    assert!(worktree_diff(&repo, "../x", DiffSide::Untracked).is_err());
+    for bad in ["../x", "/etc/passwd", "", "a/../b", ".", "./a.txt", "a\0b"] {
+        for side in [DiffSide::Staged, DiffSide::Unstaged, DiffSide::Untracked] {
+            let e = worktree_diff(&repo, bad, side).unwrap_err();
+            assert!(is_invalid_path(&e), "{bad:?} {side:?}: {e}");
+        }
+        let e = resolve_worktree_path(t.path(), bad).unwrap_err();
+        assert!(is_invalid_path(&e), "{bad:?}: {e}");
+    }
+}
+
+#[test]
+fn nested_path_resolves_inside_the_root() {
+    let t = TestRepo::new();
+    t.commit("dir/sub/a.txt", "a\n", "base");
+    let p = resolve_worktree_path(t.path(), "dir/sub/a.txt").unwrap();
+    assert_eq!(p, t.path().join("dir/sub/a.txt"));
+    write(&t, "dir/sub/a.txt", "b\n");
+    check(&t, DiffSide::Unstaged, "dir/sub/a.txt");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_parent_directory_is_rejected() {
+    let t = TestRepo::new();
+    t.commit("a.txt", "a\n", "base");
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret"), "top secret\n").unwrap();
+    std::os::unix::fs::symlink(outside.path(), t.path().join("linkdir")).unwrap();
+    let repo = open(t.path()).unwrap();
+    let e = worktree_diff(&repo, "linkdir/secret", DiffSide::Untracked).unwrap_err();
+    assert!(is_invalid_path(&e), "{e}");
+    let e = resolve_worktree_path(t.path(), "linkdir/secret").unwrap_err();
+    assert!(is_invalid_path(&e), "{e}");
+    // A symlink as the *final* component is still allowed.
+    check(&t, DiffSide::Untracked, "a.txt");
+}
+
+#[test]
+fn unstaged_diff_of_a_submodule_is_flagged() {
+    let t = TestRepo::new();
+    let sha = t.commit("a.txt", "a\n", "base");
+    t.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("160000,{sha},sub"),
+    ]);
+    std::fs::create_dir(t.path().join("sub")).unwrap();
+    Command::new("git")
+        .current_dir(t.path().join("sub"))
+        .args(["init", "-q"])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap();
+    let repo = open(t.path()).unwrap();
+    let d = worktree_diff(&repo, "sub", DiffSide::Unstaged).unwrap();
+    assert!(d.submodule && !d.binary && d.hunks.is_empty());
+}
+
+#[test]
+fn untracked_nested_repository_is_flagged_as_submodule() {
+    let t = TestRepo::new();
+    t.commit("a.txt", "a\n", "base");
+    std::fs::create_dir_all(t.path().join("nested/.git")).unwrap();
+    write(&t, "nested/f.txt", "x\n");
+    let repo = open(t.path()).unwrap();
+    let d = worktree_diff(&repo, "nested", DiffSide::Untracked).unwrap();
+    assert!(d.submodule && d.hunks.is_empty());
+}
+
+#[test]
+fn conflicted_path_has_its_own_error_kind() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let t = TestRepo::new();
+    t.commit("a.txt", "base\n", "base");
+    let blob = |c: &str| {
+        let p = t.path().join("tmp-blob");
+        std::fs::write(&p, c).unwrap();
+        let id = t.git(&["hash-object", "-w", "tmp-blob"]);
+        std::fs::remove_file(p).unwrap();
+        id
+    };
+    let (b1, b2, b3) = (blob("base\n"), blob("ours\n"), blob("theirs\n"));
+    let info = format!(
+        "0 {z}\ta.txt\n100644 {b1} 1\ta.txt\n100644 {b2} 2\ta.txt\n100644 {b3} 3\ta.txt\n",
+        z = "0".repeat(40)
+    );
+    let mut c = Command::new("git")
+        .current_dir(t.path())
+        .args(["update-index", "--index-info"])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    c.stdin.take().unwrap().write_all(info.as_bytes()).unwrap();
+    assert!(c.wait().unwrap().success());
+    assert!(t.git(&["ls-files", "-u"]).lines().count() == 3);
+
+    let repo = open(t.path()).unwrap();
+    for side in [DiffSide::Staged, DiffSide::Unstaged] {
+        let e = worktree_diff(&repo, "a.txt", side).unwrap_err();
+        assert!(matches!(e, RepoError::Conflicted(_)), "{side:?}: {e}");
+        assert_eq!(serde_json::to_value(&e).unwrap()["kind"], "conflicted");
+    }
+}
+
+#[test]
+fn staged_deletion_matches_git() {
+    let t = TestRepo::new();
+    t.commit("a.txt", "one\ntwo\n", "base");
+    t.git(&["rm", "-q", "a.txt"]);
+    let d = check(&t, DiffSide::Staged, "a.txt");
+    assert_eq!(ours(&d), vec![("@@ -1,2 +0,0 @@".to_string(), 0, 2)]);
+}
+
+#[test]
+fn oversized_index_blob_is_too_large_when_staged() {
+    let t = TestRepo::new();
+    t.commit("a.txt", "a\n", "base");
+    write(&t, "big.txt", vec![b'x'; MAX_DIFF_BYTES as usize + 1]);
+    t.git(&["add", "big.txt"]);
+    let repo = open(t.path()).unwrap();
+    let d = worktree_diff(&repo, "big.txt", DiffSide::Staged).unwrap();
+    assert!(d.too_large && d.hunks.is_empty());
 }

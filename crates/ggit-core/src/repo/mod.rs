@@ -22,6 +22,10 @@ pub enum RepoError {
     Bare(String),
     #[error("{0} has no change on this side")]
     PathNotChanged(String),
+    #[error("invalid path: {0}")]
+    InvalidPath(String),
+    #[error("{0} is conflicted")]
+    Conflicted(String),
 }
 
 impl RepoError {
@@ -31,6 +35,8 @@ impl RepoError {
             RepoError::Git(_) => ErrorKind::Git,
             RepoError::Bare(_) => ErrorKind::Bare,
             RepoError::PathNotChanged(_) => ErrorKind::PathNotChanged,
+            RepoError::InvalidPath(_) => ErrorKind::InvalidPath,
+            RepoError::Conflicted(_) => ErrorKind::Conflicted,
         }
     }
 }

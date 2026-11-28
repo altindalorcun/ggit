@@ -17,6 +17,10 @@ pub enum ErrorKind {
     Bare,
     /// A working-copy diff was requested for a path absent on both of its sides.
     PathNotChanged,
+    /// A UI-supplied repo-relative path was rejected (escapes the repo, symlinked parent, ...).
+    InvalidPath,
+    /// The path has unmerged index stages; it has no single staged/unstaged diff.
+    Conflicted,
     // GitError
     /// The git executable is missing (not on PATH).
     GitNotFound,
