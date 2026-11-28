@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { isMac } from "../design/platform";
 import { useCommandLog } from "../features/command-log/store";
+import { summaryFor } from "../test/summary";
 import { initI18n } from "../i18n";
 import { AppShell } from "./AppShell";
 import { useTabs } from "./store/tabs";
@@ -15,7 +16,7 @@ describe("AppShell", () => {
   });
 
   beforeEach(() => {
-    useTabs.setState({ tabs: [], activeId: null });
+    useTabs.setState({ tabs: [], activeId: null, restoring: false });
     useCommandLog.setState({ entries: [], open: false });
   });
 
@@ -35,7 +36,7 @@ describe("AppShell", () => {
 
   it("shows sidebar and detail once a Repository Tab is open", () => {
     act(() => {
-      useTabs.getState().openTab("/work/ggit");
+      useTabs.getState().openTab(summaryFor("/work/ggit"));
     });
     render(<AppShell />);
     expect(screen.getByTestId("sidebar")).toBeInTheDocument();

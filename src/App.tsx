@@ -1,6 +1,8 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { AppShell } from "./app/AppShell";
+import { queryClient } from "./app/queryClient";
 import { ErrorBoundary } from "./app/ErrorBoundary";
 import { Toaster, TooltipProvider } from "./design/primitives";
 import { useCommandLog } from "./features/command-log/store";
@@ -32,10 +34,12 @@ function App() {
   useCommandLogEvents();
   return (
     <ErrorBoundary>
-      <TooltipProvider>
-        <AppShell />
-        <Toaster dismissLabel={t("common.dismiss")} />
-      </TooltipProvider>
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <AppShell />
+          <Toaster dismissLabel={t("common.dismiss")} />
+        </TooltipProvider>
+      </QueryClientProvider>
     </ErrorBoundary>
   );
 }

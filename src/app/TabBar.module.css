@@ -87,3 +87,7 @@
 .close:active {
   background-color: var(--bg-pressed);
 }
+
+.tab[data-restoring] {
+  opacity: 0.6;
+}

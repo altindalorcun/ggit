@@ -1,0 +1,88 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
+import { initI18n } from "../i18n";
+import { summaryFor } from "../test/summary";
+import { useTabs } from "./store/tabs";
+import { TabBar } from "./TabBar";
+
+const repo = vi.hoisted(() => ({
+  openRepository: vi.fn(),
+  closeRepository: vi.fn(() => Promise.resolve()),
+  pickDirectory: vi.fn(),
+}));
+vi.mock("../ipc/repo", () => repo);
+
+function openThree() {
+  for (const p of ["/r/a", "/r/b", "/r/c"]) useTabs.getState().openTab(summaryFor(p));
+}
+
+describe("TabBar", () => {
+  beforeAll(async () => {
+    await initI18n("en-US");
+  });
+  beforeEach(() => {
+    localStorage.clear();
+    repo.closeRepository.mockClear();
+    useTabs.setState({ tabs: [], activeId: null, restoring: false });
+  });
+
+  it("keeps close buttons outside the tab role elements", () => {
+    openThree();
+    render(<TabBar />);
+    const tablist = screen.getByRole("tablist");
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs).toHaveLength(3);
+    for (const tab of tabs) expect(tab.querySelector("button")).toBeNull();
+    for (const close of screen.getAllByRole("button")) {
+      expect(close.closest('[role="tab"]')).toBeNull();
+      expect(tablist.contains(close)).toBe(true);
+    }
+    // Tablist children are presentational wrappers, never buttons directly.
+    for (const child of Array.from(tablist.children)) {
+      expect(child.getAttribute("role")).toBe("presentation");
+    }
+  });
+
+  it("moves between tabs with the arrow keys", async () => {
+    const user = userEvent.setup();
+    openThree();
+    render(<TabBar />);
+    screen.getByRole("tab", { name: "c" }).focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("tab", { name: "b" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "b" })).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "a" })).toHaveFocus();
+  });
+
+  it("closing via keyboard focuses the newly active tab and releases the repo", async () => {
+    const user = userEvent.setup();
+    openThree();
+    useTabs.getState().activate("tab:/r/b");
+    render(<TabBar />);
+    screen.getByRole("button", { name: "Close b" }).focus();
+    await user.keyboard("{Enter}");
+    expect(repo.closeRepository).toHaveBeenCalledWith("/r/b");
+    expect(screen.getByRole("tab", { name: "c" })).toHaveFocus();
+  });
+
+  it("closing the last tab via keyboard focuses the Welcome Screen's first action", async () => {
+    const user = userEvent.setup();
+    useTabs.getState().openTab(summaryFor("/r/a"));
+    function Harness() {
+      const hasTabs = useTabs((s) => s.tabs.length > 0);
+      return (
+        <>
+          <TabBar />
+          {hasTabs ? null : <WelcomeScreen />}
+        </>
+      );
+    }
+    render(<Harness />);
+    screen.getByRole("button", { name: "Close a" }).focus();
+    await user.keyboard(" ");
+    expect(screen.getByRole("button", { name: /Open Repository/ })).toHaveFocus();
+  });
+});

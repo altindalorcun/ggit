@@ -16,7 +16,9 @@
     "actions": "Get started",
     "openRepositoryHint": "Choose a repository on your computer",
     "cloneRepositoryHint": "Copy a repository from a URL",
-    "newRepositoryHint": "Start a new project from scratch"
+    "newRepositoryHint": "Start a new project from scratch",
+    "comingSoon": "Coming soon",
+    "removeRecent": "Remove {{name}} from recent"
   },
   "toolbar": {
     "commandLog": "Command Log",
@@ -38,7 +40,8 @@
   },
   "tabs": {
     "label": "Open repositories",
-    "close": "Close {{name}}"
+    "close": "Close {{name}}",
+    "restoring": "Restoring repositories"
   },
   "layout": {
     "sidebar": "Sidebar",
@@ -56,6 +59,9 @@
   "errors": {
     "unexpectedTitle": "Something went wrong",
     "unexpectedBody": "ggit hit an unexpected problem. Reloading usually fixes it.",
-    "reload": "Reload"
+    "reload": "Reload",
+    "openFailed": "Couldn't open the repository: {{message}}",
+    "notARepository": "This folder isn't a Git repository",
+    "restoreFailed": "Couldn't reopen: {{names}}"
   }
 }

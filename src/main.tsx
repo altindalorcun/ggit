@@ -4,6 +4,7 @@ import { locale } from "@tauri-apps/plugin-os";
 import App from "./App";
 import { bootstrap } from "./bootstrap";
 import { isMac } from "./design/platform";
+import { restoreTabs } from "./features/repo/restore";
 import { initI18n } from "./i18n";
 import "./design/tokens.css";
 import "./design/global.css";
@@ -28,6 +29,10 @@ bootstrap({
         <App />
       </React.StrictMode>,
     );
+    // Once per app start, after i18n init (toasts are translated); outside StrictMode's double effects.
+    restoreTabs().catch((error: unknown) => {
+      console.error("ggit: could not restore tabs", error);
+    });
   },
 }).catch((error: unknown) => {
   console.error("ggit: failed to start", error);

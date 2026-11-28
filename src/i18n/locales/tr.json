@@ -16,7 +16,9 @@
     "actions": "Başla",
     "openRepositoryHint": "Bilgisayarındaki bir repoyu seç",
     "cloneRepositoryHint": "Bir URL'den repo kopyala",
-    "newRepositoryHint": "Sıfırdan yeni bir proje başlat"
+    "newRepositoryHint": "Sıfırdan yeni bir proje başlat",
+    "comingSoon": "Yakında",
+    "removeRecent": "{{name}} reposunu son kullanılanlardan kaldır"
   },
   "toolbar": {
     "commandLog": "Komut Günlüğü",
@@ -38,7 +40,8 @@
   },
   "tabs": {
     "label": "Açık repolar",
-    "close": "{{name}} sekmesini kapat"
+    "close": "{{name}} sekmesini kapat",
+    "restoring": "Repolar geri yükleniyor"
   },
   "layout": {
     "sidebar": "Kenar Çubuğu",
@@ -56,6 +59,9 @@
   "errors": {
     "unexpectedTitle": "Bir şeyler ters gitti",
     "unexpectedBody": "ggit beklenmedik bir sorunla karşılaştı. Yeniden yüklemek genellikle çözer.",
-    "reload": "Yeniden yükle"
+    "reload": "Yeniden yükle",
+    "openFailed": "Repo açılamadı: {{message}}",
+    "notARepository": "Bu klasör bir Git reposu değil",
+    "restoreFailed": "Şunlar yeniden açılamadı: {{names}}"
   }
 }
