@@ -28,3 +28,4 @@ Environment notes for every agent:
 ## Progress Log
 <!-- Newest last. One line per verified task: date · phase.task · result · commit -->
 - 2026-11-28 · setup · grilling complete, SPEC + ADR-0001/0002 + GLOSSARY written, Rust 1.100 installed, git repo initialised
+- 2026-11-28 · phase 0 · all 5 tasks + final review fix wave complete; 88 TS tests + Rust suites green; release build renders under CSP (verified via AX tree) · main @ phase-0-foundation
