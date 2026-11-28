@@ -13,6 +13,9 @@ export default defineConfig(() => ({
     globals: false,
   },
 
+  // WebKit floor: macOS 12 Safari/WebKit 15.4+, WebKitGTK 4.1 (Debian 12). See README.
+  build: { target: ["safari15.4"] },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

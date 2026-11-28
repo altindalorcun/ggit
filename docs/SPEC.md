@@ -62,7 +62,7 @@ ggit/
 
 - **Reads** (gitoxide `gix`) and **writes** (`git` CLI) per ADR-0002. After every write, `ggit-core` emits a repo-changed signal; the UI refetches.
 - **IPC:** Tauri commands return serde-serialized structs; TypeScript types generated from Rust with `ts-rs` into `src/ipc/bindings/` (generated files committed). Long operations (clone, fetch, push) stream progress via Tauri events.
-- **Command Log events:** every CLI invocation emits `{ id, repoPath, args, startedAt, durationMs, exitCode, stdout, stderr }`.
+- **Command Log events:** every CLI invocation emits `{ id, cwd, args, startedAtMs, durationMs, exitCode, stdout, stderr }`.
 - **Graph:** Rust walks commits (topo + date order) and computes lanes; the UI requests pages of rows by index range; rows render in a virtualized list with the graph column drawn on a canvas per visible window.
 - **UI state:** TanStack Query for repo data (keyed per repo, invalidated by repo-changed events); Zustand for UI state (tabs, selection, panels).
 - **Styling:** CSS Modules + design tokens as CSS custom properties. No CSS framework.
