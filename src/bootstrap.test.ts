@@ -1,0 +1,32 @@
+import { describe, expect, it, vi } from "vitest";
+import { bootstrap } from "./bootstrap";
+
+describe("bootstrap", () => {
+  it("initializes i18n with the OS locale, then renders", async () => {
+    const init = vi.fn().mockResolvedValue(undefined);
+    const render = vi.fn();
+    await bootstrap({ getLocale: async () => "tr-TR", init, render });
+    expect(init).toHaveBeenCalledWith("tr-TR");
+    expect(render).toHaveBeenCalledOnce();
+  });
+
+  it("still renders, in English, when i18n init rejects", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const init = vi.fn().mockRejectedValueOnce(new Error("boom")).mockResolvedValue(undefined);
+    const render = vi.fn();
+    await bootstrap({ getLocale: async () => "tr-TR", init, render });
+    expect(init).toHaveBeenLastCalledWith(null, "en");
+    expect(render).toHaveBeenCalledOnce();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it("still renders when the English fallback also rejects", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const init = vi.fn().mockRejectedValue(new Error("boom"));
+    const render = vi.fn();
+    await bootstrap({ getLocale: async () => null, init, render });
+    expect(render).toHaveBeenCalledOnce();
+    error.mockRestore();
+  });
+});

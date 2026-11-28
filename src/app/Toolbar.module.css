@@ -1,0 +1,42 @@
+/* Floating translucent chrome: content scrolls underneath (see AppShell). */
+.toolbar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--toolbar-height);
+  padding: 0 var(--space-3);
+  background: var(--bg-toolbar);
+  -webkit-backdrop-filter: var(--material-blur);
+  backdrop-filter: var(--material-blur);
+  /* Scroll edge: a hairline only once content actually sits under the toolbar */
+  box-shadow: 0 0.5px 0 transparent;
+  transition: box-shadow var(--duration-fade) ease;
+}
+
+.toolbar[data-scrolled] {
+  box-shadow: 0 0.5px 0 var(--separator);
+}
+
+/* Keep the inset traffic lights (trafficLightPosition x 18) clear */
+.toolbar[data-platform="mac"] {
+  padding-left: 78px;
+}
+
+.spacer {
+  flex: 1;
+  align-self: stretch;
+}
+
+.toggle[aria-pressed="true"] {
+  background-color: var(--bg-selected);
+  color: var(--accent);
+}
+
+@media (prefers-contrast: more) {
+  .toolbar {
+    box-shadow: 0 1px 0 var(--separator);
+  }
+}

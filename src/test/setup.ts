@@ -16,3 +16,6 @@ if (!("ResizeObserver" in globalThis)) {
   }
   globalThis.ResizeObserver = ResizeObserverStub;
 }
+
+// jsdom does not implement scrolling; Motion restores scroll after measuring `height: auto`.
+window.scrollTo = () => {};

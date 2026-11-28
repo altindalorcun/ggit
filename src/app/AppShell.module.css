@@ -1,0 +1,130 @@
+.shell {
+  --toolbar-height: 44px;
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-window);
+}
+
+/*
+ * macOS: Overlay title bar (52 px matches a unified toolbar) over a transparent
+ * webview with a native `sidebar` vibrancy material behind it. Opaque regions
+ * paint their own background; the sidebar lets the material through.
+ */
+.shell[data-platform="mac"] {
+  --toolbar-height: 52px;
+
+  background: transparent;
+}
+
+.body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Scroll containers start under the floating toolbar so content scrolls beneath it */
+.sidebar,
+.main,
+.detail {
+  min-height: 0;
+  overflow: auto;
+  padding-top: var(--toolbar-height);
+  overscroll-behavior: contain;
+}
+
+.sidebar {
+  flex: none;
+  background: var(--bg-sidebar);
+}
+
+.shell[data-platform="mac"] .sidebar {
+  background: transparent;
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-window);
+}
+
+.detail {
+  flex: none;
+  background: var(--bg-panel);
+}
+
+/* Command Log dock */
+.dock {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-panel);
+}
+
+/* Fixed height inside a clipping parent: the panel slides rather than reflows */
+.dockInner {
+  flex: none;
+  min-height: 0;
+}
+
+/* Splitter: hairline with a wider invisible hit area */
+.resizer {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  background: var(--separator);
+  touch-action: none;
+  transition: background-color var(--duration-fade) ease;
+}
+
+.resizer[data-axis="x"] {
+  width: 1px;
+  cursor: col-resize;
+}
+
+.resizer[data-axis="y"] {
+  height: 1px;
+  cursor: row-resize;
+}
+
+.resizer::after {
+  content: "";
+  position: absolute;
+}
+
+.resizer[data-axis="x"]::after {
+  inset: 0 -4px;
+}
+
+.resizer[data-axis="y"]::after {
+  inset: -4px 0;
+}
+
+.resizer:hover,
+.resizer:active {
+  background: var(--accent);
+}
+
+.resizer:focus-visible {
+  outline: none;
+  background: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .shell[data-platform="mac"] .sidebar {
+    background: var(--bg-sidebar);
+  }
+}
+
+@media (prefers-contrast: more) {
+  .shell[data-platform="mac"] .sidebar {
+    background: var(--bg-sidebar);
+  }
+}

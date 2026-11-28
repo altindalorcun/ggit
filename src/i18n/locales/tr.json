@@ -1,5 +1,7 @@
 {
-  "app": { "name": "ggit" },
+  "app": {
+    "name": "ggit"
+  },
   "welcome": {
     "title": "ggit'e Hoş Geldin",
     "subtitle": "Hızlı ve kullanıcı dostu bir Git istemcisi.",
@@ -10,9 +12,16 @@
     "tutorialBody": "Kısa ve etkileşimli bir eğitimle temelleri yaparak öğren.",
     "startTutorial": "Eğitimi Başlat",
     "recent": "Son Kullanılanlar",
-    "noRecent": "Henüz son kullanılan repo yok."
+    "noRecent": "Henüz son kullanılan repo yok.",
+    "actions": "Başla",
+    "openRepositoryHint": "Bilgisayarındaki bir repoyu seç",
+    "cloneRepositoryHint": "Bir URL'den repo kopyala",
+    "newRepositoryHint": "Sıfırdan yeni bir proje başlat"
   },
-  "toolbar": { "commandLog": "Komut Günlüğü" },
+  "toolbar": {
+    "commandLog": "Komut Günlüğü",
+    "label": "Araç Çubuğu"
+  },
   "commandLog": {
     "title": "Komut Günlüğü",
     "empty": "Henüz çalıştırılan komut yok.",
@@ -20,7 +29,23 @@
     "exitCode": "Çıkış kodu",
     "duration": "Süre",
     "failed": "Başarısız",
-    "succeeded": "Başarılı"
+    "succeeded": "Başarılı",
+    "entries": "Komutlar",
+    "directory": "Dizin",
+    "stdout": "stdout",
+    "stderr": "stderr",
+    "noOutput": "Çıktı yok."
+  },
+  "tabs": {
+    "label": "Açık repolar",
+    "close": "{{name}} sekmesini kapat"
+  },
+  "layout": {
+    "sidebar": "Kenar Çubuğu",
+    "detail": "Ayrıntılar",
+    "resizeSidebar": "Kenar çubuğunu yeniden boyutlandır",
+    "resizeDetail": "Ayrıntıları yeniden boyutlandır",
+    "resizeCommandLog": "Komut Günlüğü'nü yeniden boyutlandır"
   },
   "common": {
     "cancel": "İptal",

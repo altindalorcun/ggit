@@ -1,0 +1,213 @@
+.welcome {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  width: 100%;
+  max-width: 720px;
+  margin: auto;
+  padding: var(--space-8) var(--space-8) 48px;
+}
+
+/* Hero */
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.markLight,
+.markDark {
+  display: block;
+  width: 56px;
+  height: 56px;
+  margin-bottom: var(--space-4);
+  -webkit-user-drag: none;
+}
+
+.markDark {
+  display: none;
+}
+
+/* Mirror the token theme selectors: system preference, overridable by data-theme */
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"])) .markLight {
+    display: none;
+  }
+  :global(:root:not([data-theme="light"])) .markDark {
+    display: block;
+  }
+}
+
+:global(:root[data-theme="dark"]) .markLight {
+  display: none;
+}
+:global(:root[data-theme="dark"]) .markDark {
+  display: block;
+}
+
+.title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.022em; /* display size: tighter tracking */
+}
+
+.subtitle {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  letter-spacing: var(--tracking-lg);
+  color: var(--text-secondary);
+}
+
+/* Entry actions */
+.actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  padding: var(--space-4);
+  border: none;
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-panel);
+  box-shadow:
+    inset 0 0 0 0.5px var(--border-control),
+    0 1px 2px rgb(0 0 0 / 0.04);
+  text-align: left;
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    background-color var(--duration-fade) ease;
+}
+
+.action:hover {
+  background-color: var(--bg-elevated);
+  background-image: linear-gradient(var(--bg-hover), var(--bg-hover));
+}
+
+/* Feedback on pointer-down */
+.action:active {
+  transform: scale(var(--press-scale));
+  background-image: linear-gradient(var(--bg-pressed), var(--bg-pressed));
+}
+
+.actionIcon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: var(--space-3);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-selected);
+  color: var(--accent);
+}
+
+.actionLabel {
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.actionHint {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  letter-spacing: var(--tracking-sm);
+  color: var(--text-secondary);
+}
+
+/* Recent + Tutorial */
+.lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.sectionTitle {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: var(--tracking-sm);
+  color: var(--text-secondary);
+}
+
+.recent {
+  display: flex;
+  flex-direction: column;
+}
+
+.recentEmpty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 132px;
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 0 0 0.5px var(--separator);
+  color: var(--text-tertiary);
+}
+
+.recentEmpty p {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--text-secondary);
+}
+
+.tutorial {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  /* Margin keeps the card aligned with the recent panel below its heading */
+  margin-top: calc(var(--text-sm) * var(--leading-sm) + var(--space-2));
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-selected);
+  box-shadow: inset 0 0 0 0.5px var(--separator); /* fallback without color-mix() */
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.tutorialIcon {
+  display: grid;
+  place-items: center;
+  margin-bottom: var(--space-2);
+  color: var(--accent);
+}
+
+.tutorialTitle {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: var(--leading-lg);
+  letter-spacing: var(--tracking-lg);
+}
+
+.tutorialBody {
+  margin: var(--space-1) 0 var(--space-4);
+  font-size: var(--text-md);
+  color: var(--text-secondary);
+}
+
+.tutorialButton {
+  margin-top: auto;
+}
+
+@media (prefers-contrast: more) {
+  .action,
+  .recentEmpty {
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+}

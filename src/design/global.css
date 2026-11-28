@@ -85,3 +85,11 @@ samp {
     outline-width: 3px;
   }
 }
+
+/*
+ * macOS: the window is transparent so the native vibrancy material can show through
+ * the sidebar; every other region paints its own opaque background (see AppShell).
+ */
+:root[data-platform="mac"] body {
+  background: transparent;
+}

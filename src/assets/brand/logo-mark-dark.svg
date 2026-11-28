@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-labelledby="title desc">
+<title id="title">ggit mark (for dark backgrounds)</title>
+<desc id="desc">ggit goldenbranch mark: a commit-graph main lane ending in a commit node, with a branch that forks off and ends in a golden leaf.</desc>
+<g id="symbol"><g id="branch"><path d="M30.51 79.88C30.51 61.88 59.61 57.52 64.2 39.08" fill="none" stroke="#E0B24A" stroke-width="10"/><path id="leaf" d="M62.51 45.88A24.92 24.92 0 0 1 72.67 5.12A24.92 24.92 0 0 1 62.51 45.88ZM63.23 36.78L69.75 14.78A0.5 0.5 0 0 1 70.72 15.03L66.14 37.51A1.5 1.5 0 0 1 63.23 36.78Z" fill="#E0B24A" fill-rule="evenodd"/></g><g id="main"><path d="M30.51 85.88V23.88" fill="none" stroke="#F5F5F7" stroke-width="10" stroke-linecap="round"/><circle id="node" cx="30.51" cy="23.88" r="12" fill="#F5F5F7"/></g></g>
+</svg>

@@ -1,0 +1,89 @@
+.tablist {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 1 180px;
+  min-width: 72px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  transition:
+    background-color var(--duration-fade) ease,
+    color var(--duration-fade) ease;
+}
+
+.tab:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.tab[data-active] {
+  background-color: var(--bg-control);
+  color: var(--text-primary);
+  box-shadow:
+    inset 0 0 0 0.5px var(--border-control),
+    0 0.5px 1px rgb(0 0 0 / 0.06);
+}
+
+.tabButton {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 var(--space-3);
+  border: none;
+  background: none;
+  text-align: left;
+  font-size: var(--text-md);
+  font-weight: 500;
+  border-radius: inherit;
+  transition: transform var(--duration-press) var(--ease-out);
+}
+
+.tabButton:active {
+  transform: scale(var(--press-scale));
+}
+
+.name {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-right: 5px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-secondary);
+  opacity: 0;
+  transition: opacity var(--duration-fade) ease;
+}
+
+.tab:hover .close,
+.tab[data-active] .close,
+.close:focus-visible {
+  opacity: 1;
+}
+
+.close:hover {
+  background-color: var(--bg-hover);
+}
+
+.close:active {
+  background-color: var(--bg-pressed);
+}

@@ -1,5 +1,7 @@
 {
-  "app": { "name": "ggit" },
+  "app": {
+    "name": "ggit"
+  },
   "welcome": {
     "title": "Welcome to ggit",
     "subtitle": "A fast, friendly Git client.",
@@ -10,9 +12,16 @@
     "tutorialBody": "Take a short interactive tutorial and learn the basics by doing.",
     "startTutorial": "Start Tutorial",
     "recent": "Recent",
-    "noRecent": "No recent repositories yet."
+    "noRecent": "No recent repositories yet.",
+    "actions": "Get started",
+    "openRepositoryHint": "Choose a repository on your computer",
+    "cloneRepositoryHint": "Copy a repository from a URL",
+    "newRepositoryHint": "Start a new project from scratch"
   },
-  "toolbar": { "commandLog": "Command Log" },
+  "toolbar": {
+    "commandLog": "Command Log",
+    "label": "Toolbar"
+  },
   "commandLog": {
     "title": "Command Log",
     "empty": "No commands have run yet.",
@@ -20,7 +29,23 @@
     "exitCode": "Exit code",
     "duration": "Duration",
     "failed": "Failed",
-    "succeeded": "Succeeded"
+    "succeeded": "Succeeded",
+    "entries": "Commands",
+    "directory": "Directory",
+    "stdout": "stdout",
+    "stderr": "stderr",
+    "noOutput": "No output."
+  },
+  "tabs": {
+    "label": "Open repositories",
+    "close": "Close {{name}}"
+  },
+  "layout": {
+    "sidebar": "Sidebar",
+    "detail": "Details",
+    "resizeSidebar": "Resize sidebar",
+    "resizeDetail": "Resize details",
+    "resizeCommandLog": "Resize Command Log"
   },
   "common": {
     "cancel": "Cancel",

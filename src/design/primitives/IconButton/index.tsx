@@ -11,19 +11,22 @@ export interface IconButtonProps extends Omit<
   icon: LucideIcon;
   /** Accessible name and tooltip text. */
   label: string;
+  /** Shortcut shown in the tooltip, e.g. `"Mod+J"` (see `Kbd`). */
+  shortcut?: string;
   size?: "sm" | "md";
 }
 
 export function IconButton({
   icon: Icon,
   label,
+  shortcut,
   size = "md",
   type = "button",
   className,
   ...rest
 }: IconButtonProps) {
   return (
-    <Tooltip content={label}>
+    <Tooltip content={label} shortcut={shortcut}>
       <button
         {...rest}
         type={type}

@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "ggit",
         "width": 1280,
         "height": 800,
@@ -19,6 +20,7 @@
         "minHeight": 600
       }
     ],
+    "macOSPrivateApi": true,
     "security": {
       "csp": null
     }
