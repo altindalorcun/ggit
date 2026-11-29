@@ -133,8 +133,8 @@ pub fn plan_discard(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<OpPlan, Re
 enum Target {
     /// The index (`--cached`): the working-tree side must be in git form.
     Index,
-    /// The working-tree file: its bytes must be exactly what git stores, or the
-    /// reverse-applied patch would not match the file.
+    /// The working-tree file: git must write it back byte for byte (see
+    /// `worktree::check_round_trip`), or the discard would touch other lines.
     Worktree,
 }
 
@@ -154,14 +154,23 @@ fn hunk_patch(
         new,
         conversion,
     } = worktree::sides(repo, path, side)?;
-    match (&conversion, target) {
-        (Conversion::Identity, _) | (Conversion::Converted, Target::Index) => {}
-        (Conversion::Converted, Target::Worktree) => {
-            return Err(unavailable(
-                "git converts this file (line endings or other attributes); discard the whole file instead",
-            ));
+    if let Conversion::Unavailable(why) = &conversion {
+        return Err(unavailable(why));
+    }
+    if target == Target::Worktree {
+        // The patch is in git form; `git apply` must write the file back unchanged
+        // outside the hunk. A deleted file (no new side) is simply recreated.
+        if let Side::Bytes(git_form, mode) = &new {
+            if *mode != BlobMode::Symlink {
+                let raw = match &conversion {
+                    Conversion::Converted { raw } => raw,
+                    _ => git_form,
+                };
+                worktree::check_round_trip(repo, path, raw, git_form).map_err(|why| {
+                    unavailable(&format!("{why}; discard the whole file instead"))
+                })?;
+            }
         }
-        (Conversion::Unavailable(why), _) => return Err(unavailable(why)),
     }
     let content = |s: Side| -> Result<Option<(Vec<u8>, BlobMode)>, RepoError> {
         match s {
@@ -242,9 +251,10 @@ pub fn plan_unstage_hunk(repo: &Repo, path: &str, hunk_index: usize) -> Result<O
 }
 
 /// Discards one hunk of the `Unstaged` diff from the working tree (a Risky Action):
-/// `git apply --reverse --whitespace=nowarn -`. Unavailable (`hunkUnavailable`) when
-/// git converts the file (autocrlf, `text`/`eol`, filters), since the patch is in git
-/// form; an intent-to-add file is `intentToAdd`.
+/// `git apply --reverse --whitespace=nowarn -`. Unavailable (`hunkUnavailable`) unless
+/// the file round-trips through git's conversions (a consistent CRLF checkout under
+/// autocrlf does; an LF file under autocrlf, an unexpanded `$Id$` or any external
+/// filter driver does not); an intent-to-add file is `intentToAdd`.
 pub fn plan_discard_hunk(repo: &Repo, path: &str, hunk_index: usize) -> Result<OpPlan, RepoError> {
     use gix::index::entry::{Flags, Stage};
     resolve_worktree_path(Path::new(&repo.id()), path)?;

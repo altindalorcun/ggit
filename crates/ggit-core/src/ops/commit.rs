@@ -7,7 +7,8 @@ use crate::repo::RepoError;
 /// with `message` (UTF-8) on stdin.
 ///
 /// `--cleanup=whitespace` keeps lines starting with `#` (there is no commented
-/// template in a GUI, so `#123 fix` is message text). The encoding override keeps a
+/// template in a GUI, so `#123 fix` is message text). The flip side: `#` lines that a
+/// `prepare-commit-msg` hook adds also stay in the message. The encoding override keeps a
 /// user's `i18n.commitEncoding` from labelling our UTF-8 bytes as something else.
 /// Hooks run (no `--no-verify`, ADR-0002) and no identity is injected: git uses the
 /// user's configuration. A message that is empty after trimming fails with

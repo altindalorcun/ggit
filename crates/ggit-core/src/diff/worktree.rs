@@ -183,8 +183,8 @@ pub(crate) enum Conversion {
     /// No working-tree file is involved, or git stores the file's bytes unchanged.
     Identity,
     /// The new side holds git's form of the file (line endings, `ident`, encoding),
-    /// which differs from the bytes on disk.
-    Converted,
+    /// which differs from `raw`, the bytes on disk.
+    Converted { raw: Vec<u8> },
     /// The git form could not be computed (an external filter driver, a failed
     /// conversion); the new side holds the raw file bytes.
     Unavailable(String),
@@ -198,43 +198,54 @@ pub(crate) struct Sides {
     pub conversion: Conversion,
 }
 
+/// The external filter driver (one with a `clean`, `smudge` or `process` command)
+/// that `path`'s `filter` attribute selects, if any. Nothing is run.
+fn filter_driver(
+    g: &gix::Repository,
+    index: &gix::index::State,
+    path: &str,
+) -> Result<Option<gix::filter::plumbing::Driver>, String> {
+    use gix::attrs::StateRef;
+    use gix::worktree::stack::state::attributes::Source;
+    let s = |e: &dyn std::fmt::Display| e.to_string();
+    let drivers: Vec<_> = gix::filter::Pipeline::options(g)
+        .map_err(|e| s(&e))?
+        .drivers
+        .into_iter()
+        .filter(|d| d.clean.is_some() || d.smudge.is_some() || d.process.is_some())
+        .collect();
+    if drivers.is_empty() {
+        return Ok(None);
+    }
+    let mut stack = g
+        .attributes_only(index, Source::WorktreeThenIdMapping)
+        .map_err(|e| s(&e))?;
+    let mut attrs = stack.selected_attribute_matches(["filter"]);
+    stack
+        .at_path(path, None)
+        .map_err(|e| s(&e))?
+        .matching_attributes(&mut attrs);
+    for m in attrs.iter_selected() {
+        if let StateRef::Value(name) = m.assignment.state {
+            if let Some(d) = drivers.iter().find(|d| d.name == name.as_bstr()) {
+                return Ok(Some(d.clone()));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// What `git add` would store for the working-tree `raw` bytes of `path`: line-ending
 /// (`core.autocrlf`, `text`/`eol`), `ident` and `working-tree-encoding` conversion
 /// through gix's filter pipeline. External `filter.<name>.clean`/`process` drivers are
 /// never run here; a path that needs one is an error.
 fn to_git_form(g: &gix::Repository, path: &str, raw: &[u8]) -> Result<Vec<u8>, String> {
-    use gix::attrs::StateRef;
     use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
-    use gix::worktree::stack::state::attributes::Source;
     let s = |e: &dyn std::fmt::Display| e.to_string();
     let (mut pipeline, index) = g.filter_pipeline(None).map_err(|e| s(&e))?;
-    let drivers = gix::filter::Pipeline::options(g)
-        .map_err(|e| s(&e))?
-        .drivers;
-    if drivers
-        .iter()
-        .any(|d| d.clean.is_some() || d.process.is_some())
-    {
-        let mut stack = g
-            .attributes_only(&index, Source::WorktreeThenIdMapping)
-            .map_err(|e| s(&e))?;
-        let mut attrs = stack.selected_attribute_matches(["filter"]);
-        stack
-            .at_path(path, None)
-            .map_err(|e| s(&e))?
-            .matching_attributes(&mut attrs);
-        for m in attrs.iter_selected() {
-            if let StateRef::Value(name) = m.assignment.state {
-                let runs = drivers.iter().any(|d| {
-                    d.name == name.as_bstr() && (d.clean.is_some() || d.process.is_some())
-                });
-                if runs {
-                    return Err(format!(
-                        "{path} uses the external filter driver {}",
-                        name.as_bstr()
-                    ));
-                }
-            }
+    if let Some(d) = filter_driver(g, &index, path)? {
+        if d.clean.is_some() || d.process.is_some() {
+            return Err(format!("{path} uses the external filter driver {}", d.name));
         }
     }
     let converted = match pipeline
@@ -248,13 +259,56 @@ fn to_git_form(g: &gix::Repository, path: &str, raw: &[u8]) -> Result<Vec<u8>, S
     converted
 }
 
+/// Checks that git would write `git_form` back to the working tree as exactly `raw`
+/// (`convert_to_worktree(git_form) == raw`). `git apply` on the working tree reads a
+/// file through the to-git conversion and writes it back through the to-worktree one,
+/// so without this round trip a one-hunk discard would rewrite other lines too (an
+/// LF file under `autocrlf=true`, an unexpanded `$Id$`, mixed line endings). A path
+/// with any external filter driver (`clean`, `smudge` or `process`) fails; drivers are
+/// never run.
+pub(crate) fn check_round_trip(
+    repo: &Repo,
+    path: &str,
+    raw: &[u8],
+    git_form: &[u8],
+) -> Result<(), String> {
+    use gix::filter::plumbing::pipeline::convert::{to_worktree, ToWorktreeOutcome};
+    let g = repo.gix();
+    let s = |e: &dyn std::fmt::Display| e.to_string();
+    let (mut pipeline, index) = g.filter_pipeline(None).map_err(|e| s(&e))?;
+    if let Some(d) = filter_driver(&g, &index, path)? {
+        return Err(format!("{path} uses the external filter driver {}", d.name));
+    }
+    let options = to_worktree::Options {
+        unknown_encoding: to_worktree::UnknownEncoding::Fail,
+        ..Default::default()
+    };
+    let rela = gix::bstr::BStr::new(path.as_bytes());
+    let written = match pipeline
+        .convert_to_worktree(git_form, rela, options)
+        .map_err(|e| s(&e))?
+    {
+        ToWorktreeOutcome::Unchanged(b) | ToWorktreeOutcome::Buffer(b) => b.to_vec(),
+        ToWorktreeOutcome::Process(_) => {
+            return Err(format!("{path} needs an external filter driver"));
+        }
+    };
+    if written == raw {
+        Ok(())
+    } else {
+        Err(format!(
+            "git would rewrite other lines of {path} (line endings or keyword expansion)"
+        ))
+    }
+}
+
 /// Replaces a regular working-tree file's bytes with their git form.
 fn convert_worktree_side(g: &gix::Repository, path: &str, side: Side) -> (Side, Conversion) {
     match side {
         // Symlinks are stored as their target text, never filtered.
         Side::Bytes(raw, mode) if mode != BlobMode::Symlink => match to_git_form(g, path, &raw) {
             Ok(converted) if converted == raw => (Side::Bytes(raw, mode), Conversion::Identity),
-            Ok(converted) => (Side::Bytes(converted, mode), Conversion::Converted),
+            Ok(converted) => (Side::Bytes(converted, mode), Conversion::Converted { raw }),
             Err(why) => (Side::Bytes(raw, mode), Conversion::Unavailable(why)),
         },
         other => (other, Conversion::Identity),

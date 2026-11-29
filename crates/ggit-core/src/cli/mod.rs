@@ -69,7 +69,9 @@ pub(crate) struct LocaleEnv {
 /// English messages (`LC_MESSAGES=C`, which `ops::classify_error` relies on) while
 /// keeping the user's character handling. `LC_ALL` would override `LC_MESSAGES`, so
 /// its value moves to `LC_CTYPE` and it is removed. `LANGUAGE` needs no change:
-/// gettext ignores it when the message locale is `C`.
+/// gettext ignores it when the message locale is `C`. Hooks and credential helpers
+/// inherit this environment, so they too run with `LC_MESSAGES=C` and without
+/// `LC_ALL`.
 pub(crate) fn locale_overrides(lc_all: Option<&OsStr>) -> LocaleEnv {
     let mut env = LocaleEnv {
         set: vec![("LC_MESSAGES", OsString::from("C"))],

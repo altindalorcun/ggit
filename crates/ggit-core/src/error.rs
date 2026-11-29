@@ -21,7 +21,7 @@ pub enum ErrorKind {
     InvalidPath,
     /// The path has unmerged index stages; it has no single staged/unstaged diff.
     Conflicted,
-    /// A commit message is empty (after trimming, or after git's `--cleanup=strip`).
+    /// A commit message is empty after trimming whitespace (`--cleanup=whitespace`).
     EmptyMessage,
     /// The requested hunk cannot be turned into a patch: it no longer exists, or the
     /// file is binary, too large, a submodule, a type change or truncated in the diff.

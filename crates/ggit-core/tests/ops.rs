@@ -1341,16 +1341,92 @@ async fn stage_hunk_under_eol_crlf_attribute_stores_lf() {
     stage_hunk_stores_git_form(t).await;
 }
 
+/// Commits `numbered(30)` (LF) as `a.txt`, runs `configure`, writes `worktree`.
+fn converted_repo(configure: &dyn Fn(&TestRepo), worktree: &[u8]) -> TestRepo {
+    let t = test_repo();
+    let (base, _) = three_hunks("\n");
+    write(&t, "a.txt", &base);
+    t.git(&["add", "a.txt"]);
+    t.git(&["commit", "-q", "-m", "base"]);
+    configure(&t);
+    write(&t, "a.txt", worktree);
+    t
+}
+
+fn autocrlf(t: &TestRepo) {
+    t.git(&["config", "core.autocrlf", "true"]);
+}
+
 #[tokio::test]
-async fn discard_hunk_needing_conversion_is_unavailable() {
-    let t = crlf_worktree(&|t| {
-        t.git(&["config", "core.autocrlf", "true"]);
-    });
+async fn discard_hunk_of_lf_file_under_autocrlf_is_unavailable() {
+    // `git apply` would write the whole file back with CRLF.
+    let edited = with_edits("\n", &[2, 28]);
+    let t = converted_repo(&autocrlf, &edited);
     let repo = open(t.path()).unwrap();
     let err = plan_discard_hunk(&repo, "a.txt", 0).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::HunkUnavailable, "{err}");
-    // The whole file can still be discarded.
+    assert_eq!(worktree(&t, "a.txt"), edited);
+    // Staging a hunk is unaffected, and the whole file can still be discarded.
+    assert!(plan_stage_hunk(&repo, "a.txt", DiffSide::Unstaged, 0).is_ok());
     assert!(plan_discard(&repo, &["a.txt"]).is_ok());
+}
+
+#[tokio::test]
+async fn discard_hunk_with_unexpanded_ident_is_unavailable() {
+    let t = test_repo();
+    t.commit(".gitattributes", "*.txt ident\n", "attributes");
+    t.commit("a.txt", "$Id$\none\ntwo\n", "base");
+    write(&t, "a.txt", "$Id$\none\nTWO\n");
+    let repo = open(t.path()).unwrap();
+    let err = plan_discard_hunk(&repo, "a.txt", 0).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::HunkUnavailable, "{err}");
+}
+
+#[tokio::test]
+async fn discard_hunk_of_crlf_checkout_under_autocrlf_is_byte_exact() {
+    let t = converted_repo(&autocrlf, &with_edits("\r\n", &[2, 28]));
+    let repo = open(t.path()).unwrap();
+    let plan = plan_discard_hunk(&repo, "a.txt", 0).unwrap();
+    assert_eq!(
+        plan.risky,
+        Some(RiskyConsequence::DiscardHunk {
+            path: "a.txt".into(),
+            lines: 2
+        })
+    );
+    run(&t, &plan).await.unwrap();
+    assert_eq!(worktree(&t, "a.txt"), with_edits("\r\n", &[28]));
+    assert_eq!(
+        index_blob(&t, "a.txt"),
+        three_hunks("\n").0,
+        "index untouched"
+    );
+}
+
+#[tokio::test]
+async fn smudge_driver_makes_discard_hunk_unavailable_without_running_it() {
+    let t = test_repo();
+    // With `text`, gix would read the driver's output to the end (so it would really run).
+    t.commit(
+        ".gitattributes",
+        "*.dat filter=mark text eol=lf\n",
+        "attributes",
+    );
+    t.commit("f.dat", "a\nb\n", "base");
+    t.git(&["config", "filter.mark.smudge", "touch smudge-ran; cat"]);
+    write(&t, "f.dat", "a\nB\n");
+    let repo = open(t.path()).unwrap();
+    let err = plan_discard_hunk(&repo, "f.dat", 0).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::HunkUnavailable, "{err}");
+    // Refused by the configuration check, before any conversion could start the driver.
+    assert!(
+        err.to_string()
+            .contains("uses the external filter driver mark"),
+        "{err}"
+    );
+    // A smudge-only driver does not affect what git stores.
+    assert!(plan_stage_hunk(&repo, "f.dat", DiffSide::Unstaged, 0).is_ok());
+    assert!(!t.path().join("smudge-ran").exists());
 }
 
 #[tokio::test]
