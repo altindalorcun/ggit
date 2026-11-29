@@ -52,6 +52,18 @@ const PIPE_GRACE: Duration = Duration::from_millis(500);
 /// Default wall-clock limit for one git invocation.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Variables that would point git at another repository, index or object store than
+/// the one in its working directory; never passed to a child.
+pub const REPO_ENV_VARS: [&str; 7] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+];
+
 /// One git call: arguments (never a shell) and optional bytes piped to stdin.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GitInvocation {
@@ -156,6 +168,29 @@ impl GitCli {
         inv: &GitInvocation,
         repo_id: Option<&str>,
     ) -> Result<CommandOutput, GitError> {
+        self.run_with(cwd, inv, repo_id, false).await
+    }
+
+    /// Like [`run_invocation`](Self::run_invocation) for a write to the repository whose
+    /// working-tree root is `root`: git may only use a repository at `root` itself
+    /// (`GIT_CEILING_DIRECTORIES` is `root`'s parent), never one enclosing it, e.g. after
+    /// `root/.git` was deleted.
+    pub async fn run_in_repo(
+        &self,
+        root: &Path,
+        inv: &GitInvocation,
+        repo_id: Option<&str>,
+    ) -> Result<CommandOutput, GitError> {
+        self.run_with(root, inv, repo_id, true).await
+    }
+
+    async fn run_with(
+        &self,
+        cwd: &Path,
+        inv: &GitInvocation,
+        repo_id: Option<&str>,
+        confine: bool,
+    ) -> Result<CommandOutput, GitError> {
         let started_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -169,7 +204,7 @@ impl GitCli {
                 format!("working directory not found: {}", cwd.display()),
             )))
         } else {
-            self.spawn_and_wait(cwd, inv).await
+            self.spawn_and_wait(cwd, inv, confine).await
         };
         let duration_ms = start.elapsed().as_millis() as u64;
 
@@ -223,7 +258,9 @@ impl GitCli {
         }
     }
 
-    async fn spawn_and_wait(&self, cwd: &Path, inv: &GitInvocation) -> Result<Output, RunFailure> {
+    /// The child process for `inv` in `cwd`, without stdio set up. With `confine`,
+    /// repository discovery stops at `cwd`.
+    fn command(&self, cwd: &Path, inv: &GitInvocation, confine: bool) -> Command {
         let mut cmd = Command::new(&self.git);
         cmd.args(&inv.args)
             .current_dir(cwd)
@@ -239,6 +276,15 @@ impl GitCli {
         if let Some(path) = &self.path_env {
             cmd.env("PATH", path);
         }
+        for key in REPO_ENV_VARS {
+            cmd.env_remove(key);
+        }
+        if confine {
+            // A root without a parent (`/`) has nothing above it to discover.
+            if let Some(parent) = cwd.parent() {
+                cmd.env("GIT_CEILING_DIRECTORIES", parent);
+            }
+        }
         let locale = locale_overrides(std::env::var_os("LC_ALL").as_deref());
         for key in locale.remove {
             cmd.env_remove(key);
@@ -251,7 +297,19 @@ impl GitCli {
                                          // TODO(windows): job object, so a timeout also kills hooks and helpers.
         #[cfg(unix)]
         cmd.process_group(0); // own group, so a timeout can kill hooks and helpers too
-        let mut child = cmd.spawn().map_err(RunFailure::Io)?;
+        cmd
+    }
+
+    async fn spawn_and_wait(
+        &self,
+        cwd: &Path,
+        inv: &GitInvocation,
+        confine: bool,
+    ) -> Result<Output, RunFailure> {
+        let mut child = self
+            .command(cwd, inv, confine)
+            .spawn()
+            .map_err(RunFailure::Io)?;
         let pid = child.id();
         let stdin = child.stdin.take();
         let (out_buf, mut out_task) = spawn_reader(child.stdout.take());
@@ -346,6 +404,66 @@ fn spawn_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct NullSink;
+    impl CommandSink for NullSink {
+        fn record(&self, _entry: CommandLogEntry) {}
+    }
+
+    /// The environment changes `command` makes: `Some(value)` set, `None` removed.
+    fn env_of(confine: bool) -> std::collections::HashMap<String, Option<String>> {
+        let cli = GitCli::with_path(PathBuf::from("git"), Arc::new(NullSink));
+        let root = std::env::temp_dir().join("repo");
+        let cmd = cli.command(&root, &GitInvocation::default(), confine);
+        cmd.as_std()
+            .get_envs()
+            .map(|(k, v)| {
+                let s = |o: &OsStr| o.to_string_lossy().into_owned();
+                (s(k), v.map(s))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn children_never_inherit_repository_overrides() {
+        for confine in [false, true] {
+            let env = env_of(confine);
+            for key in REPO_ENV_VARS {
+                assert_eq!(env.get(key), Some(&None), "{key} must be removed");
+            }
+        }
+    }
+
+    #[test]
+    fn repo_invocations_stop_discovery_at_the_root() {
+        let root = std::env::temp_dir().join("repo");
+        let parent = root.parent().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            env_of(true).get("GIT_CEILING_DIRECTORIES"),
+            Some(&Some(parent))
+        );
+        assert_eq!(env_of(false).get("GIT_CEILING_DIRECTORIES"), None);
+    }
+
+    #[tokio::test]
+    async fn run_in_repo_does_not_find_an_enclosing_repository() {
+        let outer = crate::testing::TestRepo::new();
+        let inner = outer.path().join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        let cli = GitCli::discover(Arc::new(NullSink)).unwrap();
+        let inv = GitInvocation {
+            args: vec!["rev-parse".into(), "--git-dir".into()],
+            stdin: None,
+        };
+        let found = cli.run_invocation(&inner, &inv, None).await.unwrap();
+        assert_eq!(found.exit_code, 0, "the plain runner discovers upward");
+        let confined = cli.run_in_repo(&inner, &inv, None).await.unwrap();
+        assert_ne!(confined.exit_code, 0, "{confined:?}");
+        assert!(
+            confined.stderr.contains("not a git repository"),
+            "{confined:?}"
+        );
+    }
 
     #[test]
     fn locale_without_lc_all_only_sets_messages() {

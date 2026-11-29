@@ -342,7 +342,7 @@ impl RepoSession {
                 .to_vec(),
             stdin: None,
         };
-        match cli.run_invocation(&self.root, &inv, Some(&self.id())).await {
+        match cli.run_in_repo(&self.root, &inv, Some(&self.id())).await {
             // Exit 1 only reports files that really changed; the index was still refreshed.
             Ok(out) if out.exit_code == 0 || out.exit_code == 1 => {
                 let scope = InvalidateScope {
@@ -430,6 +430,8 @@ impl Sessions {
         amend: bool,
     ) -> Result<OpPlanView, AppError> {
         let session = self.get(id)?;
+        // A session whose repository is gone (or found enclosing) plans nothing.
+        session.repo()?;
         let plan = ops::plan_commit(&message, amend)?;
         Ok(session.issue(plan, Fingerprint::None))
     }
@@ -454,8 +456,10 @@ impl Sessions {
         self.with_write_lock(id, move || async move {
             #[cfg(test)]
             session.hooks.on_run(cli.timeout()).await;
+            // Never run in a session whose last re-open failed (e.g. `.git` deleted, or
+            // only an enclosing repository found); `execute` also confines git to the root.
+            let repo = session.repo()?;
             if let Fingerprint::Hunk { .. } = fingerprint {
-                let repo = session.repo()?;
                 let stored = plan.clone();
                 blocking(move || verify_hunk(&repo, &fingerprint, &stored)).await?;
             }
@@ -912,6 +916,100 @@ mod tests {
             &diff.hunks[0].header
         )
         .is_ok());
+    }
+
+    #[tokio::test]
+    async fn plans_never_touch_an_enclosing_repository() {
+        // `outer` contains a nested repository `inner`, opened as the session.
+        let outer = fixture().await;
+        outer.t.git(&["init", "-q", "-b", "main", "inner"]);
+        let inner_root = outer.t.path().join("inner");
+        let g = |args: &[&str]| outer.t.git(&[&["-C", "inner"][..], args].concat());
+        for (k, v) in [
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
+            ("core.hooksPath", ".git/hooks"),
+        ] {
+            g(&["config", k, v]);
+        }
+        std::fs::write(inner_root.join("i.txt"), TWENTY).unwrap();
+        g(&["add", "i.txt"]);
+        g(&["commit", "-q", "-m", "inner"]);
+        let id = outer
+            .s
+            .open(inner_root.to_string_lossy().into_owned())
+            .await
+            .unwrap()
+            .id;
+        let s = &outer.s;
+        std::fs::write(inner_root.join("i.txt"), two_hunks()).unwrap();
+        std::fs::write(inner_root.join("u.txt"), "u\n").unwrap();
+        let paths = |p: &str| vec![p.to_string()];
+        let stage = s
+            .plan_paths(&id, PathOp::Stage, paths("i.txt"))
+            .await
+            .unwrap();
+        let discard = s
+            .plan_paths(&id, PathOp::Discard, paths("u.txt"))
+            .await
+            .unwrap();
+        let header = s
+            .worktree_diff(&id, "i.txt".into(), DiffSide::Unstaged)
+            .await
+            .unwrap()
+            .hunks[0]
+            .header
+            .clone();
+        let hunk = s
+            .plan_hunk(
+                &id,
+                HunkOp::Stage(DiffSide::Unstaged),
+                "i.txt".into(),
+                0,
+                header,
+            )
+            .await
+            .unwrap();
+        let commit = s.plan_commit(&id, "c".into(), false).await.unwrap();
+        let outer_head = outer.t.git(&["rev-parse", "HEAD"]);
+        let outer_state = || {
+            outer
+                .t
+                .git(&["status", "--porcelain=v2", "--untracked-files=all"])
+        };
+
+        std::fs::remove_dir_all(inner_root.join(".git")).unwrap();
+        // `inner` is a plain directory of `outer` now; nothing below may change that.
+        let before = outer_state();
+        let cli = &outer.cli;
+        // Not invalidated yet: the session still holds its old handle, so git itself
+        // must refuse to fall back to `outer`.
+        assert!(s.run_plan(&id, &stage.plan_id, cli).await.is_err());
+        assert!(s.run_plan(&id, &discard.plan_id, cli).await.is_err());
+        assert!(inner_root.join("u.txt").exists());
+        // Re-opening now finds `outer` instead of `inner`: the session counts as broken.
+        s.invalidate(&id, InvalidateScope::ALL).await.unwrap();
+        assert_eq!(
+            kind(s.run_plan(&id, &hunk.plan_id, cli).await),
+            K::NotARepository
+        );
+        assert_eq!(
+            kind(s.run_plan(&id, &commit.plan_id, cli).await),
+            K::NotARepository
+        );
+        assert_eq!(
+            kind(s.plan_commit(&id, "c".into(), false).await),
+            K::NotARepository
+        );
+        assert_eq!(
+            kind(s.plan_paths(&id, PathOp::Stage, paths("i.txt")).await),
+            K::NotARepository
+        );
+        assert_eq!(outer.t.git(&["rev-parse", "HEAD"]), outer_head);
+        assert_eq!(outer_state(), before);
+        assert_eq!(outer.cached_diff(), "");
+        assert!(outer.log.with("commit").is_empty());
     }
 
     #[tokio::test]

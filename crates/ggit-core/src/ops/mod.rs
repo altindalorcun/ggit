@@ -119,7 +119,8 @@ fn invocation(args: &[&str], stdin: Option<Vec<u8>>) -> GitInvocation {
 
 /// Runs the plan's invocations in order through `cli` (each recorded in the Command
 /// Log under `repo_id`) and stops at the first failure. `cwd` must be the working-tree
-/// root: `git apply` ignores patched paths outside the directory it runs in.
+/// root: `git apply` ignores patched paths outside the directory it runs in, and git
+/// never looks for a repository above it ([`GitCli::run_in_repo`]).
 ///
 /// A non-zero exit becomes [`GitError::Failed`] whose `stderr` holds git's stderr
 /// followed by its stdout (git prints some refusals, like "nothing to commit", on
@@ -133,7 +134,7 @@ pub async fn execute(
 ) -> Result<Vec<CommandOutput>, GitError> {
     let mut outputs = Vec::with_capacity(plan.invocations.len());
     for inv in &plan.invocations {
-        let out = cli.run_invocation(cwd, inv, repo_id).await?;
+        let out = cli.run_in_repo(cwd, inv, repo_id).await?;
         if out.exit_code != 0 {
             return Err(GitError::Failed {
                 exit_code: out.exit_code,
