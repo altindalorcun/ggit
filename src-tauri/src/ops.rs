@@ -25,6 +25,12 @@ pub const PLAN_TTL: Duration = Duration::from_secs(5 * 60);
 pub const COMMIT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Least time between two `git update-index --refresh` runs of one session.
 pub const INDEX_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+/// Longest backoff between index refreshes that keep leaving stat-only changes behind.
+pub const INDEX_REFRESH_MAX_INTERVAL: Duration = Duration::from_secs(10 * 60);
+/// Git timeout of one index refresh.
+pub const INDEX_REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
+/// Most plans one session keeps; issuing more evicts the oldest.
+pub const MAX_PLANS: usize = 64;
 
 /// What the Command Preview (and the Risky Action dialog) shows before a write.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
@@ -80,6 +86,12 @@ impl HunkOp {
 #[derive(Clone, Debug)]
 enum Fingerprint {
     None,
+    /// The path plan is rebuilt (validation included) and must run the same commands;
+    /// e.g. an untracked file replaced by a directory must not reach `git clean`.
+    Paths {
+        op: PathOp,
+        paths: Vec<String>,
+    },
     /// The hunk patch is rebuilt from the current files and must equal the stored one
     /// byte for byte.
     Hunk {
@@ -92,6 +104,15 @@ enum Fingerprint {
 struct StoredPlan {
     plan: OpPlan,
     created_at: Instant,
+    /// Insertion order, for evicting the oldest plan.
+    seq: u64,
+    fingerprint: Fingerprint,
+}
+
+/// A plan taken out of the registry to run.
+struct TakenPlan {
+    plan: OpPlan,
+    created_at: Instant,
     fingerprint: Fingerprint,
 }
 
@@ -99,28 +120,49 @@ struct StoredPlan {
 /// are dropped whenever the registry is touched.
 #[derive(Default)]
 pub(crate) struct PlanRegistry {
-    map: Mutex<HashMap<String, StoredPlan>>,
+    inner: Mutex<Plans>,
+}
+
+#[derive(Default)]
+struct Plans {
+    map: HashMap<String, StoredPlan>,
+    next_seq: u64,
+}
+
+fn expired(created_at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(created_at) >= PLAN_TTL
 }
 
 impl PlanRegistry {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, StoredPlan>> {
-        self.map.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> std::sync::MutexGuard<'_, Plans> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn purge(map: &mut HashMap<String, StoredPlan>, now: Instant) {
-        map.retain(|_, p| now.saturating_duration_since(p.created_at) < PLAN_TTL);
-    }
-
-    /// Stores `plan` and returns its new id: 128 random bits as 32 hex digits.
+    /// Stores `plan` and returns its new id: a random (v4) UUID, which carries 122
+    /// random bits, as 32 hex digits. At most [`MAX_PLANS`] are kept; the oldest goes.
     fn insert(&self, plan: OpPlan, fingerprint: Fingerprint, now: Instant) -> String {
         let id = format!("{:032x}", uuid::Uuid::new_v4().as_u128());
-        let mut map = self.lock();
-        Self::purge(&mut map, now);
-        map.insert(
+        let mut plans = self.lock();
+        plans.map.retain(|_, p| !expired(p.created_at, now));
+        while plans.map.len() >= MAX_PLANS {
+            let oldest = plans
+                .map
+                .iter()
+                .min_by_key(|(_, p)| p.seq)
+                .map(|(k, _)| k.clone());
+            match oldest {
+                Some(k) => plans.map.remove(&k),
+                None => break,
+            };
+        }
+        let seq = plans.next_seq;
+        plans.next_seq += 1;
+        plans.map.insert(
             id.clone(),
             StoredPlan {
                 plan,
                 created_at: now,
+                seq,
                 fingerprint,
             },
         );
@@ -128,15 +170,69 @@ impl PlanRegistry {
     }
 
     /// Removes and returns the plan `id` unless it is unknown or expired.
-    fn take(&self, id: &str, now: Instant) -> Option<(OpPlan, Fingerprint)> {
-        let mut map = self.lock();
-        Self::purge(&mut map, now);
-        map.remove(id).map(|p| (p.plan, p.fingerprint))
+    fn take(&self, id: &str, now: Instant) -> Option<TakenPlan> {
+        let mut plans = self.lock();
+        plans.map.retain(|_, p| !expired(p.created_at, now));
+        plans.map.remove(id).map(|p| TakenPlan {
+            plan: p.plan,
+            created_at: p.created_at,
+            fingerprint: p.fingerprint,
+        })
     }
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.lock().len()
+        self.lock().map.len()
+    }
+}
+
+/// When the background index refresh may run next. The interval starts at
+/// [`INDEX_REFRESH_INTERVAL`]; each time status still reports stat-only changes after a
+/// successful refresh (racily clean files, a filesystem git cannot fix), it doubles, up
+/// to [`INDEX_REFRESH_MAX_INTERVAL`]; a status without them resets it.
+#[derive(Debug)]
+pub(crate) struct RefreshBackoff {
+    last: Option<Instant>,
+    interval: Duration,
+    /// A refresh succeeded since the last status.
+    succeeded: bool,
+}
+
+impl Default for RefreshBackoff {
+    fn default() -> Self {
+        Self {
+            last: None,
+            interval: INDEX_REFRESH_INTERVAL,
+            succeeded: false,
+        }
+    }
+}
+
+impl RefreshBackoff {
+    /// Claims the next refresh if it is due at `now`.
+    fn try_start(&mut self, now: Instant) -> bool {
+        if self
+            .last
+            .is_some_and(|t| now.saturating_duration_since(t) < self.interval)
+        {
+            return false;
+        }
+        self.last = Some(now);
+        true
+    }
+
+    fn succeeded(&mut self) {
+        self.succeeded = true;
+    }
+
+    /// Records a status result.
+    fn observed(&mut self, needs_refresh: bool) {
+        if !needs_refresh {
+            self.interval = INDEX_REFRESH_INTERVAL;
+        } else if self.succeeded {
+            self.interval = (self.interval * 2).min(INDEX_REFRESH_MAX_INTERVAL);
+        }
+        self.succeeded = false;
     }
 }
 
@@ -145,10 +241,12 @@ impl PlanRegistry {
 pub enum IndexRefresh {
     /// A write holds the lock; skipped.
     Busy,
-    /// The last refresh started less than [`INDEX_REFRESH_INTERVAL`] ago; skipped.
+    /// The last refresh started less than the current backoff interval ago; skipped.
     Throttled,
-    /// git refreshed the index; the worktree was invalidated.
+    /// git refreshed the index; it changed, so the worktree was invalidated.
     Ran,
+    /// git ran but left the index as it was; nothing invalidated.
+    Unchanged,
     /// git could not run or refused; nothing invalidated.
     Failed,
 }
@@ -205,6 +303,10 @@ fn check_in_status(st: &WorkingStatus, op: PathOp, paths: &[String]) -> Result<(
         ))),
         None => Ok(()),
     }
+}
+
+fn plan_changed() -> AppError {
+    AppError::PlanExpired("the files changed since the preview; review it again".into())
 }
 
 fn build_path_plan(repo: &Repo, op: PathOp, paths: &[String]) -> Result<OpPlan, RepoError> {
@@ -287,21 +389,33 @@ fn build_checked_hunk_plan(
         None => return Err(file_changed(path, "the hunk is gone")),
     };
     let plan = build_hunk_plan(repo, op, path, index)?;
-    if patch_lines(patch_of(&plan)) != shown_lines(shown) {
-        return Err(file_changed(path, "the hunk's lines differ"));
-    }
+    ensure_shown(path, shown, &plan)?;
     Ok(plan)
 }
 
-/// Rebuilds a stored hunk plan from the current files; it must be byte-identical.
-fn verify_hunk(repo: &Repo, fingerprint: &Fingerprint, stored: &OpPlan) -> Result<(), RepoError> {
-    let Fingerprint::Hunk { op, path, index } = fingerprint else {
-        return Ok(());
-    };
-    match build_hunk_plan(repo, *op, path, *index) {
-        Ok(rebuilt) if rebuilt.invocations == stored.invocations => Ok(()),
-        Ok(_) => Err(file_changed(path, "the hunk is different now")),
-        Err(e) => Err(file_changed(path, &e.to_string())),
+/// The plan's patch must hold exactly the lines of the hunk the diff showed.
+fn ensure_shown(path: &str, shown: &Hunk, plan: &OpPlan) -> Result<(), RepoError> {
+    if patch_lines(patch_of(plan)) == shown_lines(shown) {
+        Ok(())
+    } else {
+        Err(file_changed(path, "the hunk's lines differ"))
+    }
+}
+
+/// Rebuilds a stored plan from the current files; it must run the same commands. A hunk
+/// that changed is `hunkUnavailable`, a path plan that changed `planExpired`.
+fn verify(repo: &Repo, fingerprint: &Fingerprint, stored: &OpPlan) -> Result<(), AppError> {
+    match fingerprint {
+        Fingerprint::None => Ok(()),
+        Fingerprint::Paths { op, paths } => match build_path_plan(repo, *op, paths) {
+            Ok(rebuilt) if rebuilt.invocations == stored.invocations => Ok(()),
+            _ => Err(plan_changed()),
+        },
+        Fingerprint::Hunk { op, path, index } => match build_hunk_plan(repo, *op, path, *index) {
+            Ok(rebuilt) if rebuilt.invocations == stored.invocations => Ok(()),
+            Ok(_) => Err(file_changed(path, "the hunk is different now").into()),
+            Err(e) => Err(file_changed(path, &e.to_string()).into()),
+        },
     }
 }
 
@@ -317,24 +431,40 @@ impl RepoSession {
         }
     }
 
+    fn refresh_backoff(&self) -> std::sync::MutexGuard<'_, RefreshBackoff> {
+        self.index_refresh
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Best-effort `git update-index -q --refresh` (so stat-only changes stop costing
-    /// every status a content check), at most once per [`INDEX_REFRESH_INTERVAL`] and
-    /// never while a write runs. Success invalidates the worktree; errors stay silent.
+    /// every status a content check), throttled by [`RefreshBackoff`] and never while a
+    /// write runs. Only a refresh that changed the index file invalidates the worktree;
+    /// errors stay silent.
     pub(crate) async fn refresh_index_if_due(self: &Arc<Self>, cli: &GitCli) -> IndexRefresh {
         let Ok(_write) = self.write_lock.try_lock() else {
             return IndexRefresh::Busy;
         };
-        {
-            let now = self.now();
-            let mut last = self
-                .last_index_refresh
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if last.is_some_and(|t| now.saturating_duration_since(t) < INDEX_REFRESH_INTERVAL) {
-                return IndexRefresh::Throttled;
-            }
-            *last = Some(now);
+        if !self.refresh_backoff().try_start(self.now()) {
+            return IndexRefresh::Throttled;
         }
+        let Ok(repo) = self.repo() else {
+            return IndexRefresh::Failed;
+        };
+        let index = repo.gix().index_path();
+        let stamp = || {
+            std::fs::metadata(&index)
+                .ok()
+                .map(|m| (m.modified().ok(), m.len()))
+        };
+        let before = stamp();
+        let cli = cli.clone().with_timeout(INDEX_REFRESH_TIMEOUT);
+        #[cfg(test)]
+        self.hooks
+            .refresh_timeouts
+            .lock()
+            .unwrap()
+            .push(cli.timeout());
         // `-q` must come first: `--refresh` runs as soon as it is parsed.
         let inv = GitInvocation {
             args: ["update-index", "-q", "--refresh"]
@@ -345,6 +475,10 @@ impl RepoSession {
         match cli.run_in_repo(&self.root, &inv, Some(&self.id())).await {
             // Exit 1 only reports files that really changed; the index was still refreshed.
             Ok(out) if out.exit_code == 0 || out.exit_code == 1 => {
+                self.refresh_backoff().succeeded();
+                if stamp() == before {
+                    return IndexRefresh::Unchanged;
+                }
                 let scope = InvalidateScope {
                     worktree: true,
                     ..InvalidateScope::default()
@@ -370,6 +504,7 @@ impl Sessions {
         let session = self.get(id)?;
         let repo = session.repo()?;
         let st = blocking(move || status::status(&repo)).await?;
+        session.refresh_backoff().observed(st.needs_index_refresh);
         if st.needs_index_refresh {
             if let Some(cli) = cli {
                 tokio::spawn(async move { session.refresh_index_if_due(&cli).await });
@@ -398,8 +533,9 @@ impl Sessions {
     ) -> Result<OpPlanView, AppError> {
         let session = self.get(id)?;
         let repo = session.repo()?;
-        let plan = blocking(move || build_path_plan(&repo, op, &paths)).await?;
-        Ok(session.issue(plan, Fingerprint::None))
+        let p = paths.clone();
+        let plan = blocking(move || build_path_plan(&repo, op, &p)).await?;
+        Ok(session.issue(plan, Fingerprint::Paths { op, paths }))
     }
 
     /// Plans one hunk operation. `expected_header` is the `Hunk.header` the UI showed;
@@ -437,10 +573,12 @@ impl Sessions {
     }
 
     /// Runs a plan this session issued, once: unknown, used or expired ids fail with
-    /// `planExpired`. Holds the write lock throughout; a hunk plan is first re-checked
-    /// against the current files. Afterwards refs and worktree are invalidated (only the
-    /// worktree after a failure, which may still have touched the index) and
-    /// `repo-changed` is emitted.
+    /// `planExpired` (the age is checked again once the write lock is held). Under the
+    /// lock the plan is rebuilt from the current files first: a path plan that would now
+    /// run other commands is `planExpired`, a changed hunk `hunkUnavailable`. After git
+    /// ran, refs and worktree are invalidated (only the worktree after a failure, which
+    /// may still have touched the index) and `repo-changed` is emitted; refusals before
+    /// git runs emit nothing.
     pub async fn run_plan(
         &self,
         id: &str,
@@ -448,20 +586,29 @@ impl Sessions {
         cli: &GitCli,
     ) -> Result<ExecResult, AppError> {
         let session = self.get(id)?;
-        let (plan, fingerprint) = session
+        let TakenPlan {
+            plan,
+            created_at,
+            fingerprint,
+        } = session
             .plans
             .take(plan_id, session.now())
-            .ok_or(AppError::PlanExpired)?;
+            .ok_or_else(AppError::plan_expired)?;
         let cli = runner_for(&plan, cli);
         self.with_write_lock(id, move || async move {
             #[cfg(test)]
             session.hooks.on_run(cli.timeout()).await;
+            // Waiting for the lock may have outlived the plan.
+            if expired(created_at, session.now()) {
+                return Err(AppError::plan_expired());
+            }
             // Never run in a session whose last re-open failed (e.g. `.git` deleted, or
             // only an enclosing repository found); `execute` also confines git to the root.
             let repo = session.repo()?;
-            if let Fingerprint::Hunk { .. } = fingerprint {
-                let stored = plan.clone();
-                blocking(move || verify_hunk(&repo, &fingerprint, &stored)).await?;
+            let stored = plan.clone();
+            match tokio::task::spawn_blocking(move || verify(&repo, &fingerprint, &stored)).await {
+                Ok(checked) => checked?,
+                Err(e) => return Err(AppError::Internal(format!("background task failed: {e}"))),
             }
             let result = ops::execute(&cli, &session.root, Some(id), &plan).await;
             let scope = InvalidateScope {
@@ -598,6 +745,16 @@ mod tests {
         fn cached_diff(&self) -> String {
             self.t.git(&["diff", "--cached"])
         }
+
+        /// Sets `file`'s mtime `secs_ago` seconds in the past (a stat-only change).
+        fn set_mtime(&self, file: &str, secs_ago: u64) {
+            let f = std::fs::File::options()
+                .write(true)
+                .open(self.t.path().join(file))
+                .unwrap();
+            f.set_modified(std::time::SystemTime::now() - Duration::from_secs(secs_ago))
+                .unwrap();
+        }
     }
 
     fn kind<T: std::fmt::Debug>(r: Result<T, AppError>) -> ggit_core::error::ErrorKind {
@@ -625,7 +782,7 @@ mod tests {
             a.len() == 32 && a.chars().all(|c| c.is_ascii_hexdigit()),
             "{a}"
         );
-        assert_eq!(r.take(&a, now).map(|(p, _)| p), Some(plan));
+        assert_eq!(r.take(&a, now).map(|t| t.plan), Some(plan));
         assert!(r.take(&a, now).is_none());
         assert!(r.take("nope", now).is_none());
         // `b` expires after five minutes and is purged by the next touch.
@@ -1054,6 +1211,9 @@ mod tests {
     #[tokio::test]
     async fn index_refresh_is_skipped_while_writing_and_throttled() {
         let f = fixture().await;
+        // A settled index (no racily clean entries), so a refresh has nothing to do.
+        f.set_mtime("a.txt", 3600);
+        f.t.git(&["update-index", "-q", "--refresh"]);
         let session = f.session();
         let write = session.write_lock.lock().await;
         assert_eq!(
@@ -1072,26 +1232,152 @@ mod tests {
         drop(write);
         assert!(f.log.with("update-index").is_empty());
 
+        // Nothing to refresh: git runs, the index file stays, nothing is invalidated.
+        let events = f.rec.changed().len();
         assert_eq!(
             session.refresh_index_if_due(&f.cli).await,
-            IndexRefresh::Ran
+            IndexRefresh::Unchanged
         );
         assert_eq!(
             f.log.with("update-index"),
             [["update-index", "-q", "--refresh"].map(String::from)]
         );
-        let last = f.rec.changed().last().cloned().unwrap();
-        assert!(last.worktree && !last.refs);
+        assert_eq!(f.rec.changed().len(), events);
         assert_eq!(
             session.refresh_index_if_due(&f.cli).await,
             IndexRefresh::Throttled
         );
+        // Due again, with a stat-only change to fix: the index changes and is invalidated.
         *session.hooks.clock_offset.lock().unwrap() = INDEX_REFRESH_INTERVAL;
+        f.set_mtime("a.txt", 7200);
         assert_eq!(
             session.refresh_index_if_due(&f.cli).await,
             IndexRefresh::Ran
         );
+        let last = f.rec.changed().last().cloned().unwrap();
+        assert!(last.worktree && !last.refs);
         assert_eq!(f.log.with("update-index").len(), 2);
+        let timeouts = session.hooks.refresh_timeouts.lock().unwrap().clone();
+        assert_eq!(timeouts, [INDEX_REFRESH_TIMEOUT, INDEX_REFRESH_TIMEOUT]);
+    }
+
+    #[test]
+    fn index_refresh_backs_off_while_stat_changes_persist() {
+        let t0 = Instant::now();
+        let secs = Duration::from_secs;
+        let mut b = RefreshBackoff::default();
+        assert!(b.try_start(t0));
+        assert!(!b.try_start(t0 + secs(29)));
+        // A refresh succeeded but status still needs one: 60 s, then 120 s, ...
+        b.succeeded();
+        b.observed(true);
+        assert!(!b.try_start(t0 + secs(30)));
+        assert!(b.try_start(t0 + secs(60)));
+        let mut at = t0 + secs(60);
+        for want in [120, 240, 480, 600, 600] {
+            b.succeeded();
+            b.observed(true);
+            assert!(!b.try_start(at + secs(want - 1)), "{want}");
+            at += secs(want);
+            assert!(b.try_start(at), "{want}");
+        }
+        // Statuses without a refresh in between do not grow the interval.
+        b.observed(true);
+        b.observed(true);
+        assert!(!b.try_start(at + secs(599)));
+        // A status without stat-only changes resets it.
+        b.observed(false);
+        assert!(b.try_start(at + secs(30)));
+    }
+
+    #[test]
+    fn registry_keeps_at_most_64_plans_evicting_the_oldest() {
+        let r = PlanRegistry::default();
+        let now = Instant::now();
+        let plan = ops::plan_commit("m", false).unwrap();
+        let ids: Vec<String> = (0..MAX_PLANS + 2)
+            .map(|_| r.insert(plan.clone(), Fingerprint::None, now))
+            .collect();
+        assert_eq!(r.len(), MAX_PLANS);
+        assert!(r.take(&ids[0], now).is_none());
+        assert!(r.take(&ids[1], now).is_none());
+        assert!(r.take(&ids[2], now).is_some());
+        assert!(r.take(&ids[MAX_PLANS + 1], now).is_some());
+    }
+
+    #[tokio::test]
+    async fn path_plan_refuses_to_run_after_its_files_changed() {
+        let f = fixture().await;
+        f.write("u.txt", "untracked\n");
+        let plan = f.plan(PathOp::Discard, &["u.txt"]).await.unwrap();
+        assert_eq!(plan.commands[0].args[1], "clean");
+        // The untracked file became a directory: `git clean` must not touch it.
+        std::fs::remove_file(f.t.path().join("u.txt")).unwrap();
+        std::fs::create_dir(f.t.path().join("u.txt")).unwrap();
+        f.write("u.txt/keep", "precious\n");
+        let events = f.rec.changed().len();
+        let err = f.run(&plan).await.unwrap_err();
+        assert_eq!(err.kind(), K::PlanExpired);
+        assert!(
+            err.to_string().contains("changed since the preview"),
+            "{err}"
+        );
+        assert!(f.t.path().join("u.txt/keep").exists());
+        assert!(f.log.with("clean").is_empty());
+        // Refused before git ran: no repo-changed.
+        assert_eq!(f.rec.changed().len(), events);
+
+        // A staged file that is no longer unstaged-changed: the stage plan is stale too.
+        f.write("a.txt", "changed\n");
+        let stage = f.plan(PathOp::Stage, &["a.txt"]).await.unwrap();
+        f.t.git(&["add", "a.txt"]);
+        assert_eq!(kind(f.run(&stage).await), K::PlanExpired);
+        // An unchanged plan still runs.
+        f.write("a.txt", "again\n");
+        let stage = f.plan(PathOp::Stage, &["a.txt"]).await.unwrap();
+        f.run(&stage).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn plan_age_is_checked_again_once_the_lock_is_held() {
+        let f = Arc::new(fixture().await);
+        f.write("a.txt", "changed\n");
+        let plan = f.plan(PathOp::Stage, &["a.txt"]).await.unwrap();
+        let (reached, resume) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        *f.session().hooks.run_pause.lock().unwrap() = Some((reached.clone(), resume.clone()));
+        let run = {
+            let f = f.clone();
+            tokio::spawn(async move { f.run(&plan).await })
+        };
+        // Taken while fresh; it expires while the run holds (or waits for) the lock.
+        reached.notified().await;
+        *f.session().hooks.clock_offset.lock().unwrap() = PLAN_TTL;
+        resume.notify_one();
+        assert_eq!(kind(run.await.unwrap()), K::PlanExpired);
+        assert!(f.log.with("add").is_empty());
+    }
+
+    #[test]
+    fn hunk_lines_that_differ_from_the_shown_hunk_are_refused() {
+        let t = TestRepo::new();
+        t.commit("f.txt", TWENTY, "first");
+        std::fs::write(t.path().join("f.txt"), two_hunks()).unwrap();
+        let repo = ggit_core::repo::open(t.path()).unwrap();
+        let diff = worktree_diff(&repo, "f.txt", DiffSide::Unstaged).unwrap();
+        let plan = ops::plan_stage_hunk(&repo, "f.txt", DiffSide::Unstaged, 0).unwrap();
+        assert!(ensure_shown("f.txt", &diff.hunks[0], &plan).is_ok());
+        let mut shown = diff.hunks[0].clone();
+        let changed = shown
+            .lines
+            .iter_mut()
+            .find(|l| l.kind == LineKind::Add)
+            .unwrap();
+        changed.text.push_str(" (edited)");
+        let err = ensure_shown("f.txt", &shown, &plan).unwrap_err();
+        assert_eq!(err.kind(), K::HunkUnavailable);
+        assert!(err.to_string().contains("lines differ"), "{err}");
+        // The other hunk's lines never match hunk 0's patch.
+        assert!(ensure_shown("f.txt", &diff.hunks[1], &plan).is_err());
     }
 
     #[tokio::test]

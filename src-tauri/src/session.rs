@@ -14,7 +14,7 @@
 //! [`Sessions::attach`], which also turns on one filesystem watcher per session.
 
 use crate::events::{RepoChanged, RepoWatchFailed, SessionEvents};
-use crate::ops::PlanRegistry;
+use crate::ops::{PlanRegistry, RefreshBackoff};
 use crate::watcher::{self, RepoWatcher, WatchTargets};
 use ggit_core::diff::{self, CommitDetail, FileDiff};
 use ggit_core::error::{serialize_error, ErrorKind, GitError};
@@ -54,8 +54,9 @@ pub enum AppError {
     NotOpen(String),
     /// A blocking task panicked or was cancelled.
     Internal(String),
-    /// `run_plan` with a plan id that is unknown, already used or expired.
-    PlanExpired,
+    /// `run_plan` with a plan id that is unknown, already used or expired, or whose files
+    /// changed since the preview; the message says which.
+    PlanExpired(String),
     /// A write needs git and none is usable.
     GitUnavailable,
     /// A failed write whose git output `ops::classify_error` recognized.
@@ -66,13 +67,18 @@ pub enum AppError {
 }
 
 impl AppError {
+    /// The plan id is unknown, already used or expired.
+    pub fn plan_expired() -> Self {
+        AppError::PlanExpired("this operation expired or already ran; review it again".into())
+    }
+
     pub fn kind(&self) -> ErrorKind {
         match self {
             AppError::Repo(e) => e.kind(),
             AppError::Git(e) => e.kind(),
             AppError::NotOpen(_) => ErrorKind::NotOpen,
             AppError::Internal(_) => ErrorKind::Internal,
-            AppError::PlanExpired => ErrorKind::PlanExpired,
+            AppError::PlanExpired(_) => ErrorKind::PlanExpired,
             AppError::GitUnavailable => ErrorKind::GitUnavailable,
             AppError::Op { kind, .. } => *kind,
         }
@@ -98,9 +104,7 @@ impl std::fmt::Display for AppError {
             AppError::Git(e) => e.to_string(),
             AppError::NotOpen(id) => format!("repository is not open: {id}"),
             AppError::Internal(msg) => msg.clone(),
-            AppError::PlanExpired => {
-                "this operation expired or already ran; review it again".to_string()
-            }
+            AppError::PlanExpired(msg) => msg.clone(),
             AppError::GitUnavailable => "git is not available".to_string(),
             AppError::Op { message, .. } => message.clone(),
         };
@@ -273,8 +277,8 @@ pub struct RepoSession {
     pub(crate) write_lock: tokio::sync::Mutex<()>,
     /// Plans issued to the UI and not yet run.
     pub(crate) plans: PlanRegistry,
-    /// When the last `git update-index --refresh` started.
-    pub(crate) last_index_refresh: Mutex<Option<Instant>>,
+    /// Throttle and backoff of the background `git update-index --refresh`.
+    pub(crate) index_refresh: Mutex<RefreshBackoff>,
     events: Arc<dyn SessionEvents>,
     /// Dropped on close, which stops it.
     watcher: Mutex<Option<RepoWatcher>>,
@@ -301,7 +305,7 @@ impl RepoSession {
             graph: tokio::sync::Mutex::new(None),
             write_lock: tokio::sync::Mutex::new(()),
             plans: PlanRegistry::default(),
-            last_index_refresh: Mutex::new(None),
+            index_refresh: Mutex::new(RefreshBackoff::default()),
             events,
             watcher: Mutex::new(None),
             watch_failed: AtomicBool::new(false),
@@ -579,6 +583,8 @@ pub(crate) struct TestHooks {
     pause: Mutex<Option<Pause>>,
     /// Added to [`RepoSession::now`].
     pub(crate) clock_offset: Mutex<std::time::Duration>,
+    /// Timeout of the git runner each index refresh ran with, in order.
+    pub(crate) refresh_timeouts: Mutex<Vec<std::time::Duration>>,
     /// Timeout of the git runner each `run_plan` executed with, in order.
     pub(crate) run_timeouts: Mutex<Vec<std::time::Duration>>,
     /// Like `pause`, for the next `run_plan` once it holds the write lock.
@@ -1338,7 +1344,7 @@ mod tests {
     #[test]
     fn write_errors_serialize_with_their_kinds() {
         let kind = |e: AppError| serde_json::to_value(e).unwrap()["kind"].clone();
-        assert_eq!(kind(AppError::PlanExpired), "planExpired");
+        assert_eq!(kind(AppError::plan_expired()), "planExpired");
         assert_eq!(kind(AppError::GitUnavailable), "gitUnavailable");
         let v = serde_json::to_value(AppError::Op {
             kind: ErrorKind::NothingToCommit,
