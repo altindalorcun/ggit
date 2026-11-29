@@ -12,7 +12,7 @@ use ts_rs::TS;
 /// Canonical absolute path of the working tree root (git dir for bare repos).
 pub type RepoId = String;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum RepoError {
     #[error("not a git repository: {0}")]
     NotARepository(String),

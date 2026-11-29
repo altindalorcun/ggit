@@ -1,12 +1,13 @@
 //! Repository commands: thin wrappers over [`crate::session::Sessions`].
 
-use crate::events::{emit_repo_changed, RepoChanged};
+use crate::events::RepoChanged;
 use crate::session::{AppError, CommitRow, GraphPage, InvalidateScope};
 use crate::state::AppState;
 use ggit_core::diff::{CommitDetail, FileDiff};
 use ggit_core::repo::{RefsSnapshot, RepoId, RepoSummary};
-use tauri::{AppHandle, State};
+use tauri::State;
 
+/// Opens (or reuses) a session; a new one starts watching the repository.
 #[tauri::command]
 pub async fn open_repository(
     state: State<'_, AppState>,
@@ -15,6 +16,7 @@ pub async fn open_repository(
     state.sessions.open(path).await
 }
 
+/// Closes the session and stops its watcher.
 #[tauri::command]
 pub async fn close_repository(state: State<'_, AppState>, id: RepoId) -> Result<(), AppError> {
     state.sessions.close(&id);
@@ -68,11 +70,8 @@ pub async fn find_commit_row(
 /// emits `repo-changed`. Resolves to the same `RepoChanged` payload.
 #[tauri::command]
 pub async fn refresh_repository(
-    app: AppHandle,
     state: State<'_, AppState>,
     id: RepoId,
 ) -> Result<RepoChanged, AppError> {
-    let changed = state.sessions.invalidate(&id, InvalidateScope::ALL).await?;
-    emit_repo_changed(&app, &changed);
-    Ok(changed)
+    state.sessions.invalidate(&id, InvalidateScope::ALL).await
 }

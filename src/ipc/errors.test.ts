@@ -24,6 +24,8 @@ describe("toIpcError", () => {
       "notOpen",
       "internal",
       "timeout",
+      "planExpired",
+      "gitUnavailable",
     ] as const;
     for (const kind of kinds) {
       expect(toIpcError({ kind, message: "m" })).toEqual({ kind, message: "m" });

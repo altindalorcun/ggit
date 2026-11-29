@@ -33,6 +33,8 @@ const ERROR_KINDS: Record<ErrorKind, true> = {
   timeout: true,
   notOpen: true,
   internal: true,
+  planExpired: true,
+  gitUnavailable: true,
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {

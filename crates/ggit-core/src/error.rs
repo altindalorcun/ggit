@@ -45,6 +45,12 @@ pub enum ErrorKind {
     // App shell
     NotOpen,
     Internal,
+    /// `run_plan` got a plan id the backend never issued, already ran, or issued more
+    /// than five minutes ago; build the plan again.
+    PlanExpired,
+    /// A write needs git, but no usable git executable was found (or the probe is still
+    /// running after a short wait).
+    GitUnavailable,
 }
 
 /// Serializes an error as the IPC shape `{ kind, message }`.

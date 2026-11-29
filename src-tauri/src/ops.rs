@@ -1,0 +1,1020 @@
+//! Working-copy reads and plan-based writes of open sessions. Plain Rust (no Tauri
+//! types).
+//!
+//! Security boundary: the UI never sends git arguments. A `plan_*` call validates its
+//! input, builds an [`OpPlan`] in the backend and stores it under a random id; the UI
+//! only sees a preview ([`OpPlanView`]) and can run a stored plan once, within
+//! [`PLAN_TTL`], by id ([`Sessions::run_plan`]).
+
+use crate::session::{blocking, AppError, InvalidateScope, RepoSession, Sessions};
+use ggit_core::cli::{GitCli, GitInvocation};
+use ggit_core::diff::{worktree_diff, DiffSide, FileDiff, Hunk, LineKind};
+use ggit_core::error::GitError;
+use ggit_core::ops::{self, classify_error, CommandView, OpKind, OpPlan, RiskyConsequence};
+use ggit_core::repo::{Repo, RepoError};
+use ggit_core::status::{self, WorkingStatus};
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+use ts_rs::TS;
+
+/// How long an issued plan stays runnable.
+pub const PLAN_TTL: Duration = Duration::from_secs(5 * 60);
+/// Git timeout of a commit plan: hooks can be slow.
+pub const COMMIT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// Least time between two `git update-index --refresh` runs of one session.
+pub const INDEX_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+
+/// What the Command Preview (and the Risky Action dialog) shows before a write.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OpPlanView {
+    /// Pass to `run_plan`; valid once, for five minutes.
+    pub plan_id: String,
+    pub commands: Vec<CommandView>,
+    pub risky: Option<RiskyConsequence>,
+}
+
+/// Result of a successful `run_plan`.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExecResult {
+    /// Session generation after the write's invalidation (also sent as `repo-changed`).
+    #[ts(type = "number")]
+    pub generation: u64,
+}
+
+/// A whole-file index or working-tree operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathOp {
+    Stage,
+    Unstage,
+    Discard,
+}
+
+/// A single-hunk operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HunkOp {
+    /// Stage a hunk of the `Unstaged` or `Untracked` diff.
+    Stage(DiffSide),
+    /// Unstage a hunk of the `Staged` diff.
+    Unstage,
+    /// Discard a hunk of the `Unstaged` diff.
+    Discard,
+}
+
+impl HunkOp {
+    fn side(self) -> DiffSide {
+        match self {
+            HunkOp::Stage(side) => side,
+            HunkOp::Unstage => DiffSide::Staged,
+            HunkOp::Discard => DiffSide::Unstaged,
+        }
+    }
+}
+
+/// What `run_plan` re-checks before executing a stored plan.
+#[derive(Clone, Debug)]
+enum Fingerprint {
+    None,
+    /// The hunk patch is rebuilt from the current files and must equal the stored one
+    /// byte for byte.
+    Hunk {
+        op: HunkOp,
+        path: String,
+        index: usize,
+    },
+}
+
+struct StoredPlan {
+    plan: OpPlan,
+    created_at: Instant,
+    fingerprint: Fingerprint,
+}
+
+/// Plans issued by one session, each runnable once within [`PLAN_TTL`]. Expired entries
+/// are dropped whenever the registry is touched.
+#[derive(Default)]
+pub(crate) struct PlanRegistry {
+    map: Mutex<HashMap<String, StoredPlan>>,
+}
+
+impl PlanRegistry {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, StoredPlan>> {
+        self.map.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn purge(map: &mut HashMap<String, StoredPlan>, now: Instant) {
+        map.retain(|_, p| now.saturating_duration_since(p.created_at) < PLAN_TTL);
+    }
+
+    /// Stores `plan` and returns its new id: 128 random bits as 32 hex digits.
+    fn insert(&self, plan: OpPlan, fingerprint: Fingerprint, now: Instant) -> String {
+        let id = format!("{:032x}", uuid::Uuid::new_v4().as_u128());
+        let mut map = self.lock();
+        Self::purge(&mut map, now);
+        map.insert(
+            id.clone(),
+            StoredPlan {
+                plan,
+                created_at: now,
+                fingerprint,
+            },
+        );
+        id
+    }
+
+    /// Removes and returns the plan `id` unless it is unknown or expired.
+    fn take(&self, id: &str, now: Instant) -> Option<(OpPlan, Fingerprint)> {
+        let mut map = self.lock();
+        Self::purge(&mut map, now);
+        map.remove(id).map(|p| (p.plan, p.fingerprint))
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.lock().len()
+    }
+}
+
+/// Outcome of [`RepoSession::refresh_index_if_due`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexRefresh {
+    /// A write holds the lock; skipped.
+    Busy,
+    /// The last refresh started less than [`INDEX_REFRESH_INTERVAL`] ago; skipped.
+    Throttled,
+    /// git refreshed the index; the worktree was invalidated.
+    Ran,
+    /// git could not run or refused; nothing invalidated.
+    Failed,
+}
+
+/// The runner a plan executes with: commits get [`COMMIT_TIMEOUT`].
+fn runner_for(plan: &OpPlan, cli: &GitCli) -> GitCli {
+    match plan.kind {
+        OpKind::Commit => cli.clone().with_timeout(COMMIT_TIMEOUT),
+        OpKind::Paths | OpKind::Apply => cli.clone(),
+    }
+}
+
+/// A failed execution as the UI sees it: a recognized git failure keeps its kind.
+fn exec_error(kind: OpKind, e: GitError) -> AppError {
+    if let GitError::Failed { stderr, .. } = &e {
+        if let Some(kind) = classify_error(kind, stderr) {
+            return AppError::Op {
+                kind,
+                message: e.to_string(),
+            };
+        }
+    }
+    AppError::Git(e)
+}
+
+/// Checks that each path has a change `op` acts on in the current status, so a plan
+/// never silently does nothing:
+/// - stage: unstaged or untracked;
+/// - unstage: staged (a staged rename also by its old path);
+/// - discard: unstaged or untracked (a staged new file with working-tree edits is
+///   unstaged too).
+fn check_in_status(st: &WorkingStatus, op: PathOp, paths: &[String]) -> Result<(), RepoError> {
+    let allowed: HashSet<&str> = match op {
+        PathOp::Stage | PathOp::Discard => st
+            .unstaged
+            .iter()
+            .chain(&st.untracked)
+            .map(|e| e.path.as_str())
+            .collect(),
+        PathOp::Unstage => st
+            .staged
+            .iter()
+            .flat_map(|e| std::iter::once(e.path.as_str()).chain(e.old_path.as_deref()))
+            .collect(),
+    };
+    let what = match op {
+        PathOp::Stage => "no changes to stage",
+        PathOp::Unstage => "no staged changes",
+        PathOp::Discard => "no working-tree changes to discard",
+    };
+    match paths.iter().find(|p| !allowed.contains(p.as_str())) {
+        Some(p) => Err(RepoError::InvalidPath(format!(
+            "{p:?} has {what}; refresh and try again"
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn build_path_plan(repo: &Repo, op: PathOp, paths: &[String]) -> Result<OpPlan, RepoError> {
+    let plan = match op {
+        PathOp::Stage => ops::plan_stage(repo, paths)?,
+        PathOp::Unstage => ops::plan_unstage(repo, paths)?,
+        PathOp::Discard => ops::plan_discard(repo, paths)?,
+    };
+    check_in_status(&status::status(repo)?, op, paths)?;
+    Ok(plan)
+}
+
+fn build_hunk_plan(repo: &Repo, op: HunkOp, path: &str, index: usize) -> Result<OpPlan, RepoError> {
+    match op {
+        HunkOp::Stage(side) => ops::plan_stage_hunk(repo, path, side, index),
+        HunkOp::Unstage => ops::plan_unstage_hunk(repo, path, index),
+        HunkOp::Discard => ops::plan_discard_hunk(repo, path, index),
+    }
+}
+
+fn file_changed(path: &str, why: &str) -> RepoError {
+    RepoError::HunkUnavailable(format!(
+        "{path}: the file changed ({why}); refresh and try again"
+    ))
+}
+
+/// A hunk's lines as the diff view shows them: kind and text without the line end.
+fn shown_lines(hunk: &Hunk) -> Vec<(LineKind, String)> {
+    hunk.lines
+        .iter()
+        .map(|l| (l.kind, l.text.clone()))
+        .collect()
+}
+
+/// The lines of a single-hunk patch, in [`shown_lines`]' form.
+fn patch_lines(patch: &[u8]) -> Vec<(LineKind, String)> {
+    let mut lines = patch.split(|&b| b == b'\n');
+    // Skip the file header, through the hunk header.
+    for line in lines.by_ref() {
+        if line.starts_with(b"@@ ") {
+            break;
+        }
+    }
+    lines
+        .filter_map(|line| {
+            let (kind, text) = match line.split_first()? {
+                (b' ', rest) => (LineKind::Context, rest),
+                (b'-', rest) => (LineKind::Del, rest),
+                (b'+', rest) => (LineKind::Add, rest),
+                // `\ No newline at end of file`
+                _ => return None,
+            };
+            let text = text.strip_suffix(b"\r").unwrap_or(text);
+            Some((kind, String::from_utf8_lossy(text).into_owned()))
+        })
+        .collect()
+}
+
+fn patch_of(plan: &OpPlan) -> &[u8] {
+    plan.invocations
+        .first()
+        .and_then(|i| i.stdin.as_deref())
+        .unwrap_or_default()
+}
+
+/// Builds the hunk plan only if hunk `index` of the current diff is still the one the
+/// UI showed: its header must equal `expected_header` and its lines must be exactly the
+/// patch's lines.
+fn build_checked_hunk_plan(
+    repo: &Repo,
+    op: HunkOp,
+    path: &str,
+    index: usize,
+    expected_header: &str,
+) -> Result<OpPlan, RepoError> {
+    let diff = worktree_diff(repo, path, op.side())?;
+    let shown = match diff.hunks.get(index) {
+        Some(h) if h.header == expected_header => h,
+        Some(_) => return Err(file_changed(path, "the hunk moved")),
+        None => return Err(file_changed(path, "the hunk is gone")),
+    };
+    let plan = build_hunk_plan(repo, op, path, index)?;
+    if patch_lines(patch_of(&plan)) != shown_lines(shown) {
+        return Err(file_changed(path, "the hunk's lines differ"));
+    }
+    Ok(plan)
+}
+
+/// Rebuilds a stored hunk plan from the current files; it must be byte-identical.
+fn verify_hunk(repo: &Repo, fingerprint: &Fingerprint, stored: &OpPlan) -> Result<(), RepoError> {
+    let Fingerprint::Hunk { op, path, index } = fingerprint else {
+        return Ok(());
+    };
+    match build_hunk_plan(repo, *op, path, *index) {
+        Ok(rebuilt) if rebuilt.invocations == stored.invocations => Ok(()),
+        Ok(_) => Err(file_changed(path, "the hunk is different now")),
+        Err(e) => Err(file_changed(path, &e.to_string())),
+    }
+}
+
+impl RepoSession {
+    fn issue(&self, plan: OpPlan, fingerprint: Fingerprint) -> OpPlanView {
+        let commands = plan.view();
+        let risky = plan.risky.clone();
+        let plan_id = self.plans.insert(plan, fingerprint, self.now());
+        OpPlanView {
+            plan_id,
+            commands,
+            risky,
+        }
+    }
+
+    /// Best-effort `git update-index -q --refresh` (so stat-only changes stop costing
+    /// every status a content check), at most once per [`INDEX_REFRESH_INTERVAL`] and
+    /// never while a write runs. Success invalidates the worktree; errors stay silent.
+    pub(crate) async fn refresh_index_if_due(self: &Arc<Self>, cli: &GitCli) -> IndexRefresh {
+        let Ok(_write) = self.write_lock.try_lock() else {
+            return IndexRefresh::Busy;
+        };
+        {
+            let now = self.now();
+            let mut last = self
+                .last_index_refresh
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if last.is_some_and(|t| now.saturating_duration_since(t) < INDEX_REFRESH_INTERVAL) {
+                return IndexRefresh::Throttled;
+            }
+            *last = Some(now);
+        }
+        // `-q` must come first: `--refresh` runs as soon as it is parsed.
+        let inv = GitInvocation {
+            args: ["update-index", "-q", "--refresh"]
+                .map(String::from)
+                .to_vec(),
+            stdin: None,
+        };
+        match cli.run_invocation(&self.root, &inv, Some(&self.id())).await {
+            // Exit 1 only reports files that really changed; the index was still refreshed.
+            Ok(out) if out.exit_code == 0 || out.exit_code == 1 => {
+                let scope = InvalidateScope {
+                    worktree: true,
+                    ..InvalidateScope::default()
+                };
+                match self.invalidate(scope).await {
+                    Ok(_) => IndexRefresh::Ran,
+                    Err(_) => IndexRefresh::Failed,
+                }
+            }
+            _ => IndexRefresh::Failed,
+        }
+    }
+}
+
+impl Sessions {
+    /// Working-tree status. When gix saw stat-only changes and `cli` is given, a
+    /// throttled index refresh starts in the background; this never waits for it.
+    pub async fn status(
+        &self,
+        id: &str,
+        cli: Option<Arc<GitCli>>,
+    ) -> Result<WorkingStatus, AppError> {
+        let session = self.get(id)?;
+        let repo = session.repo()?;
+        let st = blocking(move || status::status(&repo)).await?;
+        if st.needs_index_refresh {
+            if let Some(cli) = cli {
+                tokio::spawn(async move { session.refresh_index_if_due(&cli).await });
+            }
+        }
+        Ok(st)
+    }
+
+    pub async fn worktree_diff(
+        &self,
+        id: &str,
+        path: String,
+        side: DiffSide,
+    ) -> Result<FileDiff, AppError> {
+        let repo = self.get(id)?.repo()?;
+        blocking(move || worktree_diff(&repo, &path, side)).await
+    }
+
+    /// Plans staging, unstaging or discarding whole files. Every path must have a change
+    /// of the right kind in the current status (`invalidPath` otherwise).
+    pub async fn plan_paths(
+        &self,
+        id: &str,
+        op: PathOp,
+        paths: Vec<String>,
+    ) -> Result<OpPlanView, AppError> {
+        let session = self.get(id)?;
+        let repo = session.repo()?;
+        let plan = blocking(move || build_path_plan(&repo, op, &paths)).await?;
+        Ok(session.issue(plan, Fingerprint::None))
+    }
+
+    /// Plans one hunk operation. `expected_header` is the `Hunk.header` the UI showed;
+    /// when hunk `index` of the current diff is no longer that hunk the plan is refused
+    /// (`hunkUnavailable`), and `run_plan` refuses it too if the file changes before it
+    /// runs.
+    pub async fn plan_hunk(
+        &self,
+        id: &str,
+        op: HunkOp,
+        path: String,
+        index: usize,
+        expected_header: String,
+    ) -> Result<OpPlanView, AppError> {
+        let session = self.get(id)?;
+        let repo = session.repo()?;
+        let p = path.clone();
+        let plan =
+            blocking(move || build_checked_hunk_plan(&repo, op, &p, index, &expected_header))
+                .await?;
+        Ok(session.issue(plan, Fingerprint::Hunk { op, path, index }))
+    }
+
+    pub async fn plan_commit(
+        &self,
+        id: &str,
+        message: String,
+        amend: bool,
+    ) -> Result<OpPlanView, AppError> {
+        let session = self.get(id)?;
+        let plan = ops::plan_commit(&message, amend)?;
+        Ok(session.issue(plan, Fingerprint::None))
+    }
+
+    /// Runs a plan this session issued, once: unknown, used or expired ids fail with
+    /// `planExpired`. Holds the write lock throughout; a hunk plan is first re-checked
+    /// against the current files. Afterwards refs and worktree are invalidated (only the
+    /// worktree after a failure, which may still have touched the index) and
+    /// `repo-changed` is emitted.
+    pub async fn run_plan(
+        &self,
+        id: &str,
+        plan_id: &str,
+        cli: &GitCli,
+    ) -> Result<ExecResult, AppError> {
+        let session = self.get(id)?;
+        let (plan, fingerprint) = session
+            .plans
+            .take(plan_id, session.now())
+            .ok_or(AppError::PlanExpired)?;
+        let cli = runner_for(&plan, cli);
+        self.with_write_lock(id, move || async move {
+            #[cfg(test)]
+            session.hooks.on_run(cli.timeout()).await;
+            if let Fingerprint::Hunk { .. } = fingerprint {
+                let repo = session.repo()?;
+                let stored = plan.clone();
+                blocking(move || verify_hunk(&repo, &fingerprint, &stored)).await?;
+            }
+            let result = ops::execute(&cli, &session.root, Some(id), &plan).await;
+            let scope = InvalidateScope {
+                refs: result.is_ok(),
+                worktree: true,
+                config: false,
+            };
+            let changed = session.invalidate(scope).await;
+            match (result, changed) {
+                (Err(e), _) => Err(exec_error(plan.kind, e)),
+                (Ok(_), Err(e)) => Err(e),
+                (Ok(_), Ok(changed)) => Ok(ExecResult {
+                    generation: changed.generation,
+                }),
+            }
+        })
+        .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::testing::{eventually, Recorder};
+    use ggit_core::cli::{CommandLogEntry, CommandSink, DEFAULT_TIMEOUT};
+    use ggit_core::testing::TestRepo;
+    use tokio::sync::Notify;
+
+    /// Records the arguments of every git invocation.
+    #[derive(Default)]
+    struct LogSink(Mutex<Vec<Vec<String>>>);
+
+    impl CommandSink for LogSink {
+        fn record(&self, entry: CommandLogEntry) {
+            self.0.lock().unwrap().push(entry.args);
+        }
+    }
+
+    impl LogSink {
+        /// Logged invocations whose arguments contain `word`.
+        fn with(&self, word: &str) -> Vec<Vec<String>> {
+            let log = self.0.lock().unwrap();
+            log.iter()
+                .filter(|a| a.iter().any(|x| x == word))
+                .cloned()
+                .collect()
+        }
+    }
+
+    struct Fixture {
+        t: TestRepo,
+        s: Arc<Sessions>,
+        id: String,
+        rec: Arc<Recorder>,
+        cli: Arc<GitCli>,
+        log: Arc<LogSink>,
+    }
+
+    const TWENTY: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n";
+
+    /// A repository with `a.txt` (20 lines) committed, configured so the app's git
+    /// (which reads the user's global config) commits without prompts, hooks or signing.
+    async fn fixture() -> Fixture {
+        let t = TestRepo::new();
+        t.commit("a.txt", TWENTY, "first");
+        for (k, v) in [
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
+            ("core.hooksPath", ".git/hooks"),
+            ("core.autocrlf", "false"),
+        ] {
+            t.git(&["config", k, v]);
+        }
+        let s = Arc::new(Sessions::new());
+        let rec = Arc::new(Recorder::default());
+        s.attach(rec.clone(), false);
+        let id = s
+            .open(t.path().to_string_lossy().into_owned())
+            .await
+            .unwrap()
+            .id;
+        let log = Arc::new(LogSink::default());
+        let cli = Arc::new(GitCli::discover(log.clone()).unwrap());
+        Fixture {
+            t,
+            s,
+            id,
+            rec,
+            cli,
+            log,
+        }
+    }
+
+    impl Fixture {
+        fn write(&self, file: &str, content: &str) {
+            std::fs::write(self.t.path().join(file), content).unwrap();
+        }
+
+        fn session(&self) -> Arc<RepoSession> {
+            self.s.get(&self.id).unwrap()
+        }
+
+        async fn run(&self, plan: &OpPlanView) -> Result<ExecResult, AppError> {
+            self.s.run_plan(&self.id, &plan.plan_id, &self.cli).await
+        }
+
+        async fn plan(&self, op: PathOp, paths: &[&str]) -> Result<OpPlanView, AppError> {
+            let paths = paths.iter().map(|p| p.to_string()).collect();
+            self.s.plan_paths(&self.id, op, paths).await
+        }
+
+        async fn header(&self, path: &str, side: DiffSide, index: usize) -> String {
+            let diff = self
+                .s
+                .worktree_diff(&self.id, path.into(), side)
+                .await
+                .unwrap();
+            diff.hunks[index].header.clone()
+        }
+
+        async fn plan_hunk(
+            &self,
+            op: HunkOp,
+            path: &str,
+            index: usize,
+            header: String,
+        ) -> Result<OpPlanView, AppError> {
+            self.s
+                .plan_hunk(&self.id, op, path.into(), index, header)
+                .await
+        }
+
+        fn cached_diff(&self) -> String {
+            self.t.git(&["diff", "--cached"])
+        }
+    }
+
+    fn kind<T: std::fmt::Debug>(r: Result<T, AppError>) -> ggit_core::error::ErrorKind {
+        r.unwrap_err().kind()
+    }
+
+    use ggit_core::error::ErrorKind as K;
+
+    /// Lines 2 and 18 changed: two hunks.
+    fn two_hunks() -> String {
+        TWENTY
+            .replace("\n2\n", "\ntwo\n")
+            .replace("\n18\n", "\neighteen\n")
+    }
+
+    #[test]
+    fn registry_ids_are_random_hex_and_single_use() {
+        let r = PlanRegistry::default();
+        let now = Instant::now();
+        let plan = ops::plan_commit("m", false).unwrap();
+        let a = r.insert(plan.clone(), Fingerprint::None, now);
+        let b = r.insert(plan.clone(), Fingerprint::None, now);
+        assert_ne!(a, b);
+        assert!(
+            a.len() == 32 && a.chars().all(|c| c.is_ascii_hexdigit()),
+            "{a}"
+        );
+        assert_eq!(r.take(&a, now).map(|(p, _)| p), Some(plan));
+        assert!(r.take(&a, now).is_none());
+        assert!(r.take("nope", now).is_none());
+        // `b` expires after five minutes and is purged by the next touch.
+        assert!(r.take(&b, now + PLAN_TTL).is_none());
+        assert_eq!(r.len(), 0);
+    }
+
+    #[test]
+    fn registry_purges_expired_plans_lazily() {
+        let r = PlanRegistry::default();
+        let now = Instant::now();
+        let plan = ops::plan_commit("m", false).unwrap();
+        let old = r.insert(plan.clone(), Fingerprint::None, now);
+        let later = now + PLAN_TTL - Duration::from_secs(1);
+        let fresh = r.insert(plan.clone(), Fingerprint::None, later);
+        assert_eq!(r.len(), 2);
+        r.insert(plan, Fingerprint::None, now + PLAN_TTL);
+        assert_eq!(r.len(), 2);
+        assert!(r.take(&old, now + PLAN_TTL).is_none());
+        assert!(r.take(&fresh, now + PLAN_TTL).is_some());
+    }
+
+    #[tokio::test]
+    async fn stage_plan_previews_then_runs_once() {
+        let f = fixture().await;
+        f.write("a.txt", "changed\n");
+        let plan = f.plan(PathOp::Stage, &["a.txt"]).await.unwrap();
+        assert_eq!(
+            plan.commands,
+            [CommandView {
+                args: ["--literal-pathspecs", "add", "--", "a.txt"]
+                    .map(String::from)
+                    .to_vec(),
+                stdin_preview: None,
+            }]
+        );
+        assert_eq!(plan.risky, None);
+        // Planning ran nothing.
+        assert!(f.log.0.lock().unwrap().is_empty());
+
+        let before = f.rec.changed().len();
+        let done = f.run(&plan).await.unwrap();
+        assert_eq!(f.t.git(&["diff", "--cached", "--name-only"]), "a.txt");
+        let changed = f.rec.changed();
+        assert_eq!(changed.len(), before + 1);
+        let last = changed.last().unwrap();
+        assert!(last.refs && last.worktree && !last.config);
+        assert_eq!(last.generation, done.generation);
+
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
+        assert_eq!(f.log.with("add").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn unknown_or_expired_plan_ids_are_plan_expired() {
+        let f = fixture().await;
+        assert_eq!(
+            kind(
+                f.s.run_plan(&f.id, "0123456789abcdef0123456789abcdef", &f.cli)
+                    .await
+            ),
+            K::PlanExpired
+        );
+        f.write("a.txt", "changed\n");
+        let plan = f.plan(PathOp::Stage, &["a.txt"]).await.unwrap();
+        *f.session().hooks.clock_offset.lock().unwrap() = PLAN_TTL;
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
+        assert!(f.log.0.lock().unwrap().is_empty());
+        // A plan id is only valid for the session that issued it.
+        let other = fixture().await;
+        other.write("a.txt", "changed\n");
+        let plan = other.plan(PathOp::Stage, &["a.txt"]).await.unwrap();
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_run_plans_serialize() {
+        let f = Arc::new(fixture().await);
+        f.write("a.txt", "changed\n");
+        f.write("b.txt", "new\n");
+        let pa = f.plan(PathOp::Stage, &["a.txt"]).await.unwrap();
+        let pb = f.plan(PathOp::Stage, &["b.txt"]).await.unwrap();
+        let (reached, resume) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        *f.session().hooks.run_pause.lock().unwrap() = Some((reached.clone(), resume.clone()));
+
+        let a = {
+            let f = f.clone();
+            tokio::spawn(async move { f.run(&pa).await })
+        };
+        reached.notified().await;
+        let b = {
+            let f = f.clone();
+            tokio::spawn(async move { f.run(&pb).await })
+        };
+        // `a` holds the write lock (paused before running git); `b` must wait.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!b.is_finished());
+        assert!(f.log.0.lock().unwrap().is_empty());
+        resume.notify_one();
+        a.await.unwrap().unwrap();
+        b.await.unwrap().unwrap();
+        let adds: Vec<String> = f.log.with("add").iter().map(|a| a[3].clone()).collect();
+        assert_eq!(adds, ["a.txt", "b.txt"]);
+    }
+
+    #[tokio::test]
+    async fn paths_must_have_a_matching_change_in_status() {
+        let f = fixture().await;
+        // Clean tracked file: nothing to stage, unstage or discard.
+        assert_eq!(
+            kind(f.plan(PathOp::Stage, &["a.txt"]).await),
+            K::InvalidPath
+        );
+        assert_eq!(
+            kind(f.plan(PathOp::Unstage, &["a.txt"]).await),
+            K::InvalidPath
+        );
+        assert_eq!(
+            kind(f.plan(PathOp::Discard, &["a.txt"]).await),
+            K::InvalidPath
+        );
+        // Unstaged only: cannot be unstaged.
+        f.write("a.txt", "changed\n");
+        assert_eq!(
+            kind(f.plan(PathOp::Unstage, &["a.txt"]).await),
+            K::InvalidPath
+        );
+        // One bad path fails the whole plan.
+        assert_eq!(
+            kind(f.plan(PathOp::Stage, &["a.txt", "missing.txt"]).await),
+            K::InvalidPath
+        );
+        // Staged new file without working-tree edits: nothing to discard.
+        f.write("b.txt", "new\n");
+        f.t.git(&["add", "b.txt"]);
+        assert_eq!(
+            kind(f.plan(PathOp::Discard, &["b.txt"]).await),
+            K::InvalidPath
+        );
+        assert!(f.plan(PathOp::Unstage, &["b.txt"]).await.is_ok());
+        // ... but with edits it has working-tree changes to discard.
+        f.write("b.txt", "edited\n");
+        let plan = f.plan(PathOp::Discard, &["b.txt"]).await.unwrap();
+        assert_eq!(
+            plan.risky,
+            Some(RiskyConsequence::DiscardChanges {
+                revert: vec!["b.txt".into()],
+                delete: vec![],
+            })
+        );
+        // Untracked: stage and discard, not unstage.
+        f.write("u.txt", "u\n");
+        assert!(f.plan(PathOp::Stage, &["u.txt"]).await.is_ok());
+        assert!(f.plan(PathOp::Discard, &["u.txt"]).await.is_ok());
+        assert_eq!(
+            kind(f.plan(PathOp::Unstage, &["u.txt"]).await),
+            K::InvalidPath
+        );
+        assert!(f.log.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stage_hunk_applies_only_that_hunk() {
+        let f = fixture().await;
+        f.write("a.txt", &two_hunks());
+        let header = f.header("a.txt", DiffSide::Unstaged, 0).await;
+        let plan = f
+            .plan_hunk(HunkOp::Stage(DiffSide::Unstaged), "a.txt", 0, header)
+            .await
+            .unwrap();
+        assert_eq!(
+            plan.commands[0].args,
+            ["apply", "--cached", "--whitespace=nowarn", "-"].map(String::from)
+        );
+        assert!(plan.commands[0]
+            .stdin_preview
+            .as_deref()
+            .unwrap()
+            .contains("+two"));
+        f.run(&plan).await.unwrap();
+        let cached = f.cached_diff();
+        assert!(
+            cached.contains("+two") && !cached.contains("+eighteen"),
+            "{cached}"
+        );
+    }
+
+    #[tokio::test]
+    async fn hunk_plan_refuses_a_header_the_ui_did_not_see() {
+        let f = fixture().await;
+        f.write("a.txt", &two_hunks());
+        let header = f.header("a.txt", DiffSide::Unstaged, 0).await;
+        let stage = HunkOp::Stage(DiffSide::Unstaged);
+        // The UI's diff is stale: hunk 1 now has hunk 0's header, or the hunk is gone.
+        assert_eq!(
+            kind(f.plan_hunk(stage, "a.txt", 1, header.clone()).await),
+            K::HunkUnavailable
+        );
+        assert_eq!(
+            kind(f.plan_hunk(stage, "a.txt", 2, header.clone()).await),
+            K::HunkUnavailable
+        );
+        assert_eq!(
+            kind(
+                f.plan_hunk(HunkOp::Discard, "a.txt", 0, "@@ -1 +1 @@".into())
+                    .await
+            ),
+            K::HunkUnavailable
+        );
+        assert!(f.plan_hunk(stage, "a.txt", 0, header).await.is_ok());
+        assert_eq!(f.session().plans.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn hunk_plan_refuses_to_run_after_the_file_changed() {
+        let f = fixture().await;
+        f.write("a.txt", &two_hunks());
+        let stage = HunkOp::Stage(DiffSide::Unstaged);
+        let header = f.header("a.txt", DiffSide::Unstaged, 0).await;
+        let plan = f.plan_hunk(stage, "a.txt", 0, header).await.unwrap();
+        // Edit inside hunk 0 (a context line) between plan and run.
+        f.write("a.txt", &two_hunks().replace("\n3\n", "\nthree\n"));
+        assert_eq!(kind(f.run(&plan).await), K::HunkUnavailable);
+        assert_eq!(f.cached_diff(), "");
+        assert!(f.log.with("apply").is_empty());
+
+        // An edit elsewhere in the file leaves hunk 0's patch as it was: it runs.
+        f.write("a.txt", &two_hunks());
+        let discard_header = f.header("a.txt", DiffSide::Unstaged, 0).await;
+        let plan = f
+            .plan_hunk(HunkOp::Discard, "a.txt", 0, discard_header)
+            .await
+            .unwrap();
+        assert_eq!(
+            plan.risky,
+            Some(RiskyConsequence::DiscardHunk {
+                path: "a.txt".into(),
+                lines: 2
+            })
+        );
+        f.write(
+            "a.txt",
+            &two_hunks().replace("\neighteen\n", "\nEIGHTEEN\n"),
+        );
+        f.run(&plan).await.unwrap();
+        let on_disk = std::fs::read_to_string(f.t.path().join("a.txt")).unwrap();
+        assert_eq!(on_disk, TWENTY.replace("\n18\n", "\nEIGHTEEN\n"));
+    }
+
+    #[tokio::test]
+    async fn unstage_hunk_reverses_a_staged_hunk() {
+        let f = fixture().await;
+        f.write("a.txt", &two_hunks());
+        f.t.git(&["add", "a.txt"]);
+        let header = f.header("a.txt", DiffSide::Staged, 1).await;
+        let plan = f
+            .plan_hunk(HunkOp::Unstage, "a.txt", 1, header)
+            .await
+            .unwrap();
+        f.run(&plan).await.unwrap();
+        let cached = f.cached_diff();
+        assert!(
+            cached.contains("+two") && !cached.contains("+eighteen"),
+            "{cached}"
+        );
+    }
+
+    #[test]
+    fn patch_lines_match_shown_lines() {
+        let old = b"a\r\nb\r\nc";
+        let new = b"a\r\nB\r\nc\xff";
+        let t = TestRepo::new();
+        t.commit("f.txt", "", "empty");
+        std::fs::write(t.path().join("f.txt"), old).unwrap();
+        t.git(&["add", "f.txt"]);
+        std::fs::write(t.path().join("f.txt"), new).unwrap();
+        let repo = ggit_core::repo::open(t.path()).unwrap();
+        let diff = worktree_diff(&repo, "f.txt", DiffSide::Unstaged).unwrap();
+        let plan = ops::plan_stage_hunk(&repo, "f.txt", DiffSide::Unstaged, 0).unwrap();
+        let lines = patch_lines(patch_of(&plan));
+        assert_eq!(lines, shown_lines(&diff.hunks[0]));
+        assert_eq!(lines.len(), 5);
+        assert!(build_checked_hunk_plan(
+            &repo,
+            HunkOp::Stage(DiffSide::Unstaged),
+            "f.txt",
+            0,
+            &diff.hunks[0].header
+        )
+        .is_ok());
+    }
+
+    #[tokio::test]
+    async fn commit_runs_with_the_long_timeout() {
+        let f = fixture().await;
+        f.write("a.txt", "changed\n");
+        f.t.git(&["add", "a.txt"]);
+        let head = f.t.git(&["rev-parse", "HEAD"]);
+        let plan =
+            f.s.plan_commit(&f.id, "second".into(), false)
+                .await
+                .unwrap();
+        assert_eq!(plan.commands[0].stdin_preview.as_deref(), Some("second"));
+        f.run(&plan).await.unwrap();
+        assert_ne!(f.t.git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(f.t.git(&["log", "-1", "--format=%s"]), "second");
+        assert!(f.rec.changed().last().unwrap().refs);
+
+        f.write("a.txt", "again\n");
+        let stage = f.plan(PathOp::Stage, &["a.txt"]).await.unwrap();
+        f.run(&stage).await.unwrap();
+        let timeouts = f.session().hooks.run_timeouts.lock().unwrap().clone();
+        assert_eq!(timeouts, [COMMIT_TIMEOUT, DEFAULT_TIMEOUT]);
+        assert_eq!(f.cli.timeout(), DEFAULT_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn failed_run_classifies_and_still_invalidates_the_worktree() {
+        let f = fixture().await;
+        let plan =
+            f.s.plan_commit(&f.id, "nothing".into(), false)
+                .await
+                .unwrap();
+        let before = f.rec.changed().len();
+        assert_eq!(kind(f.run(&plan).await), K::NothingToCommit);
+        let changed = f.rec.changed();
+        assert_eq!(changed.len(), before + 1);
+        let last = changed.last().unwrap();
+        assert!(last.worktree && !last.refs && !last.config);
+    }
+
+    #[tokio::test]
+    async fn index_refresh_is_skipped_while_writing_and_throttled() {
+        let f = fixture().await;
+        let session = f.session();
+        let write = session.write_lock.lock().await;
+        assert_eq!(
+            session.refresh_index_if_due(&f.cli).await,
+            IndexRefresh::Busy
+        );
+        // Status never waits for the refresh, even while a write holds the lock.
+        let st = tokio::time::timeout(
+            Duration::from_secs(5),
+            f.s.status(&f.id, Some(f.cli.clone())),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(st.is_clean);
+        drop(write);
+        assert!(f.log.with("update-index").is_empty());
+
+        assert_eq!(
+            session.refresh_index_if_due(&f.cli).await,
+            IndexRefresh::Ran
+        );
+        assert_eq!(
+            f.log.with("update-index"),
+            [["update-index", "-q", "--refresh"].map(String::from)]
+        );
+        let last = f.rec.changed().last().cloned().unwrap();
+        assert!(last.worktree && !last.refs);
+        assert_eq!(
+            session.refresh_index_if_due(&f.cli).await,
+            IndexRefresh::Throttled
+        );
+        *session.hooks.clock_offset.lock().unwrap() = INDEX_REFRESH_INTERVAL;
+        assert_eq!(
+            session.refresh_index_if_due(&f.cli).await,
+            IndexRefresh::Ran
+        );
+        assert_eq!(f.log.with("update-index").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn status_with_stat_only_changes_refreshes_the_index_in_the_background() {
+        let f = fixture().await;
+        // Same content, different mtime: a stat-only change.
+        let file = std::fs::File::options()
+            .write(true)
+            .open(f.t.path().join("a.txt"))
+            .unwrap();
+        let past = std::time::SystemTime::now() - Duration::from_secs(3600);
+        file.set_modified(past).unwrap();
+        drop(file);
+        let st = f.s.status(&f.id, Some(f.cli.clone())).await.unwrap();
+        assert!(st.needs_index_refresh && st.is_clean, "{st:?}");
+        eventually("the background index refresh", || {
+            f.rec.changed().iter().any(|c| c.worktree)
+        })
+        .await;
+        let st = f.s.status(&f.id, None).await.unwrap();
+        assert!(!st.needs_index_refresh, "{st:?}");
+        assert_eq!(f.log.with("update-index").len(), 1);
+    }
+}

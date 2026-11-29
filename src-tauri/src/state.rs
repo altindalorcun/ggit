@@ -1,5 +1,5 @@
 use crate::events::COMMAND_LOG_EVENT;
-use crate::session::Sessions;
+use crate::session::{AppError, Sessions};
 use ggit_core::cli::{env, CommandLogEntry, CommandSink, GitCli, GitVersion};
 use std::ffi::OsString;
 use std::sync::{Arc, OnceLock};
@@ -29,7 +29,6 @@ impl CommandSink for TauriSink {
 /// which git counts as available.
 #[derive(Clone)]
 pub struct ReadyGit {
-    #[allow(dead_code)] // consumed by write commands in later phases
     pub cli: Arc<GitCli>,
     pub version: GitVersion,
 }
@@ -90,7 +89,6 @@ impl AppState {
     }
 
     /// The ready git, or `None` while probing / when git is unusable.
-    #[allow(dead_code)] // consumed by write commands in later phases
     pub fn git(&self) -> Option<ReadyGit> {
         match &*self.git.borrow() {
             GitStatusState::Ready(g) => Some(g.clone()),
@@ -112,8 +110,23 @@ impl AppState {
         }
     }
 
+    /// Git for a write: the ready git; while a probe runs, waits for it up to `wait`.
+    /// Anything else is `gitUnavailable`.
+    pub async fn git_for_write(&self, wait: Duration) -> Result<Arc<GitCli>, AppError> {
+        let state = self.git.borrow().clone();
+        match state {
+            GitStatusState::Ready(g) => Ok(g.cli),
+            GitStatusState::Missing => Err(AppError::GitUnavailable),
+            GitStatusState::Probing => {
+                match tokio::time::timeout(wait, self.wait_git_ready()).await {
+                    Ok(Some(g)) => Ok(g.cli),
+                    _ => Err(AppError::GitUnavailable),
+                }
+            }
+        }
+    }
+
     /// Resolves once no probe is running; `Some` when git is ready.
-    #[allow(dead_code)] // consumed by write commands in later phases
     pub async fn wait_git_ready(&self) -> Option<ReadyGit> {
         let mut rx = self.git.subscribe();
         let state = rx
@@ -191,6 +204,47 @@ mod tests {
         assert_eq!(state.git_status(), GitStatus::Ready);
         assert_eq!(state.git_version().unwrap().raw, "git version 2.40.1");
         assert!(state.wait_git_ready().await.is_some());
+    }
+
+    #[tokio::test]
+    async fn writes_need_a_ready_git() {
+        let kind = |r: Result<Arc<GitCli>, AppError>| r.err().map(|e| e.kind());
+        let wait = Duration::from_millis(50);
+        let empty = tempfile::tempdir().unwrap();
+        let path = Arc::new(Mutex::new(empty.path().as_os_str().to_owned()));
+        let state = state_with_path(path.clone());
+        // Still probing (no probe ever finishes here): waits, then gives up.
+        assert_eq!(
+            kind(state.git_for_write(wait).await),
+            Some(ggit_core::error::ErrorKind::GitUnavailable)
+        );
+        state.probe_git(Arc::new(NullSink)).await;
+        assert_eq!(
+            kind(state.git_for_write(wait).await),
+            Some(ggit_core::error::ErrorKind::GitUnavailable)
+        );
+
+        let with_git = tempfile::tempdir().unwrap();
+        let fake = with_git.path().join("git");
+        std::fs::write(&fake, "#!/bin/sh\necho 'git version 2.40.1'\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        *path.lock().unwrap() = with_git.path().as_os_str().to_owned();
+        state.probe_git(Arc::new(NullSink)).await;
+        assert_eq!(kind(state.git_for_write(wait).await), None);
+    }
+
+    #[tokio::test]
+    async fn a_write_waits_for_a_running_probe() {
+        let with_git = tempfile::tempdir().unwrap();
+        let fake = with_git.path().join("git");
+        std::fs::write(&fake, "#!/bin/sh\necho 'git version 2.40.1'\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = Arc::new(Mutex::new(with_git.path().as_os_str().to_owned()));
+        let state = Arc::new(state_with_path(path));
+        let prober = state.clone();
+        let probe = tokio::spawn(async move { prober.probe_git(Arc::new(NullSink)).await });
+        assert!(state.git_for_write(Duration::from_secs(5)).await.is_ok());
+        probe.await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

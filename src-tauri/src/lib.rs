@@ -1,7 +1,9 @@
 mod commands;
 mod events;
+mod ops;
 mod session;
 mod state;
+mod watcher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -11,6 +13,8 @@ pub fn run() {
         .setup(|app| {
             use tauri::Manager;
             app.manage(state::AppState::new());
+            let events = std::sync::Arc::new(events::TauriEvents::new(app.handle().clone()));
+            app.state::<state::AppState>().sessions.attach(events, true);
             // Probe git off the setup path so the window appears immediately.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -30,6 +34,16 @@ pub fn run() {
             commands::repo::get_file_diff,
             commands::repo::find_commit_row,
             commands::repo::refresh_repository,
+            commands::ops::get_status,
+            commands::ops::get_worktree_diff,
+            commands::ops::plan_stage,
+            commands::ops::plan_unstage,
+            commands::ops::plan_discard,
+            commands::ops::plan_stage_hunk,
+            commands::ops::plan_unstage_hunk,
+            commands::ops::plan_discard_hunk,
+            commands::ops::plan_commit,
+            commands::ops::run_plan,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

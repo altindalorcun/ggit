@@ -12,6 +12,10 @@ pub const COMMAND_LOG_EVENT: &str = "command-log";
 /// A repository session was invalidated (`RepoChanged`).
 pub const REPO_CHANGED_EVENT: &str = "repo-changed";
 
+/// A repository's filesystem watcher stopped working, or its folder disappeared
+/// (`RepoWatchFailed`). Sent at most once per session.
+pub const REPO_WATCH_FAILED_EVENT: &str = "repo-watch-failed";
+
 /// Payload of `repo-changed`, emitted after every `Sessions::invalidate`.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
@@ -32,8 +36,86 @@ pub struct RepoChanged {
     pub config: bool,
 }
 
-/// Tells the UI a repository changed. A closed window must not fail the caller, so a
-/// failed emit is dropped.
-pub fn emit_repo_changed(app: &AppHandle, changed: &RepoChanged) {
-    let _ = app.emit(REPO_CHANGED_EVENT, changed);
+/// Payload of `repo-watch-failed`: the UI no longer gets automatic updates for this
+/// repository (manual refresh still works) and should say so.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RepoWatchFailed {
+    pub repo_id: RepoId,
+    pub message: String,
+}
+
+/// Where sessions send their events. Plain Rust, so sessions stay testable without a
+/// Tauri runtime; [`TauriEvents`] forwards to the UI.
+pub trait SessionEvents: Send + Sync {
+    fn repo_changed(&self, changed: &RepoChanged);
+    fn repo_watch_failed(&self, failed: &RepoWatchFailed);
+}
+
+/// Emits session events to every window. A closed window must not fail the caller, so
+/// a failed emit is dropped.
+pub struct TauriEvents {
+    app: AppHandle,
+}
+
+impl TauriEvents {
+    pub fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+impl SessionEvents for TauriEvents {
+    fn repo_changed(&self, changed: &RepoChanged) {
+        let _ = self.app.emit(REPO_CHANGED_EVENT, changed);
+    }
+
+    fn repo_watch_failed(&self, failed: &RepoWatchFailed) {
+        let _ = self.app.emit(REPO_WATCH_FAILED_EVENT, failed);
+    }
+}
+
+/// Test doubles shared by the session and ops tests.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    /// Records every event a session sends.
+    #[derive(Default)]
+    pub(crate) struct Recorder {
+        pub changed: Mutex<Vec<RepoChanged>>,
+        pub failed: Mutex<Vec<RepoWatchFailed>>,
+    }
+
+    impl Recorder {
+        pub fn changed(&self) -> Vec<RepoChanged> {
+            self.changed.lock().unwrap().clone()
+        }
+
+        pub fn failed(&self) -> Vec<RepoWatchFailed> {
+            self.failed.lock().unwrap().clone()
+        }
+    }
+
+    impl SessionEvents for Recorder {
+        fn repo_changed(&self, changed: &RepoChanged) {
+            self.changed.lock().unwrap().push(changed.clone());
+        }
+
+        fn repo_watch_failed(&self, failed: &RepoWatchFailed) {
+            self.failed.lock().unwrap().push(failed.clone());
+        }
+    }
+
+    /// Polls `cond` every 20 ms for up to 5 s (generous: watcher latency plus the
+    /// 150 ms debounce); panics with `what` if it never holds.
+    pub(crate) async fn eventually(what: &str, cond: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !cond() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
 }

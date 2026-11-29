@@ -84,6 +84,7 @@ pub(crate) fn locale_overrides(lc_all: Option<&OsStr>) -> LocaleEnv {
     env
 }
 
+#[derive(Clone)]
 pub struct GitCli {
     git: PathBuf,
     /// `PATH` given to children (so hooks and credential helpers resolve); `None` inherits.
@@ -124,6 +125,11 @@ impl GitCli {
     pub fn with_timeout(mut self, timeout: Duration) -> GitCli {
         self.timeout = timeout;
         self
+    }
+
+    /// Wall-clock limit applied to each invocation.
+    pub fn timeout(&self) -> Duration {
+        self.timeout
     }
 
     pub async fn version(&self) -> Result<GitVersion, GitError> {

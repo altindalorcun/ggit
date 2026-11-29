@@ -9,18 +9,25 @@
 //! Both counters draw from one process-global sequence, so every value is unique
 //! across sessions and a closed-then-reopened repository never reuses one. They are
 //! monotonic per session: consumers compare with `<`, never `≠`.
+//!
+//! Every invalidation emits `repo-changed` through the [`SessionEvents`] sink given to
+//! [`Sessions::attach`], which also turns on one filesystem watcher per session.
 
-use crate::events::RepoChanged;
+use crate::events::{RepoChanged, RepoWatchFailed, SessionEvents};
+use crate::ops::PlanRegistry;
+use crate::watcher::{self, RepoWatcher, WatchTargets};
 use ggit_core::diff::{self, CommitDetail, FileDiff};
 use ggit_core::error::{serialize_error, ErrorKind, GitError};
 use ggit_core::graph::{self, CommitInfo, GraphLayout, GraphRow};
 use ggit_core::repo::{self, RefsSnapshot, Repo, RepoError, RepoId, RepoSummary};
 use serde::{Serialize, Serializer};
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+use std::time::Instant;
 use ts_rs::TS;
 
 /// Largest page `get_graph_page` returns.
@@ -47,6 +54,15 @@ pub enum AppError {
     NotOpen(String),
     /// A blocking task panicked or was cancelled.
     Internal(String),
+    /// `run_plan` with a plan id that is unknown, already used or expired.
+    PlanExpired,
+    /// A write needs git and none is usable.
+    GitUnavailable,
+    /// A failed write whose git output `ops::classify_error` recognized.
+    Op {
+        kind: ErrorKind,
+        message: String,
+    },
 }
 
 impl AppError {
@@ -56,6 +72,9 @@ impl AppError {
             AppError::Git(e) => e.kind(),
             AppError::NotOpen(_) => ErrorKind::NotOpen,
             AppError::Internal(_) => ErrorKind::Internal,
+            AppError::PlanExpired => ErrorKind::PlanExpired,
+            AppError::GitUnavailable => ErrorKind::GitUnavailable,
+            AppError::Op { kind, .. } => *kind,
         }
     }
 }
@@ -72,15 +91,26 @@ impl From<GitError> for AppError {
     }
 }
 
-impl Serialize for AppError {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+impl std::fmt::Display for AppError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let message = match self {
             AppError::Repo(e) => e.to_string(),
             AppError::Git(e) => e.to_string(),
             AppError::NotOpen(id) => format!("repository is not open: {id}"),
             AppError::Internal(msg) => msg.clone(),
+            AppError::PlanExpired => {
+                "this operation expired or already ran; review it again".to_string()
+            }
+            AppError::GitUnavailable => "git is not available".to_string(),
+            AppError::Op { message, .. } => message.clone(),
         };
-        serialize_error(serializer, self.kind(), &message)
+        f.write_str(&message)
+    }
+}
+
+impl Serialize for AppError {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serialize_error(serializer, self.kind(), &self.to_string())
     }
 }
 
@@ -222,8 +252,8 @@ impl InvalidateScope {
 }
 
 pub struct RepoSession {
-    /// Canonical root the session was opened at; re-opened from here.
-    root: PathBuf,
+    /// Canonical root the session was opened at; re-opened from here. Writes run here.
+    pub(crate) root: PathBuf,
     /// Advanced by every invalidation (from [`NEXT_GENERATION`]).
     generation: AtomicU64,
     /// Advanced only by invalidations that change the graph's inputs (refs or config).
@@ -234,16 +264,28 @@ pub struct RepoSession {
     invalidation: Mutex<()>,
     /// Swapped (never mutated) on re-open; in-flight readers keep their old `Arc`.
     repo: RwLock<Arc<Repo>>,
+    /// Why the last re-open failed (e.g. `.git` was deleted); reads fail with it until a
+    /// re-open succeeds.
+    broken: Mutex<Option<RepoError>>,
     /// Builds run under this async mutex, so concurrent requests share one build.
     graph: tokio::sync::Mutex<Option<Arc<CachedGraph>>>,
     /// Held for the whole of every write to this repository.
-    write_lock: tokio::sync::Mutex<()>,
+    pub(crate) write_lock: tokio::sync::Mutex<()>,
+    /// Plans issued to the UI and not yet run.
+    pub(crate) plans: PlanRegistry,
+    /// When the last `git update-index --refresh` started.
+    pub(crate) last_index_refresh: Mutex<Option<Instant>>,
+    events: Arc<dyn SessionEvents>,
+    /// Dropped on close, which stops it.
+    watcher: Mutex<Option<RepoWatcher>>,
+    /// `repo-watch-failed` was emitted (it is sent at most once).
+    watch_failed: AtomicBool,
     #[cfg(test)]
-    hooks: TestHooks,
+    pub(crate) hooks: TestHooks,
 }
 
 impl RepoSession {
-    fn new(repo: Repo) -> Self {
+    fn new(repo: Repo, events: Arc<dyn SessionEvents>) -> Self {
         let seed = next_generation();
         Self {
             root: PathBuf::from(repo.id()),
@@ -251,19 +293,47 @@ impl RepoSession {
             graph_generation: AtomicU64::new(seed),
             invalidation: Mutex::new(()),
             repo: RwLock::new(Arc::new(repo)),
+            broken: Mutex::new(None),
             graph: tokio::sync::Mutex::new(None),
             write_lock: tokio::sync::Mutex::new(()),
+            plans: PlanRegistry::default(),
+            last_index_refresh: Mutex::new(None),
+            events,
+            watcher: Mutex::new(None),
+            watch_failed: AtomicBool::new(false),
             #[cfg(test)]
             hooks: TestHooks::default(),
         }
     }
 
-    /// Snapshot of the current gix handle.
-    fn repo(&self) -> Arc<Repo> {
-        self.repo
-            .read()
+    /// The repository id (its canonical root).
+    pub(crate) fn id(&self) -> RepoId {
+        self.root.to_string_lossy().into_owned()
+    }
+
+    /// Snapshot of the current gix handle, or the error of the last failed re-open.
+    pub(crate) fn repo(&self) -> Result<Arc<Repo>, AppError> {
+        if let Some(e) = self
+            .broken
+            .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+        {
+            return Err(AppError::Repo(e));
+        }
+        Ok(self
+            .repo
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+
+    /// The session's clock (tests move it forward).
+    pub(crate) fn now(&self) -> Instant {
+        let now = Instant::now();
+        #[cfg(test)]
+        let now = now + *self.hooks.clock_offset.lock().unwrap();
+        now
     }
 
     fn invalidation_guard(&self) -> MutexGuard<'_, ()> {
@@ -291,14 +361,24 @@ impl RepoSession {
     }
 
     /// Blocking: re-opens the gix handle (picks up new config, remotes, packed refs),
-    /// swaps it in and marks the graph stale.
-    fn reopen(&self) -> Result<Generations, RepoError> {
+    /// swaps it in and marks the graph stale. When the repository no longer opens at its
+    /// root (`.git` deleted, the folder gone), both generations still advance and reads
+    /// fail with the returned error until a later re-open succeeds.
+    fn reopen(&self) -> (Generations, Option<RepoError>) {
         let _guard = self.invalidation_guard();
-        let fresh = Arc::new(repo::open(&self.root)?);
-        // Swapped before the bump, so a builder that sees the new graph generation also
-        // snapshots the new handle.
-        *self.repo.write().unwrap_or_else(PoisonError::into_inner) = fresh;
-        Ok(self.bump(true))
+        let error = match repo::open(&self.root) {
+            // Discovery walks upward; finding an enclosing repository is a failure too.
+            Ok(fresh) if Path::new(&fresh.id()) == self.root => {
+                // Swapped before the bump, so a builder that sees the new graph generation
+                // also snapshots the new handle.
+                *self.repo.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(fresh);
+                None
+            }
+            Ok(_) => Some(RepoError::NotARepository(self.id())),
+            Err(e) => Some(e),
+        };
+        *self.broken.lock().unwrap_or_else(PoisonError::into_inner) = error.clone();
+        (self.bump(true), error)
     }
 
     /// Runs on an async worker. It takes the std invalidation mutex, so while a
@@ -333,7 +413,7 @@ impl RepoSession {
                 return Ok(g.clone());
             }
             *slot = None;
-            let repo = self.repo();
+            let repo = self.repo()?;
             #[cfg(test)]
             self.hooks.builds.fetch_add(1, SeqCst);
             let built = Arc::new(blocking(move || CachedGraph::build(&repo, built_for)).await?);
@@ -352,6 +432,107 @@ impl RepoSession {
             retries += 1;
         }
     }
+
+    /// Resets what `scope` says changed, emits `repo-changed` and returns its payload.
+    /// Requests already in flight finish against the old handle; a graph they build is
+    /// not cached. When the root folder is gone, also reports a watch failure.
+    pub(crate) async fn invalidate(
+        self: &Arc<Self>,
+        scope: InvalidateScope,
+    ) -> Result<RepoChanged, AppError> {
+        let generations = if scope.refs || scope.config {
+            let s = self.clone();
+            let (generations, error) = blocking(move || Ok(s.reopen())).await?;
+            if let Some(e) = error {
+                eprintln!("ggit: re-opening {} failed: {e}", self.root.display());
+            }
+            self.release_stale_graph();
+            generations
+        } else {
+            self.bump_worktree()
+        };
+        let changed = RepoChanged {
+            repo_id: self.id(),
+            generation: generations.generation,
+            graph_generation: generations.graph_generation,
+            refs: scope.refs,
+            worktree: scope.worktree,
+            config: scope.config,
+        };
+        self.events.repo_changed(&changed);
+        if !self.root.is_dir() {
+            self.report_watch_failure(format!(
+                "the repository folder no longer exists: {}",
+                self.root.display()
+            ));
+        }
+        Ok(changed)
+    }
+
+    /// Logs a watcher problem and tells the UI once per session.
+    fn report_watch_failure(&self, message: String) {
+        eprintln!("ggit: watching {} failed: {message}", self.root.display());
+        if !self.watch_failed.swap(true, SeqCst) {
+            self.events.repo_watch_failed(&RepoWatchFailed {
+                repo_id: self.id(),
+                message,
+            });
+        }
+    }
+
+    /// Starts this session's watcher; a failure is reported, never returned. Each batch
+    /// invalidates on the current Tokio runtime.
+    async fn start_watching(self: &Arc<Self>) {
+        let targets = match self.repo() {
+            Ok(repo) => {
+                let g = repo.gix();
+                WatchTargets::new(self.root.clone(), g.git_dir(), g.common_dir())
+            }
+            Err(e) => return self.report_watch_failure(e.to_string()),
+        };
+        let runtime = tokio::runtime::Handle::current();
+        let on_change = {
+            let weak = Arc::downgrade(self);
+            move |scope| {
+                if let Some(session) = weak.upgrade() {
+                    runtime.spawn(async move {
+                        // Only a panicked blocking task fails here; the next event retries.
+                        let _ = session.invalidate(scope).await;
+                    });
+                }
+            }
+        };
+        let on_error = {
+            let weak = Arc::downgrade(self);
+            move |message: String| {
+                if let Some(session) = weak.upgrade() {
+                    session.report_watch_failure(message);
+                }
+            }
+        };
+        match blocking(move || Ok(watcher::start(targets, on_change, on_error))).await {
+            Ok(Ok(w)) => *self.watcher.lock().unwrap_or_else(PoisonError::into_inner) = Some(w),
+            Ok(Err(message)) => self.report_watch_failure(message),
+            Err(e) => self.report_watch_failure(e.to_string()),
+        }
+    }
+
+    fn stop_watching(&self) {
+        let watcher = self
+            .watcher
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(watcher);
+    }
+}
+
+/// Drops events (sessions built without [`Sessions::attach`], e.g. in tests).
+struct NoEvents;
+
+impl SessionEvents for NoEvents {
+    fn repo_changed(&self, _: &RepoChanged) {}
+    fn repo_watch_failed(&self, _: &RepoWatchFailed) {}
 }
 
 /// A session's two counters as of one invalidation.
@@ -361,18 +542,38 @@ struct Generations {
     graph_generation: u64,
 }
 
-/// Test-only instrumentation of graph builds.
+/// `(reached, resume)` pair of a test pause point.
+#[cfg(test)]
+pub(crate) type Pause = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
+
+/// Test-only instrumentation of graph builds and plan runs.
 #[cfg(test)]
 #[derive(Default)]
-struct TestHooks {
+pub(crate) struct TestHooks {
     builds: std::sync::atomic::AtomicUsize,
     /// `(reached, resume)`: the next build signals `reached` once it has finished and
     /// waits for `resume` before deciding whether to cache.
-    pause: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    pause: Mutex<Option<Pause>>,
+    /// Added to [`RepoSession::now`].
+    pub(crate) clock_offset: Mutex<std::time::Duration>,
+    /// Timeout of the git runner each `run_plan` executed with, in order.
+    pub(crate) run_timeouts: Mutex<Vec<std::time::Duration>>,
+    /// Like `pause`, for the next `run_plan` once it holds the write lock.
+    pub(crate) run_pause: Mutex<Option<Pause>>,
 }
 
 #[cfg(test)]
 impl TestHooks {
+    /// Called by `run_plan` once it holds the write lock.
+    pub(crate) async fn on_run(&self, timeout: std::time::Duration) {
+        self.run_timeouts.lock().unwrap().push(timeout);
+        let pause = self.run_pause.lock().unwrap().take();
+        if let Some((reached, resume)) = pause {
+            reached.notify_one();
+            resume.notified().await;
+        }
+    }
+
     async fn after_build(&self) {
         let pause = self.pause.lock().unwrap().take();
         if let Some((reached, resume)) = pause {
@@ -395,7 +596,7 @@ impl RepoSession {
 }
 
 /// Runs `f` on the blocking pool; a panic becomes `AppError::Internal`.
-async fn blocking<T, F>(f: F) -> Result<T, AppError>
+pub(crate) async fn blocking<T, F>(f: F) -> Result<T, AppError>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, RepoError> + Send + 'static,
@@ -409,6 +610,13 @@ where
 #[derive(Default)]
 pub struct Sessions {
     map: Mutex<HashMap<RepoId, Arc<RepoSession>>>,
+    runtime: OnceLock<SessionRuntime>,
+}
+
+/// Set once by [`Sessions::attach`].
+struct SessionRuntime {
+    events: Arc<dyn SessionEvents>,
+    watch: bool,
 }
 
 impl Sessions {
@@ -426,14 +634,21 @@ impl Sessions {
         self.map.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn get(&self, id: &str) -> Result<Arc<RepoSession>, AppError> {
+    pub(crate) fn get(&self, id: &str) -> Result<Arc<RepoSession>, AppError> {
         self.lock()
             .get(id)
             .cloned()
             .ok_or_else(|| AppError::NotOpen(id.to_string()))
     }
 
-    /// Opens (or reuses) the session for the repository containing `path`.
+    /// Sends every session's events to `events` from now on and, with `watch`, gives
+    /// each session opened after this call a filesystem watcher. The first call wins.
+    pub fn attach(&self, events: Arc<dyn SessionEvents>, watch: bool) {
+        let _ = self.runtime.set(SessionRuntime { events, watch });
+    }
+
+    /// Opens (or reuses) the session for the repository containing `path`. A new
+    /// session starts its watcher (when attached with `watch`) before this returns.
     pub async fn open(&self, path: String) -> Result<RepoSummary, AppError> {
         let (repo, summary) = blocking(move || {
             let repo = repo::open(&PathBuf::from(path))?;
@@ -441,47 +656,42 @@ impl Sessions {
             Ok((repo, summary))
         })
         .await?;
-        self.lock()
-            .entry(summary.id.clone())
-            .or_insert_with(|| Arc::new(RepoSession::new(repo)));
+        let (events, watch) = match self.runtime.get() {
+            Some(r) => (r.events.clone(), r.watch),
+            None => (Arc::new(NoEvents) as Arc<dyn SessionEvents>, false),
+        };
+        let created = match self.lock().entry(summary.id.clone()) {
+            Entry::Occupied(_) => None,
+            Entry::Vacant(v) => Some(v.insert(Arc::new(RepoSession::new(repo, events))).clone()),
+        };
+        if let Some(session) = created.filter(|_| watch) {
+            session.start_watching().await;
+        }
         Ok(summary)
     }
 
+    /// Forgets the session and stops its watcher.
     pub fn close(&self, id: &str) {
-        self.lock().remove(id);
+        let removed = self.lock().remove(id);
+        if let Some(session) = removed {
+            session.stop_watching();
+        }
     }
 
-    /// Resets what `scope` says changed and returns the `repo-changed` payload for the
-    /// caller to emit. Requests already in flight finish against the old handle; a
-    /// graph they build is not cached.
+    /// Resets what `scope` says changed, emits `repo-changed` and returns its payload.
+    /// Requests already in flight finish against the old handle; a graph they build is
+    /// not cached.
     pub async fn invalidate(
         &self,
         id: &str,
         scope: InvalidateScope,
     ) -> Result<RepoChanged, AppError> {
-        let session = self.get(id)?;
-        let generations = if scope.refs || scope.config {
-            let s = session.clone();
-            let generations = blocking(move || s.reopen()).await?;
-            session.release_stale_graph();
-            generations
-        } else {
-            session.bump_worktree()
-        };
-        Ok(RepoChanged {
-            repo_id: id.to_string(),
-            generation: generations.generation,
-            graph_generation: generations.graph_generation,
-            refs: scope.refs,
-            worktree: scope.worktree,
-            config: scope.config,
-        })
+        self.get(id)?.invalidate(scope).await
     }
 
     /// Runs `f` while holding the repository's write lock, so writes to one
     /// repository never overlap. Not reentrant: calling `with_write_lock` for the same
     /// repository inside `f` deadlocks.
-    #[allow(dead_code)] // used by write commands from Task 2.6
     pub async fn with_write_lock<T, F, Fut>(&self, id: &str, f: F) -> Result<T, AppError>
     where
         F: FnOnce() -> Fut,
@@ -493,7 +703,7 @@ impl Sessions {
     }
 
     pub async fn refs(&self, id: &str) -> Result<RefsSnapshot, AppError> {
-        let repo = self.get(id)?.repo();
+        let repo = self.get(id)?.repo()?;
         blocking(move || repo.refs()).await
     }
 
@@ -512,7 +722,7 @@ impl Sessions {
         id: &str,
         commit_id: String,
     ) -> Result<CommitDetail, AppError> {
-        let repo = self.get(id)?.repo();
+        let repo = self.get(id)?.repo()?;
         blocking(move || diff::commit_detail(&repo, &commit_id)).await
     }
 
@@ -522,7 +732,7 @@ impl Sessions {
         commit_id: String,
         path: String,
     ) -> Result<FileDiff, AppError> {
-        let repo = self.get(id)?.repo();
+        let repo = self.get(id)?.repo()?;
         blocking(move || diff::file_diff(&repo, &commit_id, &path)).await
     }
 
@@ -538,6 +748,7 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::events::testing::{eventually, Recorder};
     use ggit_core::repo::HeadState;
     use ggit_core::testing::TestRepo;
     use std::sync::atomic::Ordering;
@@ -957,11 +1168,135 @@ mod tests {
         ));
     }
 
+    fn recording_sessions(watch: bool) -> (Arc<Sessions>, Arc<Recorder>) {
+        let s = Arc::new(Sessions::new());
+        let rec = Arc::new(Recorder::default());
+        s.attach(rec.clone(), watch);
+        (s, rec)
+    }
+
+    #[tokio::test]
+    async fn invalidate_emits_repo_changed() {
+        let (t, _) = ten_commits();
+        let (s, rec) = recording_sessions(false);
+        let id = open(&s, &t).await;
+        let changed = s.invalidate(&id, worktree_scope()).await.unwrap();
+        assert_eq!(rec.changed(), [changed]);
+        assert!(rec.failed().is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_reopen_still_bumps_generations_and_reads_surface_the_error() {
+        let (t, _) = ten_commits();
+        let (s, rec) = recording_sessions(false);
+        let id = open(&s, &t).await;
+        let before = s.graph_page(&id, 0, 10).await.unwrap().graph_generation;
+
+        std::fs::remove_dir_all(t.path().join(".git")).unwrap();
+        let changed = s.invalidate(&id, refs_scope()).await.unwrap();
+        assert!(changed.generation > before);
+        assert!(changed.graph_generation > before);
+        assert_eq!(rec.changed(), [changed]);
+        // The stale graph is dropped, and reads fail with the re-open error.
+        assert!(s.get(&id).unwrap().graph.try_lock().unwrap().is_none());
+        let kind = |e: AppError| e.kind();
+        assert_eq!(
+            s.refs(&id).await.map_err(kind).unwrap_err(),
+            ErrorKind::NotARepository
+        );
+        assert_eq!(
+            s.graph_page(&id, 0, 10).await.map_err(kind).unwrap_err(),
+            ErrorKind::NotARepository
+        );
+        assert_eq!(builds(&s, &id), 1);
+        // The folder itself still exists: no watch failure.
+        assert!(rec.failed().is_empty());
+
+        // A repository back at the root heals the session on the next re-open.
+        t.git(&["init", "-q", "-b", "main"]);
+        let head = t.commit("g.txt", "g", "again");
+        s.invalidate(&id, config_scope()).await.unwrap();
+        let refs = s.refs(&id).await.unwrap();
+        assert_eq!(refs.local[0].target, head);
+    }
+
+    #[tokio::test]
+    async fn vanished_root_reports_watch_failure_once() {
+        let (t, _) = ten_commits();
+        let (s, rec) = recording_sessions(false);
+        let id = open(&s, &t).await;
+        std::fs::remove_dir_all(t.path()).unwrap();
+        let a = s.invalidate(&id, InvalidateScope::ALL).await.unwrap();
+        let b = s.invalidate(&id, worktree_scope()).await.unwrap();
+        assert_eq!(rec.changed(), [a, b]);
+        let failed = rec.failed();
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert_eq!(failed[0].repo_id, id);
+        assert!(failed[0].message.contains("no longer exists"), "{failed:?}");
+    }
+
+    #[tokio::test]
+    async fn open_starts_a_watcher_whose_batches_invalidate_and_close_stops_it() {
+        let (t, _) = ten_commits();
+        let (s, rec) = recording_sessions(true);
+        let id = open(&s, &t).await;
+        let session = s.get(&id).unwrap();
+        assert!(session.watcher.lock().unwrap().is_some());
+
+        std::fs::write(t.path().join("new.txt"), "x").unwrap();
+        eventually("a worktree repo-changed", || {
+            rec.changed().iter().any(|c| c.worktree && c.repo_id == id)
+        })
+        .await;
+        t.commit("f.txt", "more", "from the CLI");
+        eventually("a refs repo-changed", || {
+            rec.changed().iter().any(|c| c.refs)
+        })
+        .await;
+        assert!(rec.failed().is_empty());
+
+        // Re-opening the same repository keeps the one watcher.
+        open(&s, &t).await;
+        s.close(&id);
+        assert!(session.watcher.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn watcher_start_failure_is_reported_once() {
+        let (t, _) = ten_commits();
+        let (s, rec) = recording_sessions(false);
+        let id = open(&s, &t).await;
+        let session = s.get(&id).unwrap();
+        std::fs::remove_dir_all(t.path()).unwrap();
+        session.start_watching().await;
+        session.start_watching().await;
+        assert!(session.watcher.lock().unwrap().is_none());
+        let failed = rec.failed();
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert_eq!(failed[0].repo_id, id);
+    }
+
     #[test]
     fn git_errors_keep_their_kind() {
         let v = serde_json::to_value(AppError::from(GitError::Timeout { after_ms: 5 })).unwrap();
         assert_eq!(v["kind"], "timeout");
         assert_eq!(AppError::NotOpen("x".into()).kind(), ErrorKind::NotOpen);
+    }
+
+    #[test]
+    fn write_errors_serialize_with_their_kinds() {
+        let kind = |e: AppError| serde_json::to_value(e).unwrap()["kind"].clone();
+        assert_eq!(kind(AppError::PlanExpired), "planExpired");
+        assert_eq!(kind(AppError::GitUnavailable), "gitUnavailable");
+        let v = serde_json::to_value(AppError::Op {
+            kind: ErrorKind::NothingToCommit,
+            message: "nothing to commit".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            (v["kind"].as_str(), v["message"].as_str()),
+            (Some("nothingToCommit"), Some("nothing to commit"))
+        );
     }
 
     /// First-paint benchmark (not a regression test): `open_repository` followed by

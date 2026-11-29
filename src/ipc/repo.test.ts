@@ -1,6 +1,8 @@
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CommitRow } from "./bindings/CommitRow";
+import type { ExecResult } from "./bindings/ExecResult";
+import type { OpPlanView } from "./bindings/OpPlanView";
 import type { RepoChanged } from "./bindings/RepoChanged";
 import {
   closeRepository,
@@ -9,8 +11,18 @@ import {
   getFileDiff,
   getGraphPage,
   getRefs,
+  getStatus,
+  getWorktreeDiff,
   openRepository,
+  planCommit,
+  planDiscard,
+  planDiscardHunk,
+  planStage,
+  planStageHunk,
+  planUnstage,
+  planUnstageHunk,
   refreshRepository,
+  runPlan,
 } from "./repo";
 
 interface Call {
@@ -90,5 +102,83 @@ describe("repo ipc wrappers", () => {
     clearMocks();
     record({ row: null, graphGeneration: 5 });
     await expect(findCommitRow("/r", "zzz")).resolves.toEqual({ row: null, graphGeneration: 5 });
+  });
+});
+
+describe("working-copy ipc wrappers", () => {
+  afterEach(() => clearMocks());
+
+  const plan: OpPlanView = {
+    planId: "0123456789abcdef0123456789abcdef",
+    commands: [{ args: ["--literal-pathspecs", "add", "--", "a.txt"], stdinPreview: null }],
+    risky: null,
+  };
+
+  it("getStatus", async () => {
+    const calls = record();
+    await getStatus("/r");
+    expect(calls).toEqual([{ cmd: "get_status", args: { id: "/r" } }]);
+  });
+
+  it("getWorktreeDiff", async () => {
+    const calls = record();
+    await getWorktreeDiff("/r", "a.txt", "unstaged");
+    expect(calls).toEqual([
+      { cmd: "get_worktree_diff", args: { id: "/r", path: "a.txt", side: "unstaged" } },
+    ]);
+  });
+
+  it("planStage / planUnstage / planDiscard send paths and resolve the plan view", async () => {
+    const calls = record(plan);
+    await expect(planStage("/r", ["a.txt", "b.txt"])).resolves.toEqual(plan);
+    await planUnstage("/r", ["a.txt"]);
+    await planDiscard("/r", ["c.txt"]);
+    expect(calls).toEqual([
+      { cmd: "plan_stage", args: { id: "/r", paths: ["a.txt", "b.txt"] } },
+      { cmd: "plan_unstage", args: { id: "/r", paths: ["a.txt"] } },
+      { cmd: "plan_discard", args: { id: "/r", paths: ["c.txt"] } },
+    ]);
+  });
+
+  it("hunk plans send camelCase hunkIndex and expectedHeader", async () => {
+    const calls = record(plan);
+    await planStageHunk("/r", "a.txt", "untracked", 2, "@@ -0,0 +1,3 @@");
+    await planUnstageHunk("/r", "a.txt", 0, "@@ -1 +1 @@");
+    await planDiscardHunk("/r", "a.txt", 1, "@@ -5,7 +5,7 @@");
+    expect(calls).toEqual([
+      {
+        cmd: "plan_stage_hunk",
+        args: {
+          id: "/r",
+          path: "a.txt",
+          side: "untracked",
+          hunkIndex: 2,
+          expectedHeader: "@@ -0,0 +1,3 @@",
+        },
+      },
+      {
+        cmd: "plan_unstage_hunk",
+        args: { id: "/r", path: "a.txt", hunkIndex: 0, expectedHeader: "@@ -1 +1 @@" },
+      },
+      {
+        cmd: "plan_discard_hunk",
+        args: { id: "/r", path: "a.txt", hunkIndex: 1, expectedHeader: "@@ -5,7 +5,7 @@" },
+      },
+    ]);
+  });
+
+  it("planCommit", async () => {
+    const calls = record(plan);
+    await planCommit("/r", "subject\n\nbody", true);
+    expect(calls).toEqual([
+      { cmd: "plan_commit", args: { id: "/r", message: "subject\n\nbody", amend: true } },
+    ]);
+  });
+
+  it("runPlan sends only the plan id and resolves the generation", async () => {
+    const result: ExecResult = { generation: 42 };
+    const calls = record(result);
+    await expect(runPlan("/r", plan.planId)).resolves.toEqual(result);
+    expect(calls).toEqual([{ cmd: "run_plan", args: { id: "/r", planId: plan.planId } }]);
   });
 });

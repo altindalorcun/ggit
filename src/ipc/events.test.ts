@@ -2,7 +2,13 @@ import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RepoChanged } from "./bindings/RepoChanged";
-import { REPO_CHANGED_EVENT, onRepoChanged } from "./events";
+import type { RepoWatchFailed } from "./bindings/RepoWatchFailed";
+import {
+  REPO_CHANGED_EVENT,
+  REPO_WATCH_FAILED_EVENT,
+  onRepoChanged,
+  onRepoWatchFailed,
+} from "./events";
 
 describe("onRepoChanged", () => {
   afterEach(() => clearMocks());
@@ -23,6 +29,22 @@ describe("onRepoChanged", () => {
     unlisten();
     await emit(REPO_CHANGED_EVENT, { ...payload, generation: 3 });
     expect(REPO_CHANGED_EVENT).toBe("repo-changed");
+    expect(seen).toEqual([payload]);
+  });
+});
+
+describe("onRepoWatchFailed", () => {
+  afterEach(() => clearMocks());
+
+  it("delivers repo-watch-failed payloads until unlistened", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const seen: RepoWatchFailed[] = [];
+    const unlisten = await onRepoWatchFailed((e) => seen.push(e));
+    const payload: RepoWatchFailed = { repoId: "/r", message: "inotify watch limit reached" };
+    await emit(REPO_WATCH_FAILED_EVENT, payload);
+    unlisten();
+    await emit(REPO_WATCH_FAILED_EVENT, { ...payload, message: "again" });
+    expect(REPO_WATCH_FAILED_EVENT).toBe("repo-watch-failed");
     expect(seen).toEqual([payload]);
   });
 });
