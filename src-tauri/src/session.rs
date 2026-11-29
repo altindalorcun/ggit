@@ -280,6 +280,10 @@ pub struct RepoSession {
     watcher: Mutex<Option<RepoWatcher>>,
     /// `repo-watch-failed` was emitted (it is sent at most once).
     watch_failed: AtomicBool,
+    /// The missing root folder was reported (logged and emitted at most once).
+    root_gone: AtomicBool,
+    /// `close` ran; a watcher that finishes starting afterwards is dropped at once.
+    closed: AtomicBool,
     #[cfg(test)]
     pub(crate) hooks: TestHooks,
 }
@@ -301,6 +305,8 @@ impl RepoSession {
             events,
             watcher: Mutex::new(None),
             watch_failed: AtomicBool::new(false),
+            root_gone: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
             #[cfg(test)]
             hooks: TestHooks::default(),
         }
@@ -460,7 +466,7 @@ impl RepoSession {
             config: scope.config,
         };
         self.events.repo_changed(&changed);
-        if !self.root.is_dir() {
+        if !self.root.is_dir() && !self.root_gone.swap(true, SeqCst) {
             self.report_watch_failure(format!(
                 "the repository folder no longer exists: {}",
                 self.root.display()
@@ -471,6 +477,8 @@ impl RepoSession {
 
     /// Logs a watcher problem and tells the UI once per session.
     fn report_watch_failure(&self, message: String) {
+        #[cfg(test)]
+        self.hooks.watch_failure_reports.fetch_add(1, SeqCst);
         eprintln!("ggit: watching {} failed: {message}", self.root.display());
         if !self.watch_failed.swap(true, SeqCst) {
             self.events.repo_watch_failed(&RepoWatchFailed {
@@ -511,13 +519,28 @@ impl RepoSession {
             }
         };
         match blocking(move || Ok(watcher::start(targets, on_change, on_error))).await {
-            Ok(Ok(w)) => *self.watcher.lock().unwrap_or_else(PoisonError::into_inner) = Some(w),
+            Ok(Ok(w)) => {
+                let mut slot = self.watcher.lock().unwrap_or_else(PoisonError::into_inner);
+                // `close` sets `closed` before it empties the slot, so checking under the
+                // lock never leaves a watcher behind in a closed session.
+                let late = if self.closed.load(SeqCst) {
+                    Some(w)
+                } else {
+                    *slot = Some(w);
+                    None
+                };
+                drop(slot);
+                drop(late);
+            }
             Ok(Err(message)) => self.report_watch_failure(message),
             Err(e) => self.report_watch_failure(e.to_string()),
         }
+        #[cfg(test)]
+        self.hooks.watch_starts.fetch_add(1, SeqCst);
     }
 
     fn stop_watching(&self) {
+        self.closed.store(true, SeqCst);
         let watcher = self
             .watcher
             .lock()
@@ -560,6 +583,10 @@ pub(crate) struct TestHooks {
     pub(crate) run_timeouts: Mutex<Vec<std::time::Duration>>,
     /// Like `pause`, for the next `run_plan` once it holds the write lock.
     pub(crate) run_pause: Mutex<Option<Pause>>,
+    /// Finished `start_watching` calls.
+    watch_starts: std::sync::atomic::AtomicUsize,
+    /// Calls of `report_watch_failure` (each one logs).
+    watch_failure_reports: std::sync::atomic::AtomicUsize,
 }
 
 #[cfg(test)]
@@ -648,7 +675,8 @@ impl Sessions {
     }
 
     /// Opens (or reuses) the session for the repository containing `path`. A new
-    /// session starts its watcher (when attached with `watch`) before this returns.
+    /// session starts its watcher (when attached with `watch`) in the background, so the
+    /// first page is not delayed by it.
     pub async fn open(&self, path: String) -> Result<RepoSummary, AppError> {
         let (repo, summary) = blocking(move || {
             let repo = repo::open(&PathBuf::from(path))?;
@@ -665,7 +693,7 @@ impl Sessions {
             Entry::Vacant(v) => Some(v.insert(Arc::new(RepoSession::new(repo, events))).clone()),
         };
         if let Some(session) = created.filter(|_| watch) {
-            session.start_watching().await;
+            tokio::spawn(async move { session.start_watching().await });
         }
         Ok(summary)
     }
@@ -1229,10 +1257,31 @@ mod tests {
         let a = s.invalidate(&id, InvalidateScope::ALL).await.unwrap();
         let b = s.invalidate(&id, worktree_scope()).await.unwrap();
         assert_eq!(rec.changed(), [a, b]);
+        s.invalidate(&id, worktree_scope()).await.unwrap();
         let failed = rec.failed();
         assert_eq!(failed.len(), 1, "{failed:?}");
         assert_eq!(failed[0].repo_id, id);
         assert!(failed[0].message.contains("no longer exists"), "{failed:?}");
+        // Logged once too, however many invalidations follow.
+        let reports = &s.get(&id).unwrap().hooks.watch_failure_reports;
+        assert_eq!(reports.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn open_does_not_wait_for_the_watcher_and_close_during_start_drops_it() {
+        let (t, _) = ten_commits();
+        let (s, rec) = recording_sessions(true);
+        let id = open(&s, &t).await;
+        let session = s.get(&id).unwrap();
+        // Single-threaded runtime: the spawned start has not run yet.
+        assert!(session.watcher.lock().unwrap().is_none());
+        s.close(&id);
+        eventually("the watcher start to finish", || {
+            session.hooks.watch_starts.load(Ordering::SeqCst) == 1
+        })
+        .await;
+        assert!(session.watcher.lock().unwrap().is_none());
+        assert!(rec.failed().is_empty());
     }
 
     #[tokio::test]
@@ -1241,7 +1290,10 @@ mod tests {
         let (s, rec) = recording_sessions(true);
         let id = open(&s, &t).await;
         let session = s.get(&id).unwrap();
-        assert!(session.watcher.lock().unwrap().is_some());
+        eventually("the watcher to start", || {
+            session.watcher.lock().unwrap().is_some()
+        })
+        .await;
 
         std::fs::write(t.path().join("new.txt"), "x").unwrap();
         eventually("a worktree repo-changed", || {
