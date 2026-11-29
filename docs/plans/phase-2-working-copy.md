@@ -200,3 +200,19 @@
 
 ## Dependency order
 2.1 → 2.2 → 2.3 → 2.4 → 2.5 → 2.6 → 2.7 → 2.8 → 2.9 → 2.10 (strictly sequential).
+
+### Task 2.6b: Linux watcher without recursive inotify (shell)
+
+Added after the Task 2.6 review. On Linux (`notify` `WatcherKind::Inotify`) a recursive watch costs one inotify watch per directory (default `max_user_watches` 8192 on older kernels, shared per user), watches `.git/objects` and ignored trees for nothing, and fails entirely if a directory disappears mid-walk.
+
+**Files:** Modify `src-tauri/src/watcher.rs` (platform strategy), tests; Docker verification script `scripts/linux-check.sh` (Debian 12 image: build + `cargo test -p ggit` watcher tests).
+
+**Interfaces:**
+- Strategy selected by watcher kind: FSEvents/Windows → one recursive watch on the root (+ the 2.6 ignore filter). Inotify → own directory set: every non-ignored directory plus directories holding tracked files (walked with the same ignore matcher), each `NonRecursive`; git dir `NonRecursive` (HEAD, index, config, packed-refs) + `refs/` recursive; never `objects/`/`logs/`.
+- `Create(dir)` of a non-ignored directory → add watch, then scan it (close the race), mark worktree dirty. `.gitignore` change → diff old/new set, add/remove watches. Vanished directories during the walk are skipped, never fatal.
+- `ENOSPC` (watch limit) → fall back to git-dir-only watching (commits, staging, branches stay live) and emit `repo-watch-failed` with a translated-ready message saying worktree edits need manual refresh.
+- Watcher start retried once after 2 s on failure.
+
+- [ ] **Step 1: Failing tests:** pure set-computation function (tree + ignore rules → directory set) table tests; on Linux (Docker): new nested dir created after start → edit inside it detected; ignored `node_modules/` creates no watches; simulated ENOSPC (inject via a test seam) → fallback + event.
+- [ ] **Step 2–4:** FAIL → implement → PASS (macOS natively; Linux via `scripts/linux-check.sh`).
+- [ ] **Step 5:** Commit `feat(tauri): non-recursive inotify watcher strategy for Linux`.
