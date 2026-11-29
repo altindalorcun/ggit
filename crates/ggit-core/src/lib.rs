@@ -4,6 +4,7 @@ pub mod cli;
 pub mod diff;
 pub mod error;
 pub mod graph;
+pub mod ignore;
 pub mod ops;
 pub mod paths;
 pub mod repo;

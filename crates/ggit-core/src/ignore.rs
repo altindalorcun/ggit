@@ -1,0 +1,180 @@
+//! Which working-tree paths git ignores (reads via gitoxide), so a filesystem watcher
+//! can skip build output and other ignored trees.
+
+use crate::repo::{Repo, RepoError};
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+
+/// The repository's exclude rules (`.gitignore` files, `.git/info/exclude`,
+/// `core.excludesFile`) and its index as of [`IgnoreMatcher::new`]. Directory decisions
+/// are memoized; build a new matcher when any of those inputs change.
+pub struct IgnoreMatcher {
+    root: PathBuf,
+    repo: gix::Repository,
+    index: gix::worktree::Index,
+    stack: gix::worktree::Stack,
+    /// Whether a directory's own path matches an exclude pattern.
+    dirs: HashMap<PathBuf, bool>,
+}
+
+impl IgnoreMatcher {
+    /// Fails for a bare repository or unreadable configuration or index.
+    pub fn new(repo: &Repo) -> Result<IgnoreMatcher, RepoError> {
+        let git = |e: &dyn std::fmt::Display| RepoError::Git(e.to_string());
+        let g = repo.gix();
+        if g.is_bare() {
+            return Err(RepoError::Bare(repo.id()));
+        }
+        let index = g.index_or_empty().map_err(|e| git(&e))?;
+        let stack = g
+            .excludes(
+                &index,
+                None,
+                gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+            )
+            .map_err(|e| git(&e))?
+            .detach();
+        Ok(IgnoreMatcher {
+            root: PathBuf::from(repo.id()),
+            repo: g,
+            index,
+            stack,
+            dirs: HashMap::new(),
+        })
+    }
+
+    /// Whether a change at the repo-relative `rel` can be skipped: `rel` or one of its
+    /// ancestor directories is excluded, and `rel` is not tracked (no index entry at it
+    /// or below it; tracked-but-ignored files still count). A deleted path is decided by
+    /// its ancestors and its own name as a file.
+    pub fn is_ignored(&mut self, rel: &Path) -> bool {
+        let names: Vec<&std::ffi::OsStr> = rel
+            .components()
+            .filter_map(|c| match c {
+                Component::Normal(n) => Some(n),
+                _ => None,
+            })
+            .collect();
+        let Some((_, parents)) = names.split_last() else {
+            return false;
+        };
+        if self.is_tracked(rel) {
+            return false;
+        }
+        let mut dir = PathBuf::new();
+        for name in parents {
+            dir.push(name);
+            if self.dir_excluded(&dir) {
+                return true;
+            }
+        }
+        if self.root.join(rel).is_dir() {
+            self.dir_excluded(rel)
+        } else {
+            self.excluded(rel, gix::index::entry::Mode::FILE)
+        }
+    }
+
+    /// A path that is not valid for git counts as tracked, so its event is kept.
+    fn is_tracked(&self, rel: &Path) -> bool {
+        let Ok(path) = gix::path::into_bstr(rel) else {
+            return true;
+        };
+        let path = gix::path::to_unix_separators_on_windows(path);
+        if self.index.entry_by_path(path.as_ref()).is_some() {
+            return true;
+        }
+        let mut prefix = path.into_owned();
+        prefix.push(b'/');
+        self.index
+            .prefixed_entries(prefix.as_ref())
+            .is_some_and(|e| !e.is_empty())
+    }
+
+    fn dir_excluded(&mut self, dir: &Path) -> bool {
+        if let Some(&hit) = self.dirs.get(dir) {
+            return hit;
+        }
+        let hit = self.excluded(dir, gix::index::entry::Mode::DIR);
+        self.dirs.insert(dir.to_path_buf(), hit);
+        hit
+    }
+
+    /// Whether `rel` itself matches an exclude pattern. An unreadable `.gitignore` on
+    /// the way counts as "not excluded", so the event is kept.
+    fn excluded(&mut self, rel: &Path, mode: gix::index::entry::Mode) -> bool {
+        self.stack
+            .at_path(rel, Some(mode), &self.repo.objects)
+            .is_ok_and(|p| p.is_excluded())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TestRepo;
+
+    fn write(t: &TestRepo, rel: &str, content: &str) {
+        let p = t.path().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+
+    fn matcher(t: &TestRepo) -> IgnoreMatcher {
+        IgnoreMatcher::new(&crate::repo::open(t.path()).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn ignored_trees_and_files_are_skipped_tracked_ones_are_not() {
+        let t = TestRepo::new();
+        t.commit(".gitignore", "target/\n*.o\nbuild\n!keep.o\n", "ignore");
+        // A tracked file inside an ignored directory.
+        write(&t, "build/tracked.txt", "t");
+        t.git(&["add", "-f", "build/tracked.txt"]);
+        write(&t, "target/debug/app", "x");
+        write(&t, "src/a.o", "x");
+        write(&t, "src/keep.o", "x");
+        write(&t, "src/main.rs", "x");
+        write(&t, "build/new.txt", "x");
+        let mut m = matcher(&t);
+        let ignored = |m: &mut IgnoreMatcher, p: &str| m.is_ignored(Path::new(p));
+
+        assert!(ignored(&mut m, "target"));
+        assert!(ignored(&mut m, "target/debug/app"));
+        assert!(ignored(&mut m, "target/debug/deleted.rlib"));
+        assert!(ignored(&mut m, "src/a.o"));
+        assert!(ignored(&mut m, "build/new.txt"));
+        assert!(!ignored(&mut m, "build/tracked.txt"));
+        // The directory holds a tracked file, so changes to it count.
+        assert!(!ignored(&mut m, "build"));
+        assert!(!ignored(&mut m, "src/keep.o"));
+        assert!(!ignored(&mut m, "src/main.rs"));
+        assert!(!ignored(&mut m, "src"));
+        assert!(!ignored(&mut m, ".gitignore"));
+        assert!(!ignored(&mut m, "new-untracked.txt"));
+        assert!(!ignored(&mut m, ""));
+    }
+
+    #[test]
+    fn nested_gitignore_and_info_exclude_apply() {
+        let t = TestRepo::new();
+        t.commit("pkg/.gitignore", "dist/\n", "nested");
+        write(&t, ".git/info/exclude", "*.log\n");
+        write(&t, "pkg/dist/x.js", "x");
+        write(&t, "dist/y.js", "x");
+        let mut m = matcher(&t);
+        assert!(m.is_ignored(Path::new("pkg/dist/x.js")));
+        assert!(m.is_ignored(Path::new("a/b/debug.log")));
+        assert!(!m.is_ignored(Path::new("dist/y.js")));
+    }
+
+    #[test]
+    fn a_new_matcher_sees_changed_rules() {
+        let t = TestRepo::new();
+        t.commit(".gitignore", "target/\n", "ignore");
+        write(&t, "target/a", "x");
+        assert!(matcher(&t).is_ignored(Path::new("target/a")));
+        write(&t, ".gitignore", "");
+        assert!(!matcher(&t).is_ignored(Path::new("target/a")));
+    }
+}
