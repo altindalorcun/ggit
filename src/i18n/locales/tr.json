@@ -131,7 +131,7 @@
     "previewTitle_one": "Bu Git komutu çalıştırılsın mı?",
     "previewTitle_other": "Bu Git komutları çalıştırılsın mı?",
     "commands": "Komutlar",
-    "stdin": "git'e verilen girdi",
+    "stdin": "git'e verilen girdi (ilk 20 satır)",
     "dontShowAgain": "Bunu bir daha gösterme",
     "run": "Çalıştır",
     "discardTitle": "Değişiklikler atılsın mı?",

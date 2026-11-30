@@ -28,6 +28,16 @@ interface GitActionState {
 
 export const useGitActionStore = create<GitActionState>(() => ({ pending: null, busy: false }));
 
+/**
+ * What `run` resolves to:
+ * - an `ExecResult`: git ran and succeeded;
+ * - `null`: the user cancelled, or planning or running failed (a toast already said why);
+ * - `"busy"`: refused, another action is between planning and its result;
+ * - `"unavailable"`: refused, git isn't ready or the tab has no repository yet.
+ * Bind write controls to `disabled` so the two refusals are rarely reached.
+ */
+export type GitActionOutcome = ExecResult | null | "busy" | "unavailable";
+
 export interface GitActionOptions {
   /** Shown as a success toast once git finished (most writes speak for themselves). */
   successMessage?: string;
@@ -46,10 +56,9 @@ export function toastGitError(error: unknown, t: TFunction): void {
  * The one way the UI writes to a repository. `run(makePlan)` builds the plan, then:
  * a Risky Action always asks first (even with the preview off); otherwise, with the
  * Command Preview setting on, the exact command lines are shown with Run/Cancel. The
- * plan then runs once via `runPlan`. Failures become a translated toast. Resolves the
- * `ExecResult`, or `null` when cancelled, failed, or not allowed to start (git not
- * ready, another action in progress, no repository yet). `repo-changed` follows a
- * write that ran git, and refreshes what it touched.
+ * plan then runs once via `runPlan`. Failures become a translated toast. Resolves a
+ * `GitActionOutcome`. `repo-changed` follows a write that ran git, and refreshes what
+ * it touched.
  *
  * `disabled` is what write controls should bind to.
  */
@@ -62,8 +71,9 @@ export function useGitAction(repoId: string | null) {
     async (
       makePlan: () => Promise<OpPlanView>,
       opts: GitActionOptions = {},
-    ): Promise<ExecResult | null> => {
-      if (repoId === null || !isGitReady() || useGitActionStore.getState().busy) return null;
+    ): Promise<GitActionOutcome> => {
+      if (repoId === null || !isGitReady()) return "unavailable";
+      if (useGitActionStore.getState().busy) return "busy";
       useGitActionStore.setState({ busy: true });
       try {
         let plan: OpPlanView;

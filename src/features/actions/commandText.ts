@@ -1,9 +1,52 @@
 /** Characters that make a shell argument need quoting when shown (display only). */
 const NEEDS_QUOTES = /[\s'"\\$`!*?[\]{}()<>|&;#~^]/;
 
-/** Quotes one argument POSIX-style for display: `my file` → `'my file'`. */
+/**
+ * Code points that must never reach the screen raw: control characters (C0, DEL, C1)
+ * and invisible or direction-changing Unicode (soft hyphen, zero-width characters,
+ * marks, bidi embeddings/overrides/isolates, line/paragraph separators, BOM). Shown
+ * as-is they could hide or reorder what a command really does.
+ */
+function isHidden(cp: number): boolean {
+  return (
+    cp < 0x20 ||
+    (cp >= 0x7f && cp <= 0x9f) ||
+    cp === 0xad ||
+    cp === 0x61c ||
+    cp === 0x180e ||
+    (cp >= 0x200b && cp <= 0x200f) ||
+    (cp >= 0x2028 && cp <= 0x202e) ||
+    (cp >= 0x2060 && cp <= 0x2069) ||
+    cp === 0xfeff
+  );
+}
+
+const NAMED_ESCAPES: Record<string, string> = { "\n": "\\n", "\t": "\\t", "\r": "\\r" };
+
+/** Bash ANSI-C quoting (`$'…'`): every hidden code point spelled out as an escape. */
+function ansiCQuote(arg: string): string {
+  let out = "";
+  for (const ch of arg) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (ch === "\\") out += "\\\\";
+    else if (ch === "'") out += "\\'";
+    else if (ch in NAMED_ESCAPES) out += NAMED_ESCAPES[ch];
+    else if (isHidden(cp) && cp <= 0xff) out += `\\x${cp.toString(16).padStart(2, "0")}`;
+    else if (isHidden(cp)) out += `\\u${cp.toString(16).padStart(4, "0")}`;
+    else out += ch;
+  }
+  return `$'${out}'`;
+}
+
+/**
+ * Quotes one argument for display: `my file` → `'my file'`; an argument with control
+ * or invisible characters → `$'a\x1bb'`, so nothing on screen is hidden or reordered.
+ */
 function quoteArg(arg: string): string {
   if (arg === "") return "''";
+  for (const ch of arg) {
+    if (isHidden(ch.codePointAt(0) ?? 0)) return ansiCQuote(arg);
+  }
   if (!NEEDS_QUOTES.test(arg)) return arg;
   return `'${arg.replace(/'/g, "'\\''")}'`;
 }
@@ -11,7 +54,7 @@ function quoteArg(arg: string): string {
 /**
  * One Command Preview line: `git` plus its arguments. ggit never runs commands through
  * a shell (arguments go to git as a vector); the quoting only makes arguments with
- * spaces or shell metacharacters readable and copy-pasteable.
+ * spaces, shell metacharacters or hidden characters readable and copy-pasteable.
  */
 export function formatCommand(args: readonly string[]): string {
   return ["git", ...args.map(quoteArg)].join(" ");

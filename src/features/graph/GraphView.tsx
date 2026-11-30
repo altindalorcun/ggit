@@ -246,9 +246,10 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
     let cancelled = false;
     findCommitRow(repoId, id)
       .then(({ row, graphGeneration }) => {
-        // An index from an older graph than the rows on screen would point elsewhere.
-        const current = noteGraphGeneration(repoId, graphGeneration);
-        if (cancelled || graphGeneration < current || graphGeneration < generation) return;
+        // An index from another graph generation than the rows on screen would point
+        // elsewhere. A newer one: the rows switch to it soon, and this effect runs again.
+        noteGraphGeneration(repoId, graphGeneration);
+        if (cancelled || graphGeneration !== generation) return;
         if (row !== null) reveal(row);
       })
       .catch((e: unknown) => {

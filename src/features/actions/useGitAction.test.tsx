@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,7 @@ import { useSettings } from "../settings/store";
 import { describeCommand, formatCommand } from "./commandText";
 import { GitActionHost } from "./GitActionHost";
 import { useGitAction, useGitActionStore } from "./useGitAction";
+import type { GitActionOutcome } from "./useGitAction";
 
 vi.mock("../../ipc/repo", () => ({ runPlan: vi.fn() }));
 vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
@@ -40,7 +41,7 @@ function Harness({ makePlan }: { makePlan: () => Promise<OpPlanView> }) {
         type="button"
         disabled={disabled}
         onClick={() => {
-          void run(makePlan).then((r: ExecResult | null) => setResult(JSON.stringify(r)));
+          void run(makePlan).then((r: GitActionOutcome) => setResult(JSON.stringify(r)));
         }}
       >
         Stage a.txt
@@ -116,7 +117,7 @@ describe("useGitAction", () => {
     await user.click(button);
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("git commit --file=- -m 'two words'")).toBeInTheDocument();
-    const summary = within(dialog).getByText("Input passed to git");
+    const summary = within(dialog).getByText("Input passed to git (first 20 lines)");
     const details = summary.closest("details");
     expect(details).not.toHaveAttribute("open");
     await user.click(summary);
@@ -252,6 +253,51 @@ describe("useGitAction", () => {
   });
 });
 
+describe("useGitAction outcomes", () => {
+  beforeAll(async () => {
+    await initI18n("en-US");
+  });
+
+  beforeEach(() => {
+    resetGitReadiness();
+    useGitActionStore.setState({ pending: null, busy: false });
+    vi.mocked(appInfo).mockResolvedValue(ready);
+    vi.mocked(runPlan).mockReset();
+    useSettings.setState({ showCommandPreview: true });
+  });
+
+  it("answers “busy”, not null, while another action is in flight", async () => {
+    render(<GitActionHost />);
+    const { result } = renderHook(() => useGitAction("/r/a"));
+    await waitFor(() => expect(result.current.disabled).toBe(false));
+
+    let first: Promise<unknown> = Promise.resolve();
+    act(() => {
+      first = result.current.run(async () => stagePlan);
+    });
+    await screen.findByRole("dialog");
+    expect(result.current.disabled).toBe(true);
+    const makePlan = vi.fn(async () => stagePlan);
+    await expect(result.current.run(makePlan)).resolves.toBe("busy");
+    expect(makePlan).not.toHaveBeenCalled();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Cancel" }));
+    await expect(first).resolves.toBeNull();
+  });
+
+  it("answers “unavailable” while git isn't ready or there is no repository", async () => {
+    vi.mocked(appInfo).mockResolvedValue({ ...ready, gitStatus: "missing", gitVersion: null });
+    const makePlan = vi.fn(async () => stagePlan);
+    const { result } = renderHook(() => useGitAction("/r/a"));
+    await waitFor(() => expect(appInfo).toHaveBeenCalled());
+    await expect(result.current.run(makePlan)).resolves.toBe("unavailable");
+
+    const none = renderHook(() => useGitAction(null));
+    await expect(none.result.current.run(makePlan)).resolves.toBe("unavailable");
+    expect(makePlan).not.toHaveBeenCalled();
+  });
+});
+
 describe("command text", () => {
   it("prefixes git and quotes only arguments that need it", () => {
     expect(formatCommand(["add", "--", "a.txt"])).toBe("git add -- a.txt");
@@ -261,6 +307,17 @@ describe("command text", () => {
     expect(formatCommand(["-c", "i18n.commitEncoding=UTF-8", "commit", "--file=-"])).toBe(
       "git -c i18n.commitEncoding=UTF-8 commit --file=-",
     );
+  });
+
+  it("shows control and invisible characters escaped, never raw", () => {
+    expect(formatCommand(["add", "--", "a\x1b[31mb.txt"])).toBe("git add -- $'a\\x1b[31mb.txt'");
+    expect(formatCommand(["add", "--", "evil\u202Etxt.exe"])).toBe(
+      "git add -- $'evil\\u202etxt.exe'",
+    );
+    expect(formatCommand(["add", "--", "zero\u200Bwidth", "it's\n"])).toBe(
+      "git add -- $'zero\\u200bwidth' $'it\\'s\\n'",
+    );
+    expect(formatCommand(["add", "--", "isolate\u2066x"])).toBe("git add -- $'isolate\\u2066x'");
   });
 
   it("describes write controls with static commands", () => {

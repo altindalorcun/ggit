@@ -131,7 +131,7 @@
     "previewTitle_one": "Run this Git command?",
     "previewTitle_other": "Run these Git commands?",
     "commands": "Commands",
-    "stdin": "Input passed to git",
+    "stdin": "Input passed to git (first 20 lines)",
     "dontShowAgain": "Don't show this again",
     "run": "Run",
     "discardTitle": "Discard changes?",

@@ -19,11 +19,17 @@ const RANGE_MAX_WAIT_MS = 150;
  */
 const PAGE_GC_MS = 45_000;
 
+/** The pages on screen: always all from one graph generation (one lane layout). */
+interface ShownPages {
+  generation: number;
+  pages: ReadonlyMap<number, GraphPage>;
+}
+
 /**
- * Pages each mounted graph showed on its last render, by repoId: placeholders while a
- * new generation's pages load (old pages may already be removed from the cache).
+ * What each mounted graph showed on its last render, by repoId. Kept on screen, whole,
+ * while a new generation's pages load (the old pages may already be gone from the cache).
  */
-const shownPages = new Map<string, Map<number, GraphPage>>();
+const shownPages = new Map<string, ShownPages>();
 
 /** commit id -> row index, built once per cached page on first lookup. */
 const pageIndexes = new WeakMap<GraphPage, Map<string, number>>();
@@ -46,7 +52,10 @@ export interface GraphRows {
   status: "idle" | "loading" | "error" | "ready";
   /** First failure among the pages in use. */
   error: IpcError | null;
-  /** Graph generation the rows are keyed by (placeholders may still be older). */
+  /**
+   * Graph generation of the rows on screen. Every row comes from this one generation:
+   * while a newer one loads, the previous rows stay until all its pages have arrived.
+   */
   generation: number;
   total: number;
   maxLanes: number;
@@ -73,17 +82,17 @@ function pageRange(start: number, end: number): [number, number] {
  * and stay in the cache for a quick return.
  *
  * When the graph generation rises (refs or config changed), the keys change and the
- * observed pages refetch; until they arrive, the rows on screen stay as placeholders
- * so the graph keeps its scroll position instead of flashing a skeleton. A response
- * from a newer generation than its key raises the current generation and is stored
- * under the new key, so it is not fetched twice. A page older than the current
- * generation is refetched (once).
+ * observed pages refetch. Until every observed page of the new generation has arrived
+ * (or failed), the previous generation's rows, total and lane count stay on screen as
+ * one set, then everything switches at once: two lane layouts are never mixed, and the
+ * graph keeps its scroll position instead of flashing a skeleton. A response from a
+ * newer generation than its key raises the current generation and is stored under the
+ * new key, so it is not fetched twice. A page older than the current generation is
+ * refetched (once).
  */
 export function useGraphRows(repoId: string | null): GraphRows {
   const client = useQueryClient();
   const generation = useRepoGeneration(repoId);
-  /** `generation:page` pairs already refetched for being stale; never twice. */
-  const refetchedStale = useRef(new Set<string>());
   const [range, setRange] = useState<[number, number]>(() => pageRange(0, 0));
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingSince = useRef<number | null>(null);
@@ -106,10 +115,10 @@ export function useGraphRows(repoId: string | null): GraphRows {
     );
   }, []);
 
+  const previous = repoId === null ? undefined : shownPages.get(repoId);
   // While a new generation loads, the page 0 on screen still knows the size.
   const meta =
-    client.getQueryData<GraphPage>(graphPageKey(repoId, generation, 0)) ??
-    (repoId === null ? undefined : shownPages.get(repoId)?.get(0));
+    client.getQueryData<GraphPage>(graphPageKey(repoId, generation, 0)) ?? previous?.pages.get(0);
   const lastPage =
     meta === undefined ? range[1] : Math.max(0, Math.ceil(meta.total / GRAPH_PAGE_SIZE) - 1);
   const observedPages = useMemo(() => {
@@ -135,7 +144,6 @@ export function useGraphRows(repoId: string | null): GraphRows {
         }
         return data;
       },
-      placeholderData: () => (repoId === null ? undefined : shownPages.get(repoId)?.get(page)),
       enabled: repoId !== null,
       gcTime: PAGE_GC_MS,
       // Pages are large and immutable once fetched: skip the deep structural compare.
@@ -143,29 +151,47 @@ export function useGraphRows(repoId: string | null): GraphRows {
     })),
   });
 
-  const first = results[0];
-  const pages = new Map<number, GraphPageRow[]>();
-  let error: IpcError | null = null;
-  let pagesKey = "";
-  const shownNow = new Map<number, GraphPage>();
+  const fresh = new Map<number, GraphPage>();
+  let freshError: IpcError | null = null;
+  let freshKey = "";
+  /** Every observed page of this generation has arrived or failed. */
+  let settled = true;
   const stale: number[] = [];
   results.forEach((r, i) => {
     const page = observedPages[i];
-    if (r.data) {
-      pages.set(page, r.data.rows);
-      shownNow.set(page, r.data);
-      pagesKey += `${page}@${r.dataUpdatedAt}${r.isPlaceholderData ? "p" : ""},`;
-      if (!r.isPlaceholderData && !r.isFetching && r.data.graphGeneration < generation) {
-        stale.push(page);
+    if (r.error && !freshError) freshError = toIpcError(r.error);
+    if (!r.data) {
+      if (!r.error) settled = false;
+      return;
+    }
+    if (r.data.graphGeneration < generation) {
+      // Built for an older graph: refetched once; it only counts once that is done.
+      const updates = client.getQueryState(graphPageKey(repoId, generation, page))?.dataUpdateCount;
+      const retried = (updates ?? 0) >= 2;
+      if (!retried && !r.isFetching) stale.push(page);
+      if (!retried || r.isFetching) {
+        settled = false;
+        return;
       }
     }
-    if (r.error && !error) error = toIpcError(r.error);
+    fresh.set(page, r.data);
+    freshKey += `${page}@${r.dataUpdatedAt},`;
   });
   const staleKey = stale.join(",");
 
+  const holding = previous !== undefined && previous.generation < generation && !settled;
+  const shownKey = holding ? `hold:${previous.generation}` : `${generation}:${freshKey}`;
+  // Stable per shown set: consumers redraw/re-render only when data actually arrives.
+  const shown = useMemo<ShownPages>(
+    () => (holding ? previous : { generation, pages: fresh }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [repoId, shownKey],
+  );
+  const error = holding ? null : freshError;
+
   useEffect(() => {
-    if (repoId !== null) shownPages.set(repoId, shownNow);
-  });
+    if (repoId !== null) shownPages.set(repoId, shown);
+  }, [repoId, shown]);
   useEffect(() => {
     if (repoId === null) return;
     return () => {
@@ -189,9 +215,6 @@ export function useGraphRows(repoId: string | null): GraphRows {
   useEffect(() => {
     if (staleKey === "" || repoId === null) return;
     for (const page of staleKey.split(",").map(Number)) {
-      const id = `${generation}:${page}`;
-      if (refetchedStale.current.has(id)) continue;
-      refetchedStale.current.add(id);
       void client.refetchQueries({
         queryKey: graphPageKey(repoId, generation, page),
         exact: true,
@@ -199,40 +222,37 @@ export function useGraphRows(repoId: string | null): GraphRows {
     }
   }, [staleKey, generation, repoId, client]);
 
-  // Stable per loaded-page set: consumers redraw/re-render only when data actually arrives.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const loaded = useMemo(() => pages, [repoId, generation, pagesKey]);
-
   const getRow = useCallback(
     (index: number) => {
       if (index < 0) return undefined;
       const page = Math.floor(index / GRAPH_PAGE_SIZE);
       const rows =
-        loaded.get(page) ??
-        client.getQueryData<GraphPage>(graphPageKey(repoId, generation, page))?.rows;
+        shown.pages.get(page)?.rows ??
+        client.getQueryData<GraphPage>(graphPageKey(repoId, shown.generation, page))?.rows;
       return rows?.[index - page * GRAPH_PAGE_SIZE];
     },
-    [loaded, client, repoId, generation],
+    [shown, client, repoId],
   );
 
   const findIndex = useCallback(
     (commitId: string) => {
-      const current = client.getQueriesData<GraphPage>({
-        queryKey: ["graph", repoId, generation],
-      });
-      for (const [, page] of current) {
+      const cached = client
+        .getQueriesData<GraphPage>({ queryKey: ["graph", repoId, shown.generation] })
+        .map(([, page]) => page);
+      for (const page of [...shown.pages.values(), ...cached]) {
         const hit = page && indexOfPage(page).get(commitId);
         if (hit !== undefined) return hit;
       }
       return undefined;
     },
-    [client, repoId, generation],
+    [shown, client, repoId],
   );
 
+  const first = shown.pages.get(0);
   let status: GraphRows["status"] = "ready";
   if (repoId === null) status = "idle";
-  else if (first.error) status = "error";
-  else if (!first.data) status = "loading";
+  else if (!holding && results[0].error) status = "error";
+  else if (!first) status = "loading";
 
   const retry = useCallback(() => {
     void client.refetchQueries({
@@ -245,9 +265,9 @@ export function useGraphRows(repoId: string | null): GraphRows {
     retry,
     status,
     error,
-    generation,
-    total: first.data?.total ?? 0,
-    maxLanes: first.data?.maxLanes ?? 0,
+    generation: shown.generation,
+    total: first?.total ?? 0,
+    maxLanes: first?.maxLanes ?? 0,
     getRow,
     findIndex,
     setVisibleRange,

@@ -102,4 +102,37 @@ describe("GitStatusBanner", () => {
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(appInfo).toHaveBeenCalledTimes(6);
   });
+
+  it("stops re-checking when the last subscriber unmounts, and resumes on the next", async () => {
+    vi.useFakeTimers();
+    vi.mocked(appInfo).mockResolvedValue(info("probing"));
+    const first = render(<Status />);
+    await act(async () => {});
+    expect(appInfo).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(250));
+    expect(appInfo).toHaveBeenCalledTimes(2);
+
+    first.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(appInfo).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+
+    vi.mocked(appInfo).mockResolvedValue(info("ready"));
+    render(<Status />);
+    await act(async () => {});
+    expect(appInfo).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId("git")).toHaveTextContent("ready:true");
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(appInfo).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not read again on a later mount once git is settled", async () => {
+    vi.mocked(appInfo).mockResolvedValue(info("ready"));
+    const first = render(<Status />);
+    await waitFor(() => expect(screen.getByTestId("git")).toHaveTextContent("ready:true"));
+    first.unmount();
+    render(<Status />);
+    expect(screen.getByTestId("git")).toHaveTextContent("ready:true");
+    expect(appInfo).toHaveBeenCalledTimes(1);
+  });
 });
