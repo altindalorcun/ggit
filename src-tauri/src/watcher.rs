@@ -331,11 +331,13 @@ impl DirWatches {
     }
 
     /// Makes the watched set `want`: stale watches go first (freeing room), then the
-    /// new ones are added, parents before children.
+    /// new ones are scanned, parents before children, so a directory created since
+    /// `want` was computed is watched too.
     fn sync(
         &mut self,
         b: &mut dyn WatchBackend,
         want: &BTreeSet<PathBuf>,
+        ignored: &mut dyn FnMut(&Path) -> bool,
     ) -> Result<(), LimitReached> {
         let stale: Vec<PathBuf> = self.dirs.difference(want).cloned().collect();
         for d in stale {
@@ -344,7 +346,34 @@ impl DirWatches {
         }
         let fresh: Vec<PathBuf> = want.difference(&self.dirs).cloned().collect();
         for d in fresh {
-            self.add(b, &d)?;
+            self.scan(b, &d, ignored)?;
+        }
+        Ok(())
+    }
+
+    /// After an index change (`old` and `new` tracked directories, root-relative, from
+    /// [`IgnoreMatcher::tracked_dirs`]): unwatches directories that stopped holding
+    /// tracked files and are ignored now, and scans those that started to and are not
+    /// watched yet. Directories whose tracked state did not change are not touched.
+    fn retrack(
+        &mut self,
+        b: &mut dyn WatchBackend,
+        old: &BTreeSet<PathBuf>,
+        new: &BTreeSet<PathBuf>,
+        ignored: &mut dyn FnMut(&Path) -> bool,
+    ) -> Result<(), LimitReached> {
+        // Parents first: a removed parent takes its children along.
+        for rel in old.difference(new) {
+            let dir = self.root.join(rel);
+            if self.dirs.contains(&dir) && ignored(rel) {
+                self.remove_under(b, &dir);
+            }
+        }
+        for rel in new.difference(old) {
+            let dir = self.root.join(rel);
+            if !self.dirs.contains(&dir) {
+                self.scan(b, &dir, ignored)?;
+            }
         }
         Ok(())
     }
@@ -368,20 +397,33 @@ fn is_read_only(kind: &EventKind) -> bool {
     matches!(kind, EventKind::Access(a) if *a != AccessKind::Close(AccessMode::Write))
 }
 
+/// How much of the per-directory watch set a window's changes may have changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Resync {
+    #[default]
+    No,
+    /// Only the index changed: only directories whose tracked state changed can.
+    Index,
+    /// Ignore rules changed (or events were lost): walk the working tree again.
+    Full,
+}
+
 /// What one window collected: constant size however many events arrive.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Window {
     scope: InvalidateScope,
     /// The first watcher error of the window.
     error: Option<String>,
-    /// Per-directory strategy: the ignore inputs changed, so the watched set is
-    /// recomputed when the window ends.
-    resync: bool,
+    /// Per-directory strategy: what to recompute of the watched set when the window
+    /// ends.
+    resync: Resync,
 }
 
 impl Window {
     fn is_empty(&self) -> bool {
-        self.scope == InvalidateScope::default() && self.error.is_none() && !self.resync
+        self.scope == InvalidateScope::default()
+            && self.error.is_none()
+            && self.resync == Resync::No
     }
 }
 
@@ -550,16 +592,40 @@ impl Classifier {
     }
 }
 
+/// One git-dir watch of the per-directory strategy.
+struct GitWatch {
+    path: PathBuf,
+    mode: RecursiveMode,
+    /// Missing directories (an optional `info/` at start, or one deleted since) are
+    /// watched again once they are created.
+    active: bool,
+}
+
+/// What the per-directory strategy watches, for the real-inotify tests.
+#[cfg(all(test, target_os = "linux"))]
+#[derive(Clone, Debug, Default)]
+struct Probe {
+    dirs: BTreeSet<PathBuf>,
+    git: BTreeSet<PathBuf>,
+}
+
 /// Everything the watcher thread owns: the classifier, the OS watcher and, with the
-/// per-directory strategy, its directory watches.
+/// per-directory strategy, its directory and git-dir watches.
 struct Pipeline<B> {
     classifier: Classifier,
     backend: B,
     /// `None` with the recursive strategy.
     dirs: Option<DirWatches>,
-    /// What the per-directory strategy watches, for the real-inotify tests.
+    /// Empty with the recursive strategy.
+    git: Vec<GitWatch>,
+    /// The next window ends with a resync even if nothing asks for one (after a
+    /// panic, or a resync that had no ignore matcher).
+    pending_resync: bool,
+    /// The index's tracked directories as of the last scan or resync; `None` when
+    /// unknown (no matcher then), which makes the next index-only resync a full one.
+    tracked: Option<BTreeSet<PathBuf>>,
     #[cfg(all(test, target_os = "linux"))]
-    probe: std::sync::Arc<std::sync::Mutex<BTreeSet<PathBuf>>>,
+    probe: std::sync::Arc<std::sync::Mutex<Probe>>,
 }
 
 impl<B: WatchBackend> Pipeline<B> {
@@ -575,6 +641,7 @@ impl<B: WatchBackend> Pipeline<B> {
         let cannot =
             |dir: &Path, e: &dyn std::fmt::Display| format!("cannot watch {}: {e}", dir.display());
         let root = targets.root.clone();
+        let mut git = Vec::new();
         let dirs = match strategy {
             Strategy::Recursive => {
                 for dir in targets.watch_dirs() {
@@ -587,10 +654,16 @@ impl<B: WatchBackend> Pipeline<B> {
             Strategy::PerDirectory => {
                 // Git dirs first: they get the watch budget before the working tree.
                 for (dir, mode, required) in targets.git_watches() {
-                    match backend.watch(&dir, mode) {
+                    let active = match backend.watch(&dir, mode) {
+                        Ok(()) => true,
                         Err(e) if required => return Err(cannot(&dir, &e)),
-                        _ => {}
-                    }
+                        Err(_) => false,
+                    };
+                    git.push(GitWatch {
+                        path: dir,
+                        mode,
+                        active,
+                    });
                 }
                 Some(DirWatches {
                     root: root.clone(),
@@ -604,10 +677,13 @@ impl<B: WatchBackend> Pipeline<B> {
             classifier: Classifier::new(targets),
             backend,
             dirs,
+            git,
+            pending_resync: false,
+            tracked: None,
             #[cfg(all(test, target_os = "linux"))]
             probe: Default::default(),
         };
-        let limited = p.resync();
+        let limited = p.initial_scan();
         if let Some(d) = &p.dirs {
             if !d.degraded && !d.dirs.contains(&root) {
                 return Err(cannot(&root, &"the folder cannot be read"));
@@ -617,20 +693,68 @@ impl<B: WatchBackend> Pipeline<B> {
         Ok((p, limited))
     }
 
-    /// Per-directory strategy: recomputes the watched set and diffs the watches. On the
-    /// watch limit it falls back to the git dirs; whether that happened now.
-    fn resync(&mut self) -> bool {
+    /// Per-directory strategy: watches the working tree in one pass, each directory
+    /// before it is listed. Without an ignore matcher (the repository does not open)
+    /// nothing is ignored: too many watches beat none. Whether the limit was reached.
+    fn initial_scan(&mut self) -> bool {
+        let Some(d) = self.dirs.as_mut() else {
+            return false;
+        };
+        let root = d.root.clone();
+        let classifier = &mut self.classifier;
+        let limited = match d.scan(&mut self.backend, &root, &mut |rel| {
+            classifier.ignored_dir(rel)
+        }) {
+            Ok(_) => false,
+            Err(LimitReached) => d.fall_back(&mut self.backend),
+        };
+        self.tracked = self.classifier.matcher().map(|m| m.tracked_dirs());
+        limited
+    }
+
+    /// Per-directory strategy: brings the watches up to date with the ignore rules and
+    /// the index. `Full` walks the working tree and diffs; `Index` only revisits the
+    /// directories whose tracked state changed (no filesystem access when none did).
+    /// On the watch limit it falls back to the git dirs; whether that happened now.
+    /// Without an ignore matcher the watches stay as they are until a later window.
+    fn resync(&mut self, kind: Resync) -> bool {
         let Some(d) = self.dirs.as_mut().filter(|d| !d.degraded) else {
             return false;
         };
-        let want = match self.classifier.matcher() {
-            Some(m) => watch_set(&d.root, m, &*d.read_dir),
-            None => walk(&d.root, &mut |_| false, &*d.read_dir),
+        let Some(m) = self.classifier.matcher() else {
+            self.classifier.dirty = true;
+            self.pending_resync = true;
+            return false;
         };
-        match d.sync(&mut self.backend, &want) {
+        let tracked = m.tracked_dirs();
+        // `Ok`: the full set to watch; `Err`: the tracked directories to diff against.
+        let plan = match (kind, self.tracked.take()) {
+            (Resync::Index, Some(old)) => Err(old),
+            _ => Ok(watch_set(&d.root, m, &*d.read_dir)),
+        };
+        let classifier = &mut self.classifier;
+        let ignored = &mut |rel: &Path| classifier.ignored_dir(rel);
+        let result = match plan {
+            Ok(want) => d.sync(&mut self.backend, &want, ignored),
+            Err(old) => d.retrack(&mut self.backend, &old, &tracked, ignored),
+        };
+        self.tracked = Some(tracked);
+        match result {
             Ok(()) => false,
             Err(LimitReached) => d.fall_back(&mut self.backend),
         }
+    }
+
+    /// A git-dir watch whose directory is gone (`active == false`) and was created at
+    /// `path` is added again; whether `path` is one of the git-dir watches.
+    fn rewatch_git(&mut self, path: &Path) -> bool {
+        let Some(g) = self.git.iter_mut().find(|g| g.path == path) else {
+            return false;
+        };
+        if !g.active {
+            g.active = self.backend.watch(&g.path, g.mode).is_ok();
+        }
+        true
     }
 
     fn absorb(&mut self, w: &mut Window, event: notify::Result<Event>) {
@@ -656,7 +780,7 @@ impl<B: WatchBackend> Pipeline<B> {
             return;
         }
         if event.need_rescan() {
-            w.resync = true;
+            w.resync = Resync::Full;
             return;
         }
         let paths = &event.paths[..];
@@ -672,14 +796,21 @@ impl<B: WatchBackend> Pipeline<B> {
             }
             _ => (&[][..], &[][..]),
         };
-        if paths.iter().any(|p| {
-            self.classifier
-                .targets
-                .relative(p)
-                .is_some_and(|rel| changes_ignore_rules(&rel))
-        }) {
-            w.resync = true;
+        for rel in paths
+            .iter()
+            .filter_map(|p| self.classifier.targets.relative(p))
+        {
+            if rel == Path::new(".git/index") {
+                w.resync = w.resync.max(Resync::Index);
+            } else if changes_ignore_rules(&rel) {
+                w.resync = Resync::Full;
+            }
         }
+        for g in self.git.iter_mut().filter(|g| gone.contains(&g.path)) {
+            g.active = false;
+            let _ = self.backend.unwatch(&g.path);
+        }
+        let new: Vec<&PathBuf> = new.iter().filter(|p| !self.rewatch_git(p)).collect();
         let Some(d) = self.dirs.as_mut() else {
             return;
         };
@@ -726,7 +857,10 @@ impl<B: WatchBackend> Pipeline<B> {
         on_change: &dyn Fn(InvalidateScope),
         on_error: &dyn Fn(String),
     ) {
-        if w.resync && self.resync() {
+        if std::mem::take(&mut self.pending_resync) {
+            w.resync = Resync::Full;
+        }
+        if w.resync != Resync::No && self.resync(w.resync) {
             w.error = Some(WATCH_LIMIT_MESSAGE.to_string());
         }
         self.publish();
@@ -738,9 +872,11 @@ impl<B: WatchBackend> Pipeline<B> {
         }
     }
 
-    /// State after a caught panic may be half-updated: decide ignores afresh.
+    /// State after a caught panic may be half-updated (a lost directory event, say):
+    /// decide ignores afresh and resync the watches when the next window ends.
     fn recover(&mut self) {
         self.classifier.dirty = true;
+        self.pending_resync = true;
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -750,7 +886,13 @@ impl<B: WatchBackend> Pipeline<B> {
             .as_ref()
             .map(|d| d.dirs.clone())
             .unwrap_or_default();
-        *self.probe.lock().unwrap() = dirs;
+        let git = self
+            .git
+            .iter()
+            .filter(|g| g.active)
+            .map(|g| g.path.clone())
+            .collect();
+        *self.probe.lock().unwrap() = Probe { dirs, git };
     }
 
     #[cfg(not(all(test, target_os = "linux")))]
@@ -819,7 +961,7 @@ pub struct RepoWatcher {
     stop: mpsc::Sender<Msg>,
     thread: Option<JoinHandle<()>>,
     #[cfg(all(test, target_os = "linux"))]
-    probe: std::sync::Arc<std::sync::Mutex<BTreeSet<PathBuf>>>,
+    probe: std::sync::Arc<std::sync::Mutex<Probe>>,
 }
 
 impl Drop for RepoWatcher {
@@ -1813,7 +1955,7 @@ mod tests {
         // Ignoring `src/` drops its watches once the window ends.
         let gi = write(&t, ".gitignore", "node_modules/\nsrc/\n");
         let w = fed(&mut p, vec![modify(gi)]);
-        assert!(w.resync && w.scope.worktree, "{w:?}");
+        assert!(w.resync == Resync::Full && w.scope.worktree, "{w:?}");
         let w = Window {
             scope: InvalidateScope::default(),
             ..w
@@ -1824,7 +1966,10 @@ mod tests {
         // `.git/info/exclude` changes nothing visible, yet still resyncs.
         let ex = write(&t, ".git/info/exclude", "lib/\n");
         let w = fed(&mut p, vec![modify(ex)]);
-        assert!(w.resync && !w.is_empty(), "{w:?}");
+        assert!(
+            w.resync == Resync::Full && w.scope == InvalidateScope::default(),
+            "{w:?}"
+        );
         flushed(&mut p, w);
         assert_eq!(fake.watches(&root), expect(&[""]));
 
@@ -1832,7 +1977,7 @@ mod tests {
         write(&t, "node_modules/pkg/keep.js", "k");
         t.git(&["add", "-f", "node_modules/pkg/keep.js"]);
         let w = fed(&mut p, vec![modify(root.join(".git/index"))]);
-        assert!(w.resync);
+        assert_eq!(w.resync, Resync::Index);
         let w = Window {
             scope: InvalidateScope::default(),
             ..w
@@ -1991,6 +2136,174 @@ mod tests {
         assert!(s.errors.try_recv().is_err());
     }
 
+    // ---- review fixes: start race, missing matcher, panic recovery, late info/ ----
+
+    impl Fake {
+        fn is_watched(&self, path: &Path) -> bool {
+            self.0.lock().unwrap().active.contains_key(path)
+        }
+    }
+
+    /// Ends a window the way the watcher thread does, accepting any change; an error
+    /// fails the test.
+    fn flushed_quietly(p: &mut Pipeline<Fake>, w: Window) {
+        p.flush(w, &|_| {}, &|e| panic!("unexpected error {e}"));
+    }
+
+    #[test]
+    fn start_watches_each_directory_before_listing_it() {
+        let t = TestRepo::new();
+        mkdir(&t, "src/a");
+        let root = root_of(&t);
+        let fake = Fake::default();
+        let (seen, src) = (fake.clone(), root.join("src"));
+        let read_dir: ReadDir = Box::new(move |dir: &Path| {
+            assert!(
+                seen.is_watched(dir),
+                "{} listed before watched",
+                dir.display()
+            );
+            // Made after `src` is watched and before it is listed: the listing finds it.
+            if dir == src {
+                std::fs::create_dir_all(src.join("late")).unwrap();
+            }
+            read_subdirs(dir)
+        });
+        let (_p, limited) = Pipeline::start(
+            targets_of(&t),
+            fake.clone(),
+            Strategy::PerDirectory,
+            read_dir,
+        )
+        .unwrap();
+        assert!(!limited);
+        assert_eq!(
+            fake.watches(&root),
+            expect(&["", "src", "src/a", "src/late"])
+        );
+    }
+
+    #[test]
+    fn a_resync_without_a_matcher_keeps_the_watches_and_retries_later() {
+        let t = TestRepo::new();
+        t.commit(".gitignore", "node_modules/\n", "ignore");
+        mkdir(&t, "src");
+        mkdir(&t, "node_modules/pkg");
+        let root = root_of(&t);
+        let fake = Fake::default();
+        let (mut p, _) = per_directory(&t, &fake);
+        assert_eq!(fake.watches(&root), expect(&["", "src"]));
+
+        // The repository does not open while `src/` becomes ignored.
+        std::fs::rename(root.join(".git"), root.join("git-away")).unwrap();
+        let gi = write(&t, ".gitignore", "node_modules/\nsrc/\n");
+        let w = fed(&mut p, vec![modify(gi)]);
+        flushed_quietly(&mut p, w);
+        // Not "nothing is ignored": node_modules/ stays unwatched, src/ watched.
+        assert_eq!(fake.watches(&root), expect(&["", "src"]));
+
+        // Back again: the next window resyncs, with whatever it is about.
+        std::fs::rename(root.join("git-away"), root.join(".git")).unwrap();
+        let w = fed(&mut p, vec![modify(root.join("a.txt"))]);
+        flushed_quietly(&mut p, w);
+        assert_eq!(fake.watches(&root), expect(&[""]));
+    }
+
+    #[test]
+    fn a_panic_resyncs_the_watches_at_the_next_window() {
+        let t = TestRepo::new();
+        t.commit("a.txt", "a\n", "first");
+        mkdir(&t, "src");
+        let root = root_of(&t);
+        let fake = Fake::default();
+        let (mut p, limited) = per_directory(&t, &fake);
+        p.classifier.hook = Some(Box::new(|path: &Path| {
+            if path.ends_with("boom") {
+                std::panic::resume_unwind(Box::new("injected failure"));
+            }
+        }));
+        let s = spawned(p, limited);
+        // A directory whose event was lost, as if in the panicking window.
+        mkdir(&t, "src/missed");
+        s.tx.send(Msg::Event(modify(root.join("boom")))).unwrap();
+        assert!(s.errors.recv_timeout(WAIT).unwrap().contains("injected"));
+        s.tx.send(Msg::Event(modify(root.join("a.txt")))).unwrap();
+        assert_eq!(s.changed.recv_timeout(WAIT).unwrap(), worktree_only());
+        assert_eq!(fake.watches(&root), expect(&["", "src", "src/missed"]));
+    }
+
+    #[test]
+    fn a_late_info_directory_gets_its_watch() {
+        use notify::event::CreateKind;
+        let t = TestRepo::new();
+        let root = root_of(&t);
+        std::fs::remove_dir_all(root.join(".git/info")).unwrap();
+        let fake = Fake::default();
+        let (mut p, _) = per_directory(&t, &fake);
+        let without_info = |w: Vec<(String, RecursiveMode)>| -> Vec<(String, RecursiveMode)> {
+            w.into_iter().filter(|(d, _)| d != ".git/info").collect()
+        };
+        assert_eq!(fake.watches(&root), without_info(expect(&[""])));
+        let info = root.join(".git/info");
+        std::fs::create_dir(&info).unwrap();
+        fed(
+            &mut p,
+            vec![event(EventKind::Create(CreateKind::Folder), info)],
+        );
+        assert_eq!(fake.watches(&root), expect(&[""]));
+    }
+
+    #[test]
+    fn an_index_change_walks_only_directories_whose_tracked_state_changed() {
+        let t = TestRepo::new();
+        t.commit(".gitignore", "node_modules/\n", "ignore");
+        t.commit("src/a.txt", "a\n", "src");
+        mkdir(&t, "node_modules/pkg");
+        let root = root_of(&t);
+        let fake = Fake::default();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let counted = reads.clone();
+        let read_dir: ReadDir = Box::new(move |dir: &Path| {
+            counted.fetch_add(1, SeqCst);
+            read_subdirs(dir)
+        });
+        let (mut p, _) = Pipeline::start(
+            targets_of(&t),
+            fake.clone(),
+            Strategy::PerDirectory,
+            read_dir,
+        )
+        .unwrap();
+        let index = root.join(".git/index");
+        let index_window = |p: &mut Pipeline<Fake>| {
+            let w = fed(p, vec![modify(index.clone())]);
+            assert_eq!(w.resync, Resync::Index);
+            flushed_quietly(p, w);
+        };
+        assert_eq!(fake.watches(&root), expect(&["", "src"]));
+
+        // Staging a file where tracked files already live: no directory is listed.
+        write(&t, "src/b.txt", "b");
+        t.git(&["add", "src/b.txt"]);
+        reads.store(0, SeqCst);
+        index_window(&mut p);
+        assert_eq!(reads.load(SeqCst), 0);
+        assert_eq!(fake.watches(&root), expect(&["", "src"]));
+
+        // A tracked file in a new directory of an ignored tree: just that directory.
+        write(&t, "node_modules/keep.js", "k");
+        t.git(&["add", "-f", "node_modules/keep.js"]);
+        index_window(&mut p);
+        assert_eq!(fake.watches(&root), expect(&["", "node_modules", "src"]));
+        assert_eq!(reads.load(SeqCst), 1);
+
+        // Untracked again: its watch goes, still without a walk.
+        t.git(&["rm", "-q", "--cached", "node_modules/keep.js"]);
+        index_window(&mut p);
+        assert_eq!(fake.watches(&root), expect(&["", "src"]));
+        assert_eq!(reads.load(SeqCst), 1);
+    }
+
     // ---- real inotify (Linux; run on macOS through scripts/linux-check.sh) ----
 
     #[cfg(target_os = "linux")]
@@ -1999,9 +2312,13 @@ mod tests {
             root_of(&self.repo)
         }
 
-        fn watched_dirs(&self) -> BTreeSet<PathBuf> {
+        fn probe(&self) -> Probe {
             let w = self.watcher.as_ref().expect("a running watcher");
             w.probe.lock().unwrap().clone()
+        }
+
+        fn watched_dirs(&self) -> BTreeSet<PathBuf> {
+            self.probe().dirs
         }
     }
 
@@ -2030,7 +2347,7 @@ mod tests {
         w.write("node_modules/c/d/x.js", "x");
         w.assert_quiet();
         let root = w.root();
-        let dirs = w.watched_dirs();
+        let Probe { dirs, git } = w.probe();
         assert!(dirs.contains(&root), "{dirs:?}");
         assert!(
             dirs.iter()
@@ -2038,6 +2355,12 @@ mod tests {
                     && !d.starts_with(root.join(".git"))),
             "{dirs:?}"
         );
+        // The git dir itself, refs/ (recursive) and info/: never objects/ or logs/.
+        let dot_git = root.join(".git");
+        let want: BTreeSet<PathBuf> = [dot_git.clone(), dot_git.join("refs"), dot_git.join("info")]
+            .into_iter()
+            .collect();
+        assert_eq!(git, want);
         w.assert_alive();
     }
 }

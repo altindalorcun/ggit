@@ -2,7 +2,7 @@
 //! can skip build output and other ignored trees.
 
 use crate::repo::{Repo, RepoError};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 
 /// The repository's exclude rules (`.gitignore` files, `.git/info/exclude`,
@@ -85,6 +85,32 @@ impl IgnoreMatcher {
         } else {
             self.excluded(rel, gix::index::entry::Mode::FILE)
         }
+    }
+
+    /// The directories holding tracked entries at any depth, plus gitlinks (submodules)
+    /// themselves, root-relative and without the root: the directories whose
+    /// [`is_ignored_dir`](Self::is_ignored_dir) answer depends on the index. From the
+    /// index snapshot only (no filesystem access).
+    pub fn tracked_dirs(&self) -> BTreeSet<PathBuf> {
+        let mut out = BTreeSet::new();
+        for entry in self.index.entries() {
+            let Ok(path) = gix::path::from_bstr(entry.path(&self.index)) else {
+                continue;
+            };
+            let mut dir = if entry.mode == gix::index::entry::Mode::COMMIT {
+                Some(path.as_ref())
+            } else {
+                path.parent()
+            };
+            while let Some(d) = dir.filter(|d| !d.as_os_str().is_empty()) {
+                // Its ancestors are in already.
+                if !out.insert(d.to_path_buf()) {
+                    break;
+                }
+                dir = d.parent();
+            }
+        }
+        out
     }
 
     /// A path that is not valid for git counts as tracked, so its event is kept.
@@ -196,6 +222,27 @@ mod tests {
         assert!(!m.is_ignored_dir(Path::new("vendor/target")));
         assert!(!m.is_ignored_dir(Path::new("vendor")));
         assert!(m.is_ignored_dir(Path::new("vendor/target/other")));
+    }
+
+    #[test]
+    fn tracked_dirs_are_the_directories_above_tracked_entries_and_gitlinks() {
+        let t = TestRepo::new();
+        t.commit("top.txt", "t", "top");
+        t.commit("a/b/c.txt", "c", "deep");
+        t.commit("a/d.txt", "d", "shallow");
+        let head = t.git(&["rev-parse", "HEAD"]);
+        let head = head.trim();
+        t.git(&[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{head},vendor/sub"),
+        ]);
+        let want: std::collections::BTreeSet<PathBuf> = ["a", "a/b", "vendor", "vendor/sub"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(matcher(&t).tracked_dirs(), want);
     }
 
     #[test]
