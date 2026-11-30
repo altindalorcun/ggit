@@ -160,7 +160,7 @@
 - Modify: `src/features/commit-detail/*` (shared list + 100 ms selection debounce), `src/features/graph/GraphView.tsx` (WIP row), `src/features/commit-detail/DiffView.tsx` (worktree diffs + hunk actions), `src/app/AppShell.tsx`, i18n
 
 **Interfaces:**
-- WIP row: when `status.isClean` is false, a pseudo-row above HEAD's row (label with counts, dashed node joined to HEAD's lane); selecting it (`"WIP"`) shows `ChangesPanel` in the detail region.
+- WIP row: when `status.isClean` is false, a pseudo-row at the top of the graph (label with counts, dashed node; when HEAD is the top commit it sits in HEAD's lane, otherwise in its own free lane with a dashed connector down to HEAD's node that never overlays other commits); selecting it (`"WIP"`) shows `ChangesPanel` in the detail region.
 - `ChangesPanel`: Unstaged (incl. untracked) and Staged sections with counts and Stage All / Unstage All; rows with status icon, path (dir muted), hover/focus actions Stage/Unstage and Discard (risky); Space toggles stage on the focused row; Shift/⌘ multi-select for batch actions; conflicted files listed read-only with a note; Refresh IconButton.
 - Shared `FileList` virtualized above 200 rows, used by Changes and commit detail. Commit-detail query debounced 100 ms on selection change.
 - DiffView for worktree files: per-hunk buttons — unstaged: Stage hunk, Discard hunk (risky); staged: Unstage hunk; untracked: Stage hunk / Stage file. After an action the diff refetches and keeps scroll near the acted hunk.
@@ -216,3 +216,19 @@ Added after the Task 2.6 review. On Linux (`notify` `WatcherKind::Inotify`) a re
 - [ ] **Step 1: Failing tests:** pure set-computation function (tree + ignore rules → directory set) table tests; on Linux (Docker): new nested dir created after start → edit inside it detected; ignored `node_modules/` creates no watches; simulated ENOSPC (inject via a test seam) → fallback + event.
 - [ ] **Step 2–4:** FAIL → implement → PASS (macOS natively; Linux via `scripts/linux-check.sh`).
 - [ ] **Step 5:** Commit `feat(tauri): non-recursive inotify watcher strategy for Linux`.
+
+### Task 2.8b: Bounded argv for path lists (core + UI)
+
+Added during Task 2.8. Stage All / Unstage All / Discard on a large working tree sends every path in one invocation; `git add -- <50k paths>` exceeds `ARG_MAX` on macOS/Linux and the ~32K-character command line on Windows. `git clean` has no `--pathspec-from-file`, so chunking is the uniform route.
+
+**Files:** Modify `crates/ggit-core/src/ops/index.rs` (+ `ops/mod.rs` if shared), `crates/ggit-core/tests/ops.rs`; `src/features/actions/CommandPreviewDialog.tsx` (+ test), i18n.
+
+**Interfaces:**
+- `ops::ARGV_PATH_BUDGET: usize = 24 * 1024` — max total bytes of path arguments (each path's UTF-8 length + 1) per invocation, chosen to fit Windows with headroom. `plan_stage`, `plan_unstage` (both branches) and `plan_discard` (restore and clean separately) split their path list into consecutive invocations, each carrying the same fixed args, `--`, and a chunk that fits the budget; order preserved; a single path longer than the budget still goes alone.
+- Run-time fingerprint/rebuild from Task 2.6 must produce byte-equal invocations for the same input (chunking is deterministic).
+- `execute` already stops at the first failure; nothing new.
+- Command Preview: a plan with more than 3 invocations, or a command with more than 50 path arguments, shows a collapsed form — the first command's fixed args and first 50 paths, then a muted "+N more paths in M commands" line — with Copy copying the full exact text of every command. Below that threshold nothing changes.
+
+- [ ] **Step 1: Failing tests:** 5,000 paths of 40 bytes → `plan_stage` yields ≥ 2 invocations, each path-arg total ≤ budget, concatenated paths equal the input; real TestRepo with 3,000 untracked files → Stage All then porcelain shows all staged; discard of mixed tracked/untracked large lists; a 30 KiB path alone in its own invocation; preview collapses at 51 paths and copies the full text.
+- [ ] **Step 2–4:** FAIL → implement → PASS; clippy; bindings.
+- [ ] **Step 5:** Commit `fix(core): split long path lists across git invocations`.
