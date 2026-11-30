@@ -4,7 +4,6 @@ use ggit_core::cli::env::{effective_path, resolve_login_path};
 use ggit_core::cli::{CommandLogEntry, CommandSink, GitCli, GitInvocation, MAX_LOGGED_BYTES};
 use ggit_core::error::GitError;
 use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -18,10 +17,24 @@ impl CommandSink for VecSink {
     }
 }
 
+/// Writes an executable script. A child `sh` writes it, so this process never holds a
+/// writable descriptor of it: on Linux, a parallel test forking while one is open makes
+/// running the script fail with ETXTBSY ("Text file busy").
 fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    use std::io::Write;
     let p = dir.join(name);
-    std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut sh = std::process::Command::new("sh")
+        .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+        .arg(&p)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = sh.stdin.take().unwrap();
+    stdin
+        .write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
+        .unwrap();
+    drop(stdin);
+    assert!(sh.wait().unwrap().success());
     p
 }
 

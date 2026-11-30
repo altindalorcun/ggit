@@ -295,6 +295,7 @@ fn merge_conflict_appears_only_in_conflicted() {
         .args(["merge", "topic"])
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .envs(IDENTITY)
         .output()
         .unwrap();
     assert!(!out.status.success(), "merge should conflict");
@@ -399,12 +400,22 @@ fn submodule_head_moved_is_modified() {
     assert_eq!(s.unstaged[0].kind, StatusKind::Modified);
 }
 
+/// A committer identity: without one, `git merge` fails before merging wherever git
+/// cannot guess one from the host (containers, CI).
+const IDENTITY: [(&str, &str); 4] = [
+    ("GIT_AUTHOR_NAME", "Test"),
+    ("GIT_AUTHOR_EMAIL", "test@example.com"),
+    ("GIT_COMMITTER_NAME", "Test"),
+    ("GIT_COMMITTER_EMAIL", "test@example.com"),
+];
+
 fn git_in(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
     Command::new("git")
         .current_dir(dir)
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .envs(IDENTITY)
         .output()
         .unwrap()
 }
