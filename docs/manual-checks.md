@@ -138,6 +138,14 @@ raw git error.
 Expected: the script passes, and the WIP row and Changes list update within 1 second for
 each change, with idle CPU near zero afterwards.
 
+## Known behaviour
+
+- When a status read finds stat-only changes, ggit runs `git update-index -q --refresh`
+  in the background, which briefly takes `.git/index.lock`. A git command run in a
+  terminal at that exact moment can fail with "index.lock exists"; running it again
+  works. The refresh is throttled (at most every 30 s, backing off exponentially up to
+  10 minutes) and is roughly what `git status` itself does.
+
 ## Results
 
 | ID | Check | Platform | Date / build | Result |

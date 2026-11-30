@@ -6,4 +6,8 @@ ggit reads repository state (commit graph, log, status, diffs) in-process with g
 
 - A system `git` is a hard runtime requirement; ggit checks for it on first launch.
 - After any write, cached read state must be invalidated and re-read through gitoxide.
+- To keep status fast, a background `git update-index -q --refresh` briefly takes
+  `index.lock`; a terminal git command at that exact moment can fail with "index.lock
+  exists". It is throttled with exponential backoff and is roughly what `git status`
+  does anyway.
 - Do not "optimise" writes by moving them into gitoxide/libgit2: that breaks hooks, signing and the Command Log guarantee.
