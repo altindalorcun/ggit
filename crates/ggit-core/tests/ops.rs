@@ -1054,7 +1054,6 @@ async fn hash_lines_survive_in_the_commit_message() {
 #[cfg(unix)]
 #[tokio::test]
 async fn rejecting_commit_msg_hook_is_failed_with_its_text() {
-    use std::os::unix::fs::PermissionsExt;
     let t = test_repo();
     t.commit("a.txt", "a\n", "base");
     write(&t, "a.txt", "b\n");
@@ -1062,12 +1061,10 @@ async fn rejecting_commit_msg_hook_is_failed_with_its_text() {
     let hook = t.path().join(".git/hooks/commit-msg");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
     // Mentions phrases the classifier knows, to prove they are not misread.
-    std::fs::write(
+    ggit_core::testing::write_executable(
         &hook,
         "#!/bin/sh\necho 'commit-msg: subject needs a ticket (patch failed: policy)' >&2\nexit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let plan = plan_commit("no ticket", false).unwrap();
     let err = run(&t, &plan).await.unwrap_err();
     assert!(

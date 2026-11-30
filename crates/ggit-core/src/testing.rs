@@ -6,6 +6,27 @@ use std::process::Command;
 use std::sync::atomic::{AtomicI64, Ordering};
 use tempfile::TempDir;
 
+/// Writes an executable file (mode 755) at `path`. A child `sh` writes it, so this
+/// process never holds a writable descriptor of it: on Linux, a parallel test forking
+/// while one is open makes running the file fail with ETXTBSY ("Text file busy").
+#[cfg(unix)]
+pub fn write_executable(path: &Path, content: &str) {
+    use std::io::Write;
+    let mut sh = Command::new("sh")
+        .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn sh");
+    let mut stdin = sh.stdin.take().expect("piped stdin");
+    stdin.write_all(content.as_bytes()).expect("write script");
+    drop(stdin);
+    assert!(
+        sh.wait().expect("wait for sh").success(),
+        "writing {path:?} failed"
+    );
+}
+
 /// 2020-01-01T00:00:00Z
 const BASE_TIME: i64 = 1_577_836_800;
 

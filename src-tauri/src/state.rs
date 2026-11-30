@@ -171,7 +171,6 @@ pub fn command_sink(app: AppHandle) -> Arc<dyn CommandSink> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
 
     struct NullSink;
@@ -188,8 +187,7 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         let with_git = tempfile::tempdir().unwrap();
         let fake = with_git.path().join("git");
-        std::fs::write(&fake, "#!/bin/sh\necho 'git version 2.40.1'\n").unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ggit_core::testing::write_executable(&fake, "#!/bin/sh\necho 'git version 2.40.1'\n");
 
         let path = Arc::new(Mutex::new(empty.path().as_os_str().to_owned()));
         let state = state_with_path(path.clone());
@@ -226,8 +224,7 @@ mod tests {
 
         let with_git = tempfile::tempdir().unwrap();
         let fake = with_git.path().join("git");
-        std::fs::write(&fake, "#!/bin/sh\necho 'git version 2.40.1'\n").unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ggit_core::testing::write_executable(&fake, "#!/bin/sh\necho 'git version 2.40.1'\n");
         *path.lock().unwrap() = with_git.path().as_os_str().to_owned();
         state.probe_git(Arc::new(NullSink)).await;
         assert_eq!(kind(state.git_for_write(wait).await), None);
@@ -237,8 +234,7 @@ mod tests {
     async fn a_write_waits_for_a_running_probe() {
         let with_git = tempfile::tempdir().unwrap();
         let fake = with_git.path().join("git");
-        std::fs::write(&fake, "#!/bin/sh\necho 'git version 2.40.1'\n").unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ggit_core::testing::write_executable(&fake, "#!/bin/sh\necho 'git version 2.40.1'\n");
         let path = Arc::new(Mutex::new(with_git.path().as_os_str().to_owned()));
         let state = Arc::new(state_with_path(path));
         let prober = state.clone();
@@ -253,15 +249,10 @@ mod tests {
         let fake = with_git.path().join("git");
         // Records start/end markers; overlapping probes would interleave them.
         let log = with_git.path().join("log");
-        std::fs::write(
-            &fake,
-            format!(
+        ggit_core::testing::write_executable(&fake, &format!(
                 "#!/bin/sh\necho start >> {l}\n/bin/sleep 0.2\necho end >> {l}\necho 'git version 2.40.1'\n",
                 l = log.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ),);
         let path = Arc::new(Mutex::new(with_git.path().as_os_str().to_owned()));
         let state = Arc::new(state_with_path(path));
         let (a, b) = (state.clone(), state.clone());
