@@ -14,6 +14,11 @@ pub use index::{
     plan_discard, plan_discard_hunk, plan_stage, plan_stage_hunk, plan_unstage, plan_unstage_hunk,
 };
 
+/// Max total bytes of path arguments (each path's UTF-8 length + 1) in one git
+/// invocation. Long path lists are split across invocations so a single command line
+/// stays well under the OS limits (`ARG_MAX` on Unix, ~32K characters on Windows).
+pub const ARGV_PATH_BUDGET: usize = 24 * 1024;
+
 use crate::cli::{CommandOutput, GitCli, GitInvocation};
 use crate::error::{ErrorKind, GitError};
 use serde::Serialize;

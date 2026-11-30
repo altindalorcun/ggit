@@ -8,6 +8,7 @@ use ggit_core::error::{ErrorKind, GitError};
 use ggit_core::ops::{
     classify_error, execute, plan_commit, plan_discard, plan_discard_hunk, plan_stage,
     plan_stage_hunk, plan_unstage, plan_unstage_hunk, OpKind, OpPlan, RiskyConsequence,
+    ARGV_PATH_BUDGET,
 };
 use ggit_core::repo::{open, RepoError};
 use ggit_core::testing::TestRepo;
@@ -1460,4 +1461,128 @@ fn plans_carry_their_kind() {
     assert_eq!(plan_stage(&repo, &["a.txt"]).unwrap().kind, OpKind::Paths);
     assert_eq!(plan_unstage(&repo, &["a.txt"]).unwrap().kind, OpKind::Paths);
     assert_eq!(plan_commit("m", false).unwrap().kind, OpKind::Commit);
+}
+
+// ---- bounded argv for long path lists -------------------------------------------
+
+fn path_args(inv: &ggit_core::cli::GitInvocation) -> &[String] {
+    let at = inv.args.iter().position(|a| a == "--").expect("-- present");
+    &inv.args[at + 1..]
+}
+
+fn path_bytes(inv: &ggit_core::cli::GitInvocation) -> usize {
+    path_args(inv).iter().map(|p| p.len() + 1).sum()
+}
+
+fn many_paths(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("dir/{i:032}.txt")).collect() // 40 bytes each
+}
+
+#[test]
+fn long_stage_list_is_split_within_the_budget_in_order() {
+    let t = test_repo();
+    let paths = many_paths(5_000);
+    assert!(paths.iter().all(|p| p.len() == 40));
+    let plan = plan_stage(&open(t.path()).unwrap(), &paths).unwrap();
+    assert!(plan.invocations.len() >= 2, "{}", plan.invocations.len());
+    let mut joined = Vec::new();
+    for inv in &plan.invocations {
+        assert_eq!(inv.args[0], "--literal-pathspecs");
+        assert_eq!(inv.args[1], "add");
+        assert!(path_bytes(inv) <= ARGV_PATH_BUDGET);
+        joined.extend(path_args(inv).iter().cloned());
+    }
+    assert_eq!(joined, paths);
+    // deterministic
+    let again = plan_stage(&open(t.path()).unwrap(), &paths).unwrap();
+    assert_eq!(plan.invocations, again.invocations);
+}
+
+#[test]
+fn a_path_longer_than_the_budget_gets_its_own_invocation() {
+    let t = test_repo();
+    let long = format!("{}.txt", "a".repeat(30 * 1024));
+    let paths = vec![
+        "small1.txt".to_string(),
+        long.clone(),
+        "small2.txt".to_string(),
+    ];
+    let plan = plan_stage(&open(t.path()).unwrap(), &paths).unwrap();
+    let groups: Vec<Vec<String>> = plan
+        .invocations
+        .iter()
+        .map(|i| path_args(i).to_vec())
+        .collect();
+    assert_eq!(
+        groups,
+        vec![
+            vec!["small1.txt".to_string()],
+            vec![long],
+            vec!["small2.txt".to_string()]
+        ]
+    );
+}
+
+#[tokio::test]
+async fn stage_all_of_thousands_of_untracked_files_then_unstage_all() {
+    let t = test_repo();
+    t.commit("base.txt", "x", "base");
+    let paths = many_paths(3_000);
+    for p in &paths {
+        write(&t, p, "x");
+    }
+    let repo = open(t.path()).unwrap();
+    let plan = plan_stage(&repo, &paths).unwrap();
+    assert!(plan.invocations.len() >= 2);
+    run(&t, &plan).await.unwrap();
+    let status = porcelain(&t);
+    assert_eq!(status.len(), 3_000);
+    assert!(status.iter().all(|(xy, _)| xy == "A."));
+    let plan = plan_unstage(&repo, &paths).unwrap();
+    assert!(plan.invocations.len() >= 2);
+    run(&t, &plan).await.unwrap();
+    assert!(porcelain(&t).iter().all(|(xy, _)| xy == "??"));
+}
+
+#[tokio::test]
+async fn discard_of_large_mixed_lists_splits_restore_and_clean() {
+    let t = test_repo();
+    let tracked: Vec<String> = (0..1_500).map(|i| format!("t/{i:035}.txt")).collect();
+    for p in &tracked {
+        write(&t, p, "old");
+    }
+    t.git(&["add", "-A"]);
+    t.git(&["commit", "-q", "-m", "base"]);
+    for p in &tracked {
+        write(&t, p, "new");
+    }
+    let untracked: Vec<String> = (0..1_500).map(|i| format!("u/{i:035}.txt")).collect();
+    for p in &untracked {
+        write(&t, p, "x");
+    }
+    let all: Vec<String> = tracked.iter().chain(&untracked).cloned().collect();
+    let plan = plan_discard(&open(t.path()).unwrap(), &all).unwrap();
+    let restores = plan
+        .invocations
+        .iter()
+        .filter(|i| i.args[1] == "restore")
+        .count();
+    let cleans = plan
+        .invocations
+        .iter()
+        .filter(|i| i.args[1] == "clean")
+        .count();
+    assert!(restores >= 2 && cleans >= 2, "{restores} {cleans}");
+    assert!(plan
+        .invocations
+        .iter()
+        .all(|i| path_bytes(i) <= ARGV_PATH_BUDGET));
+    match &plan.risky {
+        Some(RiskyConsequence::DiscardChanges { revert, delete }) => {
+            assert_eq!((revert.len(), delete.len()), (1_500, 1_500));
+        }
+        other => panic!("{other:?}"),
+    }
+    run(&t, &plan).await.unwrap();
+    assert!(porcelain(&t).is_empty());
 }

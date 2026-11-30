@@ -1,7 +1,7 @@
 //! Stage, unstage and discard: whole files and single hunks.
 
 use super::patch::{build_patch, FileHeader};
-use super::{invocation, OpKind, OpPlan, RiskyConsequence};
+use super::{invocation, OpKind, OpPlan, RiskyConsequence, ARGV_PATH_BUDGET};
 use crate::cli::GitInvocation;
 use crate::diff::worktree::{self, BlobMode, Conversion, Side, Sides};
 use crate::diff::{complete_hunks, is_binary, raw_hunks, DiffSide, LineKind};
@@ -39,22 +39,41 @@ fn validated(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<Vec<String>, Repo
     Ok(out)
 }
 
-/// `git --literal-pathspecs <sub...> -- <paths...>`
-fn path_command(sub: &[&str], paths: &[String]) -> GitInvocation {
-    let mut args = vec![LITERAL_PATHSPECS.to_string()];
-    args.extend(sub.iter().map(|s| s.to_string()));
-    args.push("--".into());
-    args.extend(paths.iter().cloned());
-    GitInvocation { args, stdin: None }
+/// `git --literal-pathspecs <sub...> -- <paths...>`, split into consecutive invocations
+/// whose path arguments fit `ARGV_PATH_BUDGET`. Order is preserved; a path that alone
+/// exceeds the budget gets an invocation of its own.
+fn path_commands(sub: &[&str], paths: &[String]) -> Vec<GitInvocation> {
+    let make = |chunk: &[String]| {
+        let mut args = vec![LITERAL_PATHSPECS.to_string()];
+        args.extend(sub.iter().map(|s| s.to_string()));
+        args.push("--".into());
+        args.extend(chunk.iter().cloned());
+        GitInvocation { args, stdin: None }
+    };
+    let mut out = Vec::new();
+    let (mut start, mut used) = (0, 0);
+    for (i, p) in paths.iter().enumerate() {
+        let cost = p.len() + 1;
+        if i > start && used + cost > ARGV_PATH_BUDGET {
+            out.push(make(&paths[start..i]));
+            (start, used) = (i, 0);
+        }
+        used += cost;
+    }
+    if start < paths.len() {
+        out.push(make(&paths[start..]));
+    }
+    out
 }
 
 /// `git add -- <paths>`: stages new, modified and deleted files alike.
 pub fn plan_stage(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<OpPlan, RepoError> {
     let paths = validated(repo, paths)?;
-    Ok(OpPlan::single(
-        OpKind::Paths,
-        path_command(&["add"], &paths),
-    ))
+    Ok(OpPlan {
+        kind: OpKind::Paths,
+        invocations: path_commands(&["add"], &paths),
+        risky: None,
+    })
 }
 
 /// `git restore --staged -- <paths>`; with an unborn HEAD (no commit to restore from),
@@ -69,7 +88,11 @@ pub fn plan_unstage(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<OpPlan, Re
     } else {
         &["restore", "--staged"]
     };
-    Ok(OpPlan::single(OpKind::Paths, path_command(sub, &paths)))
+    Ok(OpPlan {
+        kind: OpKind::Paths,
+        invocations: path_commands(sub, &paths),
+        risky: None,
+    })
 }
 
 /// Discards the working-tree changes of files (a Risky Action):
@@ -111,13 +134,8 @@ pub fn plan_discard(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<OpPlan, Re
             None => return Err(RepoError::PathNotChanged(p.clone())),
         }
     }
-    let mut invocations = Vec::new();
-    if !tracked.is_empty() {
-        invocations.push(path_command(&["restore", "--worktree"], &tracked));
-    }
-    if !untracked.is_empty() {
-        invocations.push(path_command(&["clean", "-f", "-q"], &untracked));
-    }
+    let mut invocations = path_commands(&["restore", "--worktree"], &tracked);
+    invocations.extend(path_commands(&["clean", "-f", "-q"], &untracked));
     Ok(OpPlan {
         kind: OpKind::Paths,
         invocations,

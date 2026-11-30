@@ -889,6 +889,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn chunked_stage_plan_runs_end_to_end_through_the_registry() {
+        let f = fixture().await;
+        let names: Vec<String> = (0..2_000).map(|i| format!("many/{i:032}.txt")).collect();
+        std::fs::create_dir_all(f.t.path().join("many")).unwrap();
+        for n in &names {
+            f.write(n, "x\n");
+        }
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let plan = f.plan(PathOp::Stage, &refs).await.unwrap();
+        assert!(plan.commands.len() >= 2, "{}", plan.commands.len());
+        // The run-time rebuild must reproduce the chunks byte for byte.
+        f.run(&plan).await.unwrap();
+        assert_eq!(f.log.with("add").len(), plan.commands.len());
+        let out = std::process::Command::new("git")
+            .current_dir(f.t.path())
+            .args(["diff", "--cached", "--name-only"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().lines().count(),
+            2_000
+        );
+    }
+
+    #[tokio::test]
     async fn paths_must_have_a_matching_change_in_status() {
         let f = fixture().await;
         // Clean tracked file: nothing to stage, unstage or discard.

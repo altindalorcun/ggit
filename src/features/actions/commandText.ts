@@ -60,6 +60,30 @@ export function formatCommand(args: readonly string[]): string {
   return ["git", ...args.map(quoteArg)].join(" ");
 }
 
+/** Index of the first path argument (after `--`); `args.length` when there are none. */
+function pathStart(args: readonly string[]): number {
+  const at = args.indexOf("--");
+  return at < 0 ? args.length : at + 1;
+}
+
+/** How many path arguments (those after `--`) a command carries. */
+export function countPaths(args: readonly string[]): number {
+  return args.length - pathStart(args);
+}
+
+/**
+ * Collapsed Command Preview: the command's fixed arguments and only its first `limit`
+ * paths, in the same quoted form as the full line.
+ */
+export function formatCommandHead(args: readonly string[], limit: number): string {
+  return formatCommand(args.slice(0, pathStart(args) + limit));
+}
+
+/** Every command's full text, one per line: what Copy puts on the clipboard. */
+export function formatCommands(commands: readonly { args: readonly string[] }[]): string {
+  return commands.map((c) => formatCommand(c.args)).join("\n");
+}
+
 /** Write controls, for their tooltips (`Tooltip command`). */
 export type WriteCommandKind =
   | "stage"
