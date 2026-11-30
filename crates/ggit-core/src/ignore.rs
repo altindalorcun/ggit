@@ -48,6 +48,18 @@ impl IgnoreMatcher {
     /// or below it; tracked-but-ignored files still count). A deleted path is decided by
     /// its ancestors and its own name as a file.
     pub fn is_ignored(&mut self, rel: &Path) -> bool {
+        let root = self.root.clone();
+        self.decide(rel, || root.join(rel).is_dir())
+    }
+
+    /// Like [`is_ignored`](Self::is_ignored) for a path known to be a directory, without
+    /// touching the filesystem: whether a watcher can leave `rel` and everything below
+    /// it unwatched (an excluded directory that holds tracked files is not ignored).
+    pub fn is_ignored_dir(&mut self, rel: &Path) -> bool {
+        self.decide(rel, || true)
+    }
+
+    fn decide(&mut self, rel: &Path, is_dir: impl FnOnce() -> bool) -> bool {
         let names: Vec<&std::ffi::OsStr> = rel
             .components()
             .filter_map(|c| match c {
@@ -68,7 +80,7 @@ impl IgnoreMatcher {
                 return true;
             }
         }
-        if self.root.join(rel).is_dir() {
+        if is_dir() {
             self.dir_excluded(rel)
         } else {
             self.excluded(rel, gix::index::entry::Mode::FILE)
@@ -166,6 +178,24 @@ mod tests {
         assert!(m.is_ignored(Path::new("pkg/dist/x.js")));
         assert!(m.is_ignored(Path::new("a/b/debug.log")));
         assert!(!m.is_ignored(Path::new("dist/y.js")));
+    }
+
+    #[test]
+    fn directories_are_decided_without_the_filesystem() {
+        let t = TestRepo::new();
+        t.commit(".gitignore", "target/\nnode_modules\n", "ignore");
+        write(&t, "vendor/target/keep.txt", "k");
+        t.git(&["add", "-f", "vendor/target/keep.txt"]);
+        let mut m = matcher(&t);
+        // None of these exist; `target/` only matches directories.
+        assert!(m.is_ignored_dir(Path::new("a/target")));
+        assert!(!m.is_ignored(Path::new("a/target")));
+        assert!(m.is_ignored_dir(Path::new("node_modules/x/y")));
+        assert!(!m.is_ignored_dir(Path::new("src")));
+        // An excluded directory holding a tracked file is not ignored.
+        assert!(!m.is_ignored_dir(Path::new("vendor/target")));
+        assert!(!m.is_ignored_dir(Path::new("vendor")));
+        assert!(m.is_ignored_dir(Path::new("vendor/target/other")));
     }
 
     #[test]

@@ -37,6 +37,9 @@ pub const MAX_PAGE: u32 = 2_000;
 /// last build is served, flagged with the (stale) graph generation it was built for.
 const MAX_GRAPH_RETRIES: u32 = 2;
 
+/// How long a failed watcher start waits before its one retry.
+const WATCH_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Source of every session generation and graph generation in this process.
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
@@ -492,8 +495,9 @@ impl RepoSession {
         }
     }
 
-    /// Starts this session's watcher; a failure is reported, never returned. Each batch
-    /// invalidates on the current Tokio runtime.
+    /// Starts this session's watcher, retrying once after [`WATCH_RETRY_DELAY`]; a
+    /// second failure is reported, never returned. Each batch invalidates on the
+    /// current Tokio runtime.
     async fn start_watching(self: &Arc<Self>) {
         let targets = match self.repo() {
             Ok(repo) => {
@@ -502,6 +506,49 @@ impl RepoSession {
             }
             Err(e) => return self.report_watch_failure(e.to_string()),
         };
+        let mut started = self.try_start_watcher(targets.clone()).await;
+        if started.is_err() {
+            tokio::time::sleep(self.watch_retry_delay()).await;
+            #[cfg(test)]
+            {
+                let before = self.hooks.before_watch_retry.lock().unwrap().take();
+                if let Some(f) = before {
+                    f();
+                }
+            }
+            if !self.closed.load(SeqCst) {
+                started = self.try_start_watcher(targets).await;
+            }
+        }
+        match started {
+            Ok(w) => {
+                let mut slot = self.watcher.lock().unwrap_or_else(PoisonError::into_inner);
+                // `close` sets `closed` before it empties the slot, so checking under the
+                // lock never leaves a watcher behind in a closed session.
+                let late = if self.closed.load(SeqCst) {
+                    Some(w)
+                } else {
+                    *slot = Some(w);
+                    None
+                };
+                drop(slot);
+                drop(late);
+            }
+            // Closed while waiting to retry: nobody is left to tell.
+            Err(_) if self.closed.load(SeqCst) => {}
+            Err(message) => self.report_watch_failure(message),
+        }
+        #[cfg(test)]
+        self.hooks.watch_starts.fetch_add(1, SeqCst);
+    }
+
+    /// One attempt at starting the watcher.
+    async fn try_start_watcher(
+        self: &Arc<Self>,
+        targets: WatchTargets,
+    ) -> Result<RepoWatcher, String> {
+        #[cfg(test)]
+        self.hooks.watch_attempts.fetch_add(1, SeqCst);
         let runtime = tokio::runtime::Handle::current();
         let on_change = {
             let weak = Arc::downgrade(self);
@@ -523,24 +570,16 @@ impl RepoSession {
             }
         };
         match blocking(move || Ok(watcher::start(targets, on_change, on_error))).await {
-            Ok(Ok(w)) => {
-                let mut slot = self.watcher.lock().unwrap_or_else(PoisonError::into_inner);
-                // `close` sets `closed` before it empties the slot, so checking under the
-                // lock never leaves a watcher behind in a closed session.
-                let late = if self.closed.load(SeqCst) {
-                    Some(w)
-                } else {
-                    *slot = Some(w);
-                    None
-                };
-                drop(slot);
-                drop(late);
-            }
-            Ok(Err(message)) => self.report_watch_failure(message),
-            Err(e) => self.report_watch_failure(e.to_string()),
+            Ok(started) => started,
+            Err(e) => Err(e.to_string()),
         }
+    }
+
+    fn watch_retry_delay(&self) -> std::time::Duration {
+        let delay = WATCH_RETRY_DELAY;
         #[cfg(test)]
-        self.hooks.watch_starts.fetch_add(1, SeqCst);
+        let delay = delay.min(*self.hooks.watch_retry_delay.lock().unwrap());
+        delay
     }
 
     fn stop_watching(&self) {
@@ -591,6 +630,13 @@ pub(crate) struct TestHooks {
     pub(crate) run_pause: Mutex<Option<Pause>>,
     /// Finished `start_watching` calls.
     watch_starts: std::sync::atomic::AtomicUsize,
+    /// Attempts at starting a watcher (a failed start is retried once).
+    watch_attempts: std::sync::atomic::AtomicUsize,
+    /// Caps [`WATCH_RETRY_DELAY`] (zero unless a test sets it).
+    watch_retry_delay: Mutex<std::time::Duration>,
+    /// Runs once between a failed watcher start and its retry.
+    #[allow(clippy::type_complexity)]
+    before_watch_retry: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Calls of `report_watch_failure` (each one logs).
     watch_failure_reports: std::sync::atomic::AtomicUsize,
 }
@@ -1329,9 +1375,41 @@ mod tests {
         session.start_watching().await;
         session.start_watching().await;
         assert!(session.watcher.lock().unwrap().is_none());
+        // Each start tried twice; the failures were logged each time, emitted once.
+        assert_eq!(session.hooks.watch_attempts.load(Ordering::SeqCst), 4);
+        assert_eq!(
+            session.hooks.watch_failure_reports.load(Ordering::SeqCst),
+            2
+        );
         let failed = rec.failed();
         assert_eq!(failed.len(), 1, "{failed:?}");
         assert_eq!(failed[0].repo_id, id);
+    }
+
+    #[tokio::test]
+    async fn a_failed_watcher_start_is_retried_once_after_a_delay() {
+        let (t, _) = ten_commits();
+        let (s, rec) = recording_sessions(false);
+        let id = open(&s, &t).await;
+        let session = s.get(&id).unwrap();
+        // The root is away for the first attempt and back for the retry.
+        let away = t.path().with_extension("away");
+        std::fs::rename(t.path(), &away).unwrap();
+        let delay = std::time::Duration::from_millis(50);
+        *session.hooks.watch_retry_delay.lock().unwrap() = delay;
+        let root = t.path().to_path_buf();
+        *session.hooks.before_watch_retry.lock().unwrap() =
+            Some(Box::new(move || std::fs::rename(&away, &root).unwrap()));
+        let started = std::time::Instant::now();
+        session.start_watching().await;
+        assert!(started.elapsed() >= delay);
+        assert_eq!(session.hooks.watch_attempts.load(Ordering::SeqCst), 2);
+        assert!(session.watcher.lock().unwrap().is_some());
+        assert!(rec.failed().is_empty(), "{:?}", rec.failed());
+        assert_eq!(
+            session.hooks.watch_failure_reports.load(Ordering::SeqCst),
+            0
+        );
     }
 
     #[test]
