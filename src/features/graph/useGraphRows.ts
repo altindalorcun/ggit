@@ -166,6 +166,9 @@ export function useGraphRows(repoId: string | null): GraphRows {
     }
     if (r.data.graphGeneration < generation) {
       // Built for an older graph: refetched once; it only counts once that is done.
+      // A failed refetch settles it as failed, like a first fetch that failed: the error
+      // shows and the page stays a skeleton, never filled with the older rows.
+      if (r.error && !r.isFetching) return;
       const updates = client.getQueryState(graphPageKey(repoId, generation, page))?.dataUpdateCount;
       const retried = (updates ?? 0) >= 2;
       if (!retried && !r.isFetching) stale.push(page);
@@ -222,30 +225,38 @@ export function useGraphRows(repoId: string | null): GraphRows {
     }
   }, [staleKey, generation, repoId, client]);
 
+  /** A cached page outside the shown set, only if it was built for the shown generation. */
+  const sameGeneration = useCallback(
+    (page: GraphPage | undefined) =>
+      page !== undefined && page.graphGeneration === shown.generation ? page : undefined,
+    [shown],
+  );
+
   const getRow = useCallback(
     (index: number) => {
       if (index < 0) return undefined;
       const page = Math.floor(index / GRAPH_PAGE_SIZE);
       const rows =
         shown.pages.get(page)?.rows ??
-        client.getQueryData<GraphPage>(graphPageKey(repoId, shown.generation, page))?.rows;
+        sameGeneration(client.getQueryData<GraphPage>(graphPageKey(repoId, shown.generation, page)))
+          ?.rows;
       return rows?.[index - page * GRAPH_PAGE_SIZE];
     },
-    [shown, client, repoId],
+    [shown, sameGeneration, client, repoId],
   );
 
   const findIndex = useCallback(
     (commitId: string) => {
       const cached = client
         .getQueriesData<GraphPage>({ queryKey: ["graph", repoId, shown.generation] })
-        .map(([, page]) => page);
+        .map(([, page]) => sameGeneration(page));
       for (const page of [...shown.pages.values(), ...cached]) {
         const hit = page && indexOfPage(page).get(commitId);
         if (hit !== undefined) return hit;
       }
       return undefined;
     },
-    [shown, client, repoId],
+    [shown, sameGeneration, client, repoId],
   );
 
   const first = shown.pages.get(0);

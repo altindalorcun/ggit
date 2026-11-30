@@ -91,4 +91,72 @@ describe("useGraphRows across graph generations", () => {
     expect(result.current.findIndex("New-3")).toBe(3);
     expect(result.current.findIndex("Old-3")).toBeUndefined();
   });
+
+  /** Loads generation 1 (Old) and returns once both pages are on screen. */
+  async function loadOld() {
+    vi.mocked(getGraphPage).mockImplementation(async (_id, start) => page("Old", 1, start, 1));
+    const hook = renderHook(() => useGraphRows(REPO), { wrapper });
+    await waitFor(() => expect(hook.result.current.getRow(550)?.commit.summary).toBe("Old 550"));
+    return hook;
+  }
+
+  const raise = (graphGeneration: number) =>
+    act(() =>
+      invalidateRepo(REPO, { refs: true, worktree: false, config: false, graphGeneration }),
+    );
+
+  it("surfaces a failed refetch of a stale page instead of holding the old rows forever", async () => {
+    const { result } = await loadOld();
+    let page1Calls = 0;
+    vi.mocked(getGraphPage).mockImplementation(async (_id, start) => {
+      if (start === 0) return page("New", 2, 0, 3);
+      page1Calls += 1;
+      // First answer is from the older graph; its one refetch fails.
+      if (page1Calls === 1) return page("Stale", 1, start, 1);
+      throw { kind: "io", message: "disk on fire" };
+    });
+    raise(2);
+
+    await waitFor(() => expect(result.current.error?.message).toBe("disk on fire"));
+    expect(page1Calls).toBe(2);
+    expect(result.current.status).toBe("ready");
+    expect(result.current.generation).toBe(2);
+    expect(result.current.getRow(0)?.commit.summary).toBe("New 0");
+    // The failed page is left as a skeleton, never filled with the stale rows.
+    expect(result.current.getRow(550)).toBeUndefined();
+    expect(result.current.findIndex("Stale-550")).toBeUndefined();
+  });
+
+  it("shows the error state when page 0 of a new generation fails", async () => {
+    const { result } = await loadOld();
+    vi.mocked(getGraphPage).mockImplementation(async (_id, start) => {
+      if (start === 0) throw { kind: "io", message: "disk on fire" };
+      return page("New", 2, start, 3);
+    });
+    raise(2);
+
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.error?.message).toBe("disk on fire");
+    expect(result.current.generation).toBe(2);
+    expect(result.current.getRow(0)).toBeUndefined();
+    expect(result.current.getRow(550)?.commit.summary).toBe("New 550");
+  });
+
+  it("reads cached pages only when they belong to the generation on screen", async () => {
+    const { result } = await loadOld();
+    const cachedRow = (index: number, label: string, graphGeneration: number): GraphPage => ({
+      total: TOTAL,
+      maxLanes: 1,
+      graphGeneration,
+      rows: [row(index, label)],
+    });
+    // Pages 5 and 6 aren't observed; both sit in the cache under generation 1's key.
+    queryClient.setQueryData(["graph", REPO, 1, 5], cachedRow(2500, "Older", 0));
+    queryClient.setQueryData(["graph", REPO, 1, 6], cachedRow(3000, "Same", 1));
+
+    expect(result.current.getRow(2500)).toBeUndefined();
+    expect(result.current.findIndex("Older-2500")).toBeUndefined();
+    expect(result.current.getRow(3000)?.commit.summary).toBe("Same 3000");
+    expect(result.current.findIndex("Same-3000")).toBe(3000);
+  });
 });
