@@ -1129,7 +1129,13 @@ mod tests {
             .await
             .unwrap();
         let commit = s.plan_commit(&id, "c".into(), false).await.unwrap();
+        // Runs before the session learns `.git` is gone; nothing re-checks it first.
+        let early_commit = s.plan_commit(&id, "c".into(), false).await.unwrap();
+        // `outer` has a staged change, so a commit that fell back to it would succeed.
+        std::fs::write(outer.t.path().join("staged.txt"), "s\n").unwrap();
+        outer.t.git(&["add", "staged.txt"]);
         let outer_head = outer.t.git(&["rev-parse", "HEAD"]);
+        let staged = outer.cached_diff();
         let outer_state = || {
             outer
                 .t
@@ -1145,6 +1151,10 @@ mod tests {
         assert!(s.run_plan(&id, &stage.plan_id, cli).await.is_err());
         assert!(s.run_plan(&id, &discard.plan_id, cli).await.is_err());
         assert!(inner_root.join("u.txt").exists());
+        // A commit plan is not rebuilt before it runs: only the ceiling stops git here.
+        assert!(s.run_plan(&id, &early_commit.plan_id, cli).await.is_err());
+        assert_eq!(outer.t.git(&["rev-parse", "HEAD"]), outer_head);
+        assert_eq!(outer_state(), before);
         // Re-opening now finds `outer` instead of `inner`: the session counts as broken.
         s.invalidate(&id, InvalidateScope::ALL).await.unwrap();
         assert_eq!(
@@ -1165,8 +1175,9 @@ mod tests {
         );
         assert_eq!(outer.t.git(&["rev-parse", "HEAD"]), outer_head);
         assert_eq!(outer_state(), before);
-        assert_eq!(outer.cached_diff(), "");
-        assert!(outer.log.with("commit").is_empty());
+        assert_eq!(outer.cached_diff(), staged);
+        // Only the early commit reached git; every later write was refused before it.
+        assert_eq!(outer.log.with("commit").len(), 1);
     }
 
     #[tokio::test]
