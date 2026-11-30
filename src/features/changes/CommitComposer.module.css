@@ -19,7 +19,7 @@
 /* Room for the counter inside the field's trailing edge */
 .summary input {
   width: 100%;
-  padding-right: 40px;
+  padding-right: 56px;
 }
 
 .counter {
@@ -28,6 +28,7 @@
   right: var(--space-2);
   display: flex;
   align-items: center;
+  gap: 3px;
   height: 28px;
   color: var(--text-tertiary);
   font-size: var(--text-xs);
@@ -103,6 +104,19 @@
 
 .amend:has(input:disabled) {
   opacity: 0.5;
+}
+
+/* Empty while nothing to say: the live region stays mounted so its text is announced */
+.noticeRegion:empty {
+  display: none;
+}
+
+.notice {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
 }
 
 /* Missing Git identity: a quiet warning panel, not an error shout */

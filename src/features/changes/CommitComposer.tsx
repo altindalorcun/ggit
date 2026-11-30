@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Copy } from "lucide-react";
-import { useCallback, useId, useState } from "react";
+import { CircleAlert, Copy, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { isMac } from "../../design/platform";
@@ -10,11 +10,13 @@ import { getRefs, getStatus, planCommit } from "../../ipc/repo";
 import { describeCommand } from "../actions/commandText";
 import { isExecuted, toastGitError, useGitAction } from "../actions/useGitAction";
 import { fetchCommitDetail } from "../commit-detail/queries";
-import { useSelection } from "../graph/selection";
+import { WIP, useSelection } from "../graph/selection";
 import { headCommitId, useRefs } from "../repo/useRefs";
+import type { CommitDraft } from "./commitDraft";
 import {
   EMPTY_DRAFT,
   composeMessage,
+  isPrefillUnedited,
   splitForAmend,
   summaryLength,
   summaryTone,
@@ -29,6 +31,24 @@ const IDENTITY_COMMANDS = [
   'git config --global user.name "Your Name"',
   'git config --global user.email "you@example.com"',
 ];
+
+/** Amend off: the set-aside draft comes back and the prefill state goes. */
+function amendOff(draft: CommitDraft): Partial<CommitDraft> {
+  return {
+    amend: false,
+    summary: draft.saved?.summary ?? "",
+    description: draft.saved?.description ?? "",
+    saved: null,
+    amendBase: null,
+    prefill: null,
+  };
+}
+
+const COUNTER_TEXT = {
+  none: "composer.characters",
+  warning: "composer.charactersOverRecommended",
+  danger: "composer.charactersTooLong",
+} as const;
 
 export interface CommitComposerProps {
   repoId: string;
@@ -54,42 +74,61 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
   const select = useSelection((s) => s.select);
   const { run, disabled } = useGitAction(repoId);
   const headId = headCommitId(useRefs(repoId).data?.head);
-  const [loadingHead, setLoadingHead] = useState(false);
   const [committing, setCommitting] = useState(false);
+  /** One commit at a time from this composer, whatever the render saw. */
+  const inFlight = useRef(false);
   const counterId = useId();
   const helpTitleId = useId();
 
   const length = summaryLength(draft.summary);
   const tone = summaryTone(length);
+  const movedFromBase = draft.amend && headId !== null && draft.amendBase !== headId;
+  const unedited = isPrefillUnedited(draft);
+  // Amend needs HEAD's message: on first load, and again when HEAD moved before any edit.
+  const prefillFor = movedFromBase && (draft.prefill === null || unedited) ? headId : null;
+  const loadingHead = prefillFor !== null;
+  // HEAD moved after the message was edited: keep the text, say what amend now rewrites.
+  const headMovedTo = movedFromBase && draft.prefill !== null && !unedited ? headId : null;
   const canCommit =
     !disabled && !loadingHead && draft.summary.trim() !== "" && (stagedCount > 0 || draft.amend);
 
-  async function toggleAmend(on: boolean) {
+  useEffect(() => {
+    if (prefillFor === null) return;
+    // Cleared when HEAD moves again or the composer goes: a stale message never lands.
+    let current = true;
+    fetchCommitDetail(queryClient, repoId, prefillFor).then(
+      (head) => {
+        if (!current) return;
+        const latest = useCommitDraft.getState().drafts[repoId] ?? EMPTY_DRAFT;
+        if (!latest.amend) return;
+        const fields = splitForAmend(head.message);
+        update(repoId, { ...fields, prefill: fields, amendBase: prefillFor });
+      },
+      (e: unknown) => {
+        if (!current) return;
+        toastGitError(e, t);
+        const latest = useCommitDraft.getState().drafts[repoId] ?? EMPTY_DRAFT;
+        update(repoId, amendOff(latest));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [prefillFor, queryClient, repoId, update, t]);
+
+  function toggleAmend(on: boolean) {
     if (!on) {
-      update(repoId, {
-        amend: false,
-        summary: draft.saved?.summary ?? "",
-        description: draft.saved?.description ?? "",
-        saved: null,
-      });
+      update(repoId, amendOff(draft));
       return;
     }
     if (headId === null) return;
-    setLoadingHead(true);
-    try {
-      const head = await fetchCommitDetail(queryClient, repoId, headId);
-      // Read the draft now, not at the click: it is what amend sets aside.
-      const current = useCommitDraft.getState().drafts[repoId] ?? EMPTY_DRAFT;
-      update(repoId, {
-        ...splitForAmend(head.message),
-        amend: true,
-        saved: { summary: current.summary, description: current.description },
-      });
-    } catch (e) {
-      toastGitError(e, t);
-    } finally {
-      setLoadingHead(false);
-    }
+    // The effect above prefills HEAD's message; the draft waits in `saved`.
+    update(repoId, {
+      amend: true,
+      saved: { summary: draft.summary, description: draft.description },
+      amendBase: null,
+      prefill: null,
+    });
   }
 
   const onError = useCallback(
@@ -102,8 +141,9 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
   );
 
   async function commit() {
-    if (!canCommit) return;
+    if (!canCommit || inFlight.current) return;
     const message = composeMessage(draft.summary, draft.description);
+    inFlight.current = true;
     setCommitting(true);
     try {
       const outcome = await run(() => planCommit(repoId, message, draft.amend), { onError });
@@ -118,9 +158,14 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
         return;
       }
       toast(t("composer.committed", { id: newHead.slice(0, SHORT_SHA) }), { kind: "success" });
-      // Changes left (a partial commit, untracked files): stay in the Changes panel.
-      if (status.status === "fulfilled" && status.value.isClean) select(tabId, newHead);
+      // Changes left (a partial commit, untracked files): stay in the Changes panel. A
+      // selection the user changed meanwhile is theirs: only WIP gives way.
+      const stillWip = useSelection.getState().selectedByTab[tabId] === WIP;
+      if (status.status === "fulfilled" && status.value.isClean && stillWip) {
+        select(tabId, newHead);
+      }
     } finally {
+      inFlight.current = false;
       setCommitting(false);
     }
   }
@@ -157,6 +202,7 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
           value={draft.summary}
           onChange={(summary) => update(repoId, { summary, identityHelp: false })}
           aria-describedby={length > 0 ? counterId : undefined}
+          readOnly={loadingHead}
           spellCheck
         />
         {length > 0 && (
@@ -166,8 +212,13 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
             data-tone={tone}
             data-testid="summary-counter"
           >
+            {/* A shape per tier, so the thresholds never rely on colour alone */}
+            {tone === "warning" && <CircleAlert aria-hidden="true" size={11} strokeWidth={2.25} />}
+            {tone === "danger" && <TriangleAlert aria-hidden="true" size={11} strokeWidth={2.25} />}
             <span aria-hidden="true">{length}</span>
-            <span className={styles.srOnly}>{t("composer.characters", { count: length })}</span>
+            <span className={styles.srOnly}>
+              {t(COUNTER_TEXT[tone ?? "none"], { count: length })}
+            </span>
           </span>
         )}
       </div>
@@ -178,6 +229,7 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
         placeholder={t("composer.descriptionPlaceholder")}
         value={draft.description}
         onChange={(e) => update(repoId, { description: e.target.value })}
+        readOnly={loadingHead}
         rows={3}
       />
 
@@ -206,6 +258,14 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
             {t(draft.amend ? "composer.amendCommit" : "composer.commit")}
           </Button>
         </Tooltip>
+      </div>
+
+      <div role="status" className={styles.noticeRegion}>
+        {headMovedTo !== null && (
+          <p className={styles.notice}>
+            {t("composer.headMoved", { id: headMovedTo.slice(0, SHORT_SHA) })}
+          </p>
+        )}
       </div>
 
       {draft.identityHelp && (

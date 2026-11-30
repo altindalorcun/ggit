@@ -57,6 +57,25 @@ const status = (dirty: boolean): WorkingStatus => ({
   isClean: !dirty,
 });
 
+/** HEAD's commit detail by id, as `getCommitDetail` would return it. */
+const detailOf = (id: string, message: string) => ({
+  id,
+  parents: [],
+  message,
+  authorName: "A",
+  authorEmail: "a@example.com",
+  authorTime: 0,
+  committerName: "A",
+  committerEmail: "a@example.com",
+  committerTime: 0,
+  files: [],
+});
+
+const MESSAGES: Record<string, string> = {
+  [OLD_HEAD]: "Previous summary\n\nPrevious body\n",
+  [NEW_HEAD]: "Newer summary\n\nNewer body\n",
+};
+
 const commitPlan: OpPlanView = {
   planId: "c1",
   commands: [
@@ -314,14 +333,20 @@ describe("CommitComposer", () => {
     await user.paste("x".repeat(50));
     expect(counter()).toHaveTextContent("50");
     expect(counter()).not.toHaveAttribute("data-tone");
+    expect(counter().querySelector("svg")).toBeNull();
+    expect(summary()).toHaveAccessibleDescription("50 characters");
     await user.paste("x");
     expect(counter()).toHaveAttribute("data-tone", "warning");
+    expect(counter().querySelector("svg.lucide-circle-alert")).not.toBeNull();
+    expect(summary()).toHaveAccessibleDescription("51 characters, over the recommended 50");
     await user.paste("x".repeat(21));
     expect(counter()).toHaveTextContent("72");
     expect(counter()).toHaveAttribute("data-tone", "warning");
     await user.paste("x");
     expect(counter()).toHaveAttribute("data-tone", "danger");
-    expect(summary()).toHaveAccessibleDescription("73 characters");
+    // A second, distinct shape: the tiers never rely on colour alone
+    expect(counter().querySelector("svg.lucide-triangle-alert")).not.toBeNull();
+    expect(summary()).toHaveAccessibleDescription("73 characters, over 72; Git tools may wrap it");
   });
 
   it("on success with a clean tree clears the draft, toasts the new commit and selects it", async () => {
@@ -360,6 +385,125 @@ describe("CommitComposer", () => {
     await waitFor(() => expect(getStatus).toHaveBeenCalled());
     expect(useSelection.getState().selectedByTab[TAB]).toBe(WIP);
     expect(summary()).toHaveValue("");
+  });
+
+  it("follows HEAD when it moves while amending with an unedited message", async () => {
+    vi.mocked(getCommitDetail).mockImplementation(async (_id, commitId) =>
+      detailOf(commitId, MESSAGES[commitId] ?? ""),
+    );
+    const { user, client } = renderComposer();
+    await settled();
+    await waitFor(() => expect(amend()).toBeEnabled());
+    await user.click(amend());
+    await waitFor(() => expect(summary()).toHaveValue("Previous summary"));
+
+    act(() => {
+      client.setQueryData(["refs", REPO], refs({ kind: "branch", name: "main", target: NEW_HEAD }));
+    });
+    await waitFor(() => expect(summary()).toHaveValue("Newer summary"));
+    expect(description()).toHaveValue("Newer body");
+    expect(screen.queryByText(/HEAD moved to/)).not.toBeInTheDocument();
+  });
+
+  it("keeps an edited amend message when HEAD moves, and says which commit it rewrites", async () => {
+    vi.mocked(getCommitDetail).mockImplementation(async (_id, commitId) =>
+      detailOf(commitId, MESSAGES[commitId] ?? ""),
+    );
+    const { user, client } = renderComposer();
+    await settled();
+    await waitFor(() => expect(amend()).toBeEnabled());
+    await user.click(amend());
+    await waitFor(() => expect(summary()).toHaveValue("Previous summary"));
+    await user.type(summary(), " (reworded)");
+
+    act(() => {
+      client.setQueryData(["refs", REPO], refs({ kind: "branch", name: "main", target: NEW_HEAD }));
+    });
+    expect(
+      await screen.findByText("HEAD moved to b1c2d3e. Amend will rewrite that commit."),
+    ).toBeInTheDocument();
+    expect(summary()).toHaveValue("Previous summary (reworded)");
+    expect(description()).toHaveValue("Previous body");
+    expect(getCommitDetail).not.toHaveBeenCalledWith(REPO, NEW_HEAD);
+
+    await user.click(amend());
+    expect(screen.queryByText(/HEAD moved to/)).not.toBeInTheDocument();
+  });
+
+  it("prefills from the current HEAD when HEAD moves while the prefill loads", async () => {
+    let resolveOld: (d: ReturnType<typeof detailOf>) => void = () => {};
+    vi.mocked(getCommitDetail).mockImplementation((_id, commitId) =>
+      commitId === OLD_HEAD
+        ? new Promise((resolve) => {
+            resolveOld = resolve;
+          })
+        : Promise.resolve(detailOf(commitId, MESSAGES[commitId] ?? "")),
+    );
+    const { user, client } = renderComposer();
+    await settled();
+    await user.type(summary(), "My draft");
+    await waitFor(() => expect(amend()).toBeEnabled());
+    await user.click(amend());
+    await waitFor(() => expect(getCommitDetail).toHaveBeenCalledWith(REPO, OLD_HEAD));
+
+    act(() => {
+      client.setQueryData(["refs", REPO], refs({ kind: "branch", name: "main", target: NEW_HEAD }));
+    });
+    await waitFor(() => expect(summary()).toHaveValue("Newer summary"));
+    await act(async () => resolveOld(detailOf(OLD_HEAD, MESSAGES[OLD_HEAD] ?? "")));
+    expect(summary()).toHaveValue("Newer summary");
+    expect(description()).toHaveValue("Newer body");
+
+    await user.click(amend());
+    expect(summary()).toHaveValue("My draft");
+  });
+
+  it("a refused second commit leaves the first one's loading state alone", async () => {
+    let finish: (r: { generation: number }) => void = () => {};
+    vi.mocked(runPlan).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { user } = renderComposer();
+    await settled();
+    await user.type(summary(), "Fix");
+    await waitFor(() => expect(amend()).toBeEnabled());
+    // Two presses within one render: the second sees the same, stale props
+    act(() => {
+      fireEvent.keyDown(summary(), { key: "Enter", metaKey: true });
+      fireEvent.keyDown(summary(), { key: "Enter", metaKey: true });
+    });
+    await waitFor(() => expect(runPlan).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(amend()).toBeDisabled();
+    expect(commitButton()).toHaveAttribute("aria-busy", "true");
+    await act(async () => finish({ generation: 3 }));
+    expect(planCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not take over a selection the user changed while the commit ran", async () => {
+    let finish: (r: { generation: number }) => void = () => {};
+    vi.mocked(runPlan).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    useSelection.getState().select(TAB, WIP);
+    const { user } = renderComposer();
+    await settled();
+    await user.type(summary(), "Fix");
+    await user.click(commitButton());
+    await waitFor(() => expect(runPlan).toHaveBeenCalled());
+    act(() => useSelection.getState().select(TAB, OLD_HEAD));
+    vi.mocked(getRefs).mockResolvedValue(refs({ kind: "branch", name: "main", target: NEW_HEAD }));
+    await act(async () => finish({ generation: 3 }));
+
+    expect(await screen.findByText("Committed b1c2d3e")).toBeInTheDocument();
+    await waitFor(() => expect(getStatus).toHaveBeenCalled());
+    expect(useSelection.getState().selectedByTab[TAB]).toBe(OLD_HEAD);
   });
 
   it("keeps the draft when the commit fails", async () => {

@@ -1,5 +1,10 @@
 import { create } from "zustand";
 
+export interface MessageFields {
+  summary: string;
+  description: string;
+}
+
 /** A repository's commit message in progress. In memory only: never persisted. */
 export interface CommitDraft {
   summary: string;
@@ -7,7 +12,11 @@ export interface CommitDraft {
   /** Amend the last commit instead of making a new one. */
   amend: boolean;
   /** The draft set aside while amending; amend off brings it back. */
-  saved: { summary: string; description: string } | null;
+  saved: MessageFields | null;
+  /** The HEAD commit the amend prefill came from; null while it loads. */
+  amendBase: string | null;
+  /** The prefilled amend message, to tell whether the user has edited it since. */
+  prefill: MessageFields | null;
   /** The last commit failed for want of a Git identity: show how to set one. */
   identityHelp: boolean;
 }
@@ -17,8 +26,19 @@ export const EMPTY_DRAFT: CommitDraft = {
   description: "",
   amend: false,
   saved: null,
+  amendBase: null,
+  prefill: null,
   identityHelp: false,
 };
+
+/** The amend message is exactly as prefilled (and the prefill has landed). */
+export function isPrefillUnedited(draft: CommitDraft): boolean {
+  return (
+    draft.prefill !== null &&
+    draft.summary === draft.prefill.summary &&
+    draft.description === draft.prefill.description
+  );
+}
 
 interface CommitDraftState {
   /** Draft per repoId; survives switching tabs and leaving the Changes panel. */
@@ -54,7 +74,7 @@ export function composeMessage(summary: string, description: string): string {
  * A commit message → the composer's fields: the first paragraph (up to the first blank
  * line, its lines joined the way git joins a subject) and the rest.
  */
-export function splitForAmend(message: string): { summary: string; description: string } {
+export function splitForAmend(message: string): MessageFields {
   const blank = /\n[ \t]*\n/.exec(message);
   const head = blank ? message.slice(0, blank.index) : message;
   const rest = blank ? message.slice(blank.index + blank[0].length) : "";
