@@ -2,7 +2,7 @@ import clsx from "clsx";
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Variants } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { create } from "zustand";
 import { spring, useReducedMotionSafe } from "../../motion";
 import styles from "./Toast.module.css";
@@ -13,6 +13,10 @@ export interface ToastOptions {
   kind?: ToastKind;
   /** Milliseconds before auto-dismiss. Defaults: 4 s, errors 8 s. Paused while hovered/focused. */
   duration?: number;
+  /** One follow-up action (e.g. "Refresh"); clicking it also dismisses the toast. */
+  action?: { label: string; onClick: () => void };
+  /** Raw detail (e.g. git's stderr) behind a disclosure button labelled `label`. */
+  details?: { label: string; text: string };
 }
 
 interface ToastEntry {
@@ -20,6 +24,8 @@ interface ToastEntry {
   message: string;
   kind: ToastKind;
   duration: number;
+  action?: ToastOptions["action"];
+  details?: ToastOptions["details"];
 }
 
 /** At most this many toasts on screen; older ones make way. */
@@ -29,9 +35,19 @@ const useToastStore = create<{ toasts: ToastEntry[] }>(() => ({ toasts: [] }));
 let nextId = 1;
 
 /** Show a subtle completion toast. Returns its id (for `toast.dismiss(id)`). */
-export function toast(message: string, { kind = "info", duration }: ToastOptions = {}): number {
+export function toast(
+  message: string,
+  { kind = "info", duration, action, details }: ToastOptions = {},
+): number {
   const id = nextId++;
-  const entry = { id, message, kind, duration: duration ?? (kind === "error" ? 8000 : 4000) };
+  const entry: ToastEntry = {
+    id,
+    message,
+    kind,
+    duration: duration ?? (kind === "error" ? 8000 : 4000),
+    action,
+    details,
+  };
   useToastStore.setState((s) => ({ toasts: [...s.toasts, entry].slice(-MAX_VISIBLE) }));
   return id;
 }
@@ -65,14 +81,19 @@ function ToastRow({
   animateLayout: boolean;
 }) {
   const [paused, setPaused] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const detailsId = useId();
 
+  // Hovered, focused or showing its details: the reader isn't done with it yet.
+  const holding = paused || expanded;
   useEffect(() => {
-    if (paused) return;
+    if (holding) return;
     const timer = setTimeout(() => toast.dismiss(entry.id), entry.duration);
     return () => clearTimeout(timer);
-  }, [paused, entry.id, entry.duration]);
+  }, [holding, entry.id, entry.duration]);
 
   const Icon = ICONS[entry.kind];
+  const { action, details } = entry;
 
   return (
     <motion.li
@@ -94,7 +115,41 @@ function ToastRow({
           strokeWidth={2}
           className={clsx(styles.icon, styles[entry.kind])}
         />
-        <span className={styles.message}>{entry.message}</span>
+        <div className={styles.body}>
+          <span className={styles.message}>{entry.message}</span>
+          {(details || action) && (
+            <div className={styles.controls}>
+              {details && (
+                <button
+                  type="button"
+                  className={styles.link}
+                  aria-expanded={expanded}
+                  aria-controls={detailsId}
+                  onClick={() => setExpanded((v) => !v)}
+                >
+                  {details.label}
+                </button>
+              )}
+              {action && (
+                <button
+                  type="button"
+                  className={styles.link}
+                  onClick={() => {
+                    action.onClick();
+                    toast.dismiss(entry.id);
+                  }}
+                >
+                  {action.label}
+                </button>
+              )}
+            </div>
+          )}
+          {details && (
+            <pre id={detailsId} className={styles.details} hidden={!expanded}>
+              {details.text}
+            </pre>
+          )}
+        </div>
         <button
           type="button"
           className={styles.dismiss}

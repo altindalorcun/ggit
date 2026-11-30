@@ -1,0 +1,48 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { queryClient } from "../../app/queryClient";
+import { noteGraphGeneration } from "./generation";
+
+/** What changed in a repository (the scopes of a `repo-changed` event). */
+export interface RepoChangeScope {
+  worktree?: boolean;
+  refs?: boolean;
+  config?: boolean;
+  /** Graph generation after the change; absent means "drop every graph page". */
+  graphGeneration?: number;
+}
+
+/**
+ * The one entry point for refreshing a repository's cached data after it changed
+ * (closing a tab uses `forgetRepo`, which drops everything instead):
+ * - every change: working-copy status and diffs (`['status', repoId]`,
+ *   `['worktreeDiff', repoId, …]`);
+ * - refs or config: also the refs (`['refs', repoId]`), and graph pages of a generation
+ *   older than the newest seen are removed. Pages are keyed
+ *   `['graph', repoId, graphGeneration, page]`, so the graph refetches under the new key.
+ *
+ * Worktree-only changes never touch graph queries; an out-of-order event older than the
+ * pages already loaded removes nothing.
+ */
+export function invalidateRepo(
+  repoId: string,
+  scope: RepoChangeScope,
+  client: QueryClient = queryClient,
+): void {
+  const graphChanged = scope.refs === true || scope.config === true;
+  if (graphChanged) {
+    if (scope.graphGeneration === undefined) {
+      client.removeQueries({ queryKey: ["graph", repoId] });
+    } else {
+      const current = noteGraphGeneration(repoId, scope.graphGeneration);
+      client.removeQueries({
+        queryKey: ["graph", repoId],
+        predicate: (q) => typeof q.queryKey[2] === "number" && q.queryKey[2] < current,
+      });
+    }
+    void client.invalidateQueries({ queryKey: ["refs", repoId] });
+  }
+  if (graphChanged || scope.worktree === true) {
+    void client.invalidateQueries({ queryKey: ["status", repoId] });
+    void client.invalidateQueries({ queryKey: ["worktreeDiff", repoId] });
+  }
+}

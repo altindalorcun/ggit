@@ -10,6 +10,7 @@ import type { GraphPage } from "../../ipc/bindings/GraphPage";
 import type { GraphPageRow } from "../../ipc/bindings/GraphPageRow";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import { findCommitRow, getGraphPage, getRefs } from "../../ipc/repo";
+import { resetRepoGenerations } from "../repo/generation";
 import { formatDate } from "./formatDate";
 import { GraphView } from "./GraphView";
 import { useGraphNav } from "./nav";
@@ -143,6 +144,7 @@ describe("GraphView", () => {
   });
 
   beforeEach(() => {
+    resetRepoGenerations();
     useSelection.setState({ selectedByTab: {} });
     vi.mocked(formatDate).mockClear();
   });
@@ -167,6 +169,48 @@ describe("GraphView", () => {
     // HEAD's branch badge sits on its commit.
     const first = screen.getAllByRole("row")[0];
     expect(within(first).getByText("main")).toBeInTheDocument();
+  });
+
+  it("takes HEAD from the refs snapshot, not the tab", async () => {
+    mockRepo(20);
+    vi.mocked(getRefs).mockResolvedValue({
+      head: { kind: "detached", target: row(3).commit.id },
+      local: [],
+      remotes: [],
+      tags: [],
+      stashes: [],
+    });
+    renderView(<GraphView tab={tab("/r/head")} />);
+    await screen.findByText("Commit 0");
+    await waitFor(() => expect(within(rowAt(3) as HTMLElement).getByText("HEAD")).toBeVisible());
+    expect(within(rowAt(0) as HTMLElement).queryByText("HEAD")).not.toBeInTheDocument();
+  });
+
+  it("ignores a findCommitRow result older than the graph's generation", async () => {
+    mockRepo(2000);
+    const pages = vi.mocked(getGraphPage).getMockImplementation();
+    vi.mocked(getGraphPage).mockImplementation(async (...args) => {
+      const page = await pages?.(...args);
+      if (!page) throw new Error("no page");
+      return { ...page, graphGeneration: 2 };
+    });
+    vi.mocked(findCommitRow).mockResolvedValue({ row: 1500, graphGeneration: 1 });
+    const scrolling = enableScrolling(2000);
+    try {
+      const a = tab("/r/stale-row");
+      renderView(<GraphView tab={a} />);
+      await screen.findByText("Commit 0");
+      const scrolls = scrolling.scrollTo.mock.calls.length;
+      act(() => useSelection.getState().select(a.id, row(1500).commit.id));
+      await waitFor(() =>
+        expect(findCommitRow).toHaveBeenCalledWith("/r/stale-row", row(1500).commit.id),
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      expect(scrolling.scrollTo).toHaveBeenCalledTimes(scrolls);
+      expect(screen.queryByText("Commit 1500")).not.toBeInTheDocument();
+    } finally {
+      scrolling.restore();
+    }
   });
 
   it("moves aria-selected with the arrow keys", async () => {

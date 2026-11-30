@@ -43,7 +43,7 @@ const page = (summary: string): GraphPage => ({
 });
 
 const cachedSummary = () =>
-  queryClient.getQueryData<GraphPage>(["graph", "/r/x", 0])?.rows[0].commit.summary;
+  queryClient.getQueryData<GraphPage>(["graph", "/r/x", 1, 0])?.rows[0].commit.summary;
 
 describe("closing a repository tab", () => {
   beforeAll(async () => {

@@ -7,6 +7,7 @@ import { spring, useReducedMotionSafe } from "../design/motion";
 import { isMac } from "../design/platform";
 import { CommandLogPanel } from "../features/command-log/CommandLogPanel";
 import { CommitDetailPanel } from "../features/commit-detail/CommitDetailPanel";
+import { GitStatusBanner } from "../features/git/GitStatusBanner";
 import { useDiffView } from "../features/commit-detail/diffStore";
 import { DiffView } from "../features/commit-detail/DiffView";
 import { GraphView } from "../features/graph/GraphView";
@@ -115,6 +116,7 @@ function RepoMain({ tab, onScrolledChange }: RepoMainProps) {
       <div className={styles.graphLayer} inert={diff !== null} data-hidden={diff ? "" : undefined}>
         <GraphView tab={tab} onScrolledChange={onScrolledChange} />
       </div>
+      <GitStatusBanner />
       {diff && (
         <DiffView
           key={`${diff.commitId}:${diff.path}`}

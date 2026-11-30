@@ -73,4 +73,35 @@ describe("toast + Toaster", () => {
     expect(screen.getByText("Stash applied")).toBeInTheDocument();
     await waitForElementToBeRemoved(() => screen.queryByText("Stash applied"));
   });
+
+  it("runs its action once and dismisses itself", async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+    render(<Toaster dismissLabel="Dismiss" />);
+    act(() => {
+      toast("Stopped watching", { action: { label: "Refresh", onClick } });
+    });
+
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+    expect(onClick).toHaveBeenCalledTimes(1);
+    await waitForElementToBeRemoved(() => screen.queryByText("Stopped watching"));
+  });
+
+  it("keeps raw details collapsed behind a disclosure button", async () => {
+    const user = userEvent.setup();
+    render(<Toaster dismissLabel="Dismiss" />);
+    act(() => {
+      toast("Commit failed", { kind: "error", details: { label: "Details", text: "fatal: x" } });
+    });
+
+    const disclosure = screen.getByRole("button", { name: "Details" });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("fatal: x")).not.toBeVisible();
+
+    await user.click(disclosure);
+
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("fatal: x")).toBeVisible();
+  });
 });

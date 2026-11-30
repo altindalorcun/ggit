@@ -9,6 +9,7 @@ import { Button, toast, Tooltip } from "../../design/primitives";
 import type { GraphPageRow } from "../../ipc/bindings/GraphPageRow";
 import { toIpcError } from "../../ipc/errors";
 import { findCommitRow } from "../../ipc/repo";
+import { noteGraphGeneration } from "../repo/generation";
 import { useRefs } from "../repo/useRefs";
 import { buildBadgeMap } from "./badges";
 import type { Badge } from "./badges";
@@ -143,7 +144,7 @@ interface GraphGridProps {
 
 function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridProps) {
   const { t, i18n } = useTranslation();
-  const { total, maxLanes, getRow, findIndex, setVisibleRange } = rows;
+  const { total, maxLanes, getRow, findIndex, setVisibleRange, generation } = rows;
   const repoId = tab.repoId;
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -153,8 +154,10 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
   const select = useSelection((s) => s.select);
   /** A keyboard/pointer move onto a row whose page hasn't arrived: selected once it does. */
   const [pendingIndex, setPendingIndex] = useState<number | null>(null);
-  /** Where the selected commit sits, once known. */
-  const [located, setLocated] = useState<{ id: string; index: number } | null>(null);
+  /** Where the selected commit sits, once known, and in which graph generation. */
+  const [located, setLocated] = useState<{ id: string; index: number; generation: number } | null>(
+    null,
+  );
   const scrolledRef = useRef(false);
 
   const setRef = useCallback((el: HTMLDivElement | null) => {
@@ -182,16 +185,16 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
   }, [firstRendered, lastRendered, setVisibleRange]);
 
   // Latest values for stable callbacks.
-  const latest = useRef({ getRow, findIndex, virtualizer });
+  const latest = useRef({ getRow, findIndex, virtualizer, generation });
   useLayoutEffect(() => {
-    latest.current = { getRow, findIndex, virtualizer };
+    latest.current = { getRow, findIndex, virtualizer, generation };
   });
 
   /** Selects the loaded row at `index` as this grid's own choice. */
   const commit = useCallback(
     (index: number, row: GraphPageRow) => {
       setPendingIndex(null);
-      setLocated({ id: row.commit.id, index });
+      setLocated({ id: row.commit.id, index, generation: latest.current.generation });
       select(tab.id, row.commit.id);
     },
     [select, tab.id],
@@ -218,18 +221,21 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
 
   // A selection this grid didn't make (sidebar, a revisit of this tab): drop any pending
   // move, find the commit's row (cached pages first, else the backend) and reveal it.
+  // When the graph generation rises, the row may have moved: locate it again, quietly.
   const locatedId = located?.id ?? null;
+  const locatedGeneration = located?.generation ?? 0;
   useEffect(() => {
-    if (selectedId === locatedId) return;
-    setPendingIndex(null);
+    const moved = selectedId === locatedId && locatedGeneration < generation;
+    if (selectedId === locatedId && !moved) return;
+    if (!moved) setPendingIndex(null);
     if (selectedId === null) {
       setLocated(null);
       return;
     }
     const id = selectedId;
     const reveal = (index: number) => {
-      setLocated({ id, index });
-      latest.current.virtualizer.scrollToIndex(index, { align: "center" });
+      setLocated({ id, index, generation });
+      if (!moved) latest.current.virtualizer.scrollToIndex(index, { align: "center" });
     };
     const cached = latest.current.findIndex(id);
     if (cached !== undefined) {
@@ -239,8 +245,11 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
     if (repoId === null) return;
     let cancelled = false;
     findCommitRow(repoId, id)
-      .then(({ row }) => {
-        if (!cancelled && row !== null) reveal(row);
+      .then(({ row, graphGeneration }) => {
+        // An index from an older graph than the rows on screen would point elsewhere.
+        const current = noteGraphGeneration(repoId, graphGeneration);
+        if (cancelled || graphGeneration < current || graphGeneration < generation) return;
+        if (row !== null) reveal(row);
       })
       .catch((e: unknown) => {
         if (!cancelled) console.error("ggit: could not locate the selected commit", toIpcError(e));
@@ -248,7 +257,7 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
     return () => {
       cancelled = true;
     };
-  }, [selectedId, locatedId, repoId]);
+  }, [selectedId, locatedId, locatedGeneration, generation, repoId]);
 
   // Other features (the sidebar) jump to rows through the nav store.
   useEffect(() => {
@@ -406,7 +415,7 @@ export function GraphView({ tab, onScrolledChange }: GraphViewProps) {
   const rows = useGraphRows(tab.repoId);
   const refs = useRefs(tab.repoId);
 
-  const head = tab.head;
+  const head = refs.data?.head;
   const badges = useMemo(() => buildBadgeMap(refs.data, head), [refs.data, head]);
   const headId = useMemo(() => {
     if (head?.kind === "detached") return head.target;

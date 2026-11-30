@@ -24,7 +24,7 @@
 
 .toast {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2);
   max-width: 360px;
   min-height: 36px;
@@ -38,8 +38,10 @@
   line-height: var(--leading-md);
 }
 
+/* Top-aligned with the first line of text, so multi-line toasts keep their shape */
 .icon {
   flex-shrink: 0;
+  margin-top: 1px;
 }
 .success {
   color: var(--success);
@@ -51,14 +53,82 @@
   color: var(--text-secondary);
 }
 
-.message {
+.body {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
   min-width: 0;
+}
+
+.message {
   overflow-wrap: anywhere;
   user-select: text;
 }
 
+.controls {
+  display: flex;
+  gap: var(--space-3);
+}
+
+/* Quiet text buttons: an action or a disclosure, never competing with the message */
+.link {
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+  transition: opacity var(--duration-fade) ease;
+}
+
+.link:hover {
+  color: var(--accent-hover);
+}
+
+.link:active {
+  opacity: 0.7;
+}
+
+.link[aria-expanded]::after {
+  content: " ›";
+  display: inline-block;
+  margin-left: 2px;
+  transition: transform var(--duration-fade) var(--ease-out);
+}
+
+.link[aria-expanded="true"]::after {
+  transform: rotate(90deg);
+}
+
+/* git's own words, verbatim */
+.details {
+  max-height: 160px;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2);
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: 0;
+  line-height: var(--leading-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.details[hidden] {
+  display: none;
+}
+
 .dismiss {
+  margin-top: -1px;
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;

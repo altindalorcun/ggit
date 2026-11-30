@@ -1,0 +1,62 @@
+/*
+ * Floats just under the toolbar, centered over the repository view: a small material
+ * capsule rather than a bar that pushes the graph down.
+ */
+.anchor {
+  position: absolute;
+  top: calc(var(--toolbar-height, 0px) + var(--space-2));
+  right: var(--space-4);
+  left: var(--space-4);
+  z-index: 8;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: var(--leading-md);
+  pointer-events: auto;
+  transform-origin: top center;
+}
+
+.icon {
+  flex-shrink: 0;
+  color: var(--warning);
+}
+
+.message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Probing: a quiet line, no chrome competing for attention, but legible over rows */
+.checking {
+  padding: var(--space-1) var(--space-3);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+  transform-origin: top center;
+}
+
+@media (prefers-contrast: more) {
+  .banner,
+  .checking {
+    box-shadow:
+      0 0 0 1px var(--border-control),
+      var(--shadow-popover);
+  }
+}

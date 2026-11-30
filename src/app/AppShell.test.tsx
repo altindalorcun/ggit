@@ -5,7 +5,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { isMac } from "../design/platform";
 import { useCommandLog } from "../features/command-log/store";
 import { useDiffView } from "../features/commit-detail/diffStore";
+import { resetGitReadiness } from "../features/git/useGitReady";
 import { useSelection } from "../features/graph/selection";
+import { appInfo } from "../ipc/commands";
 import { summaryFor } from "../test/summary";
 import { initI18n } from "../i18n";
 import { AppShell } from "./AppShell";
@@ -13,6 +15,15 @@ import { createQueryClient } from "./queryClient";
 import { useTabs } from "./store/tabs";
 
 vi.mock("../design/platform", () => ({ isMac: vi.fn(() => false) }));
+vi.mock("../ipc/commands", () => ({
+  appInfo: vi.fn(async () => ({
+    appVersion: "0.1.0",
+    gitStatus: "ready",
+    gitVersion: "2.47.0",
+    platform: "macos",
+  })),
+  reprobeGit: vi.fn(),
+}));
 vi.mock("../ipc/repo", () => ({
   getGraphPage: vi.fn(async () => ({ total: 0, maxLanes: 0, rows: [] })),
   getRefs: vi.fn(async () => ({ local: [], remotes: [], tags: [], stashes: [] })),
@@ -56,6 +67,7 @@ describe("AppShell", () => {
     useCommandLog.setState({ entries: [], open: false });
     useDiffView.setState({ open: null });
     useSelection.setState({ selectedByTab: {} });
+    resetGitReadiness();
   });
 
   afterEach(() => {
@@ -92,6 +104,22 @@ describe("AppShell", () => {
     expect(main).toContainElement(screen.getByTestId("graph-view"));
     // The mocked repository has no commits.
     expect(await screen.findByText("No commits yet")).toBeInTheDocument();
+  });
+
+  it("tells the repository view when git is missing", async () => {
+    vi.mocked(appInfo).mockResolvedValueOnce({
+      appVersion: "0.1.0",
+      gitStatus: "missing",
+      gitVersion: null,
+      platform: "macos",
+    });
+    act(() => {
+      useTabs.getState().openTab(summaryFor("/work/ggit"));
+    });
+    renderShell();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Git was not found. ggit needs Git installed.");
+    expect(screen.getByTestId("main")).toContainElement(alert);
   });
 
   it("toggles the Command Log from the toolbar button", async () => {

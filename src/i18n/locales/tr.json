@@ -126,5 +126,52 @@
     "truncated": "Bu diff kısaltıldı. Dosyanın geri kalanı gösterilmiyor.",
     "empty": "İçerik değişikliği yok.",
     "lines": "{{additions}} ekleme, {{deletions}} silme"
+  },
+  "gitAction": {
+    "previewTitle_one": "Bu Git komutu çalıştırılsın mı?",
+    "previewTitle_other": "Bu Git komutları çalıştırılsın mı?",
+    "commands": "Komutlar",
+    "stdin": "git'e verilen girdi",
+    "dontShowAgain": "Bunu bir daha gösterme",
+    "run": "Çalıştır",
+    "discardTitle": "Değişiklikler atılsın mı?",
+    "discard": "At",
+    "deleteFiles": "Bu dosyalar kalıcı olarak silinecek: {{files}}.",
+    "revertFiles": "Bu dosyalardaki değişiklikler kaybolacak: {{files}}.",
+    "discardHunk_one": "{{path}} dosyasındaki {{count}} satır kaybolacak.",
+    "discardHunk_other": "{{path}} dosyasındaki {{count}} satır kaybolacak.",
+    "details": "Ayrıntılar",
+    "errors": {
+      "notARepository": "Bu klasör artık bir Git reposu değil.",
+      "git": "Git bir sorun bildirdi.",
+      "bare": "Bu reponun çalışma dizini yok.",
+      "pathNotChanged": "Bu dosyada artık değişiklik yok.",
+      "invalidPath": "ggit bu yolu değiştiremez.",
+      "conflicted": "Bu dosyada merge çakışmaları var. Önce onları çözün.",
+      "emptyMessage": "Önce bir commit mesajı yazın.",
+      "hunkUnavailable": "Bu değişiklik artık tek başına uygulanamıyor. Dosya değişmiş olabilir.",
+      "identityMissing": "Git henüz kim olduğunuzu bilmiyor. Git yapılandırmanızda user.name ve user.email değerlerini ayarlayıp tekrar deneyin.",
+      "intentToAdd": "Bu dosya intent-to-add olarak işaretli; değişikliklerini atmak dosyayı boşaltır.",
+      "nothingToCommit": "Commit'lenecek bir şey yok. Önce bazı değişiklikleri stage edin.",
+      "patchFailed": "Git değişikliği uygulayamadı. Dosya, gösterildiğinden beri değişmiş.",
+      "gitNotFound": "Git bulunamadı. ggit'in çalışması için Git kurulu olmalı.",
+      "spawn": "ggit, Git'i başlatamadı.",
+      "failed": "Git bir sorun bildirdi.",
+      "io": "Bir dosya okunamadı ya da yazılamadı.",
+      "timeout": "Git çok uzun sürdü ve durduruldu.",
+      "notOpen": "Bu repo artık açık değil.",
+      "internal": "ggit'in içinde bir şeyler ters gitti.",
+      "planExpired": "Önizlemeden bu yana dosyalar değişti. Lütfen tekrar deneyin.",
+      "gitUnavailable": "Git henüz hazır değil. Lütfen birazdan tekrar deneyin.",
+      "unknown": "Bir şeyler ters gitti."
+    }
+  },
+  "git": {
+    "missing": "Git bulunamadı. ggit'in çalışması için Git kurulu olmalı.",
+    "checking": "Git denetleniyor…"
+  },
+  "repoEvents": {
+    "watchFailed": "{{name}} için ggit dışında yapılan değişiklikler, yenileyene kadar görünmeyecek.",
+    "refresh": "Yenile"
   }
 }

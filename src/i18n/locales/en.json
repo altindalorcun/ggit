@@ -126,5 +126,52 @@
     "truncated": "This diff was truncated. The rest of the file isn't shown.",
     "empty": "No content changes.",
     "lines": "{{additions}} additions, {{deletions}} deletions"
+  },
+  "gitAction": {
+    "previewTitle_one": "Run this Git command?",
+    "previewTitle_other": "Run these Git commands?",
+    "commands": "Commands",
+    "stdin": "Input passed to git",
+    "dontShowAgain": "Don't show this again",
+    "run": "Run",
+    "discardTitle": "Discard changes?",
+    "discard": "Discard",
+    "deleteFiles": "These files will be permanently deleted: {{files}}.",
+    "revertFiles": "Changes in these files will be lost: {{files}}.",
+    "discardHunk_one": "{{count}} line in {{path}} will be lost.",
+    "discardHunk_other": "{{count}} lines in {{path}} will be lost.",
+    "details": "Details",
+    "errors": {
+      "notARepository": "This folder is no longer a Git repository.",
+      "git": "Git reported a problem.",
+      "bare": "This repository has no working tree.",
+      "pathNotChanged": "This file has no changes anymore.",
+      "invalidPath": "ggit can't change this path.",
+      "conflicted": "This file has merge conflicts. Resolve them first.",
+      "emptyMessage": "Write a commit message first.",
+      "hunkUnavailable": "This change can't be applied on its own anymore. The file may have changed.",
+      "identityMissing": "Git doesn't know who you are yet. Set user.name and user.email in your Git configuration, then try again.",
+      "intentToAdd": "This file is marked intent-to-add, so discarding it would empty it.",
+      "nothingToCommit": "There's nothing to commit. Stage some changes first.",
+      "patchFailed": "Git couldn't apply the change. The file changed since it was shown.",
+      "gitNotFound": "Git was not found. ggit needs Git installed.",
+      "spawn": "ggit couldn't start Git.",
+      "failed": "Git reported a problem.",
+      "io": "A file couldn't be read or written.",
+      "timeout": "Git took too long and was stopped.",
+      "notOpen": "This repository is no longer open.",
+      "internal": "Something went wrong inside ggit.",
+      "planExpired": "The files changed since the preview. Please try again.",
+      "gitUnavailable": "Git isn't ready yet. Please try again in a moment.",
+      "unknown": "Something went wrong."
+    }
+  },
+  "git": {
+    "missing": "Git was not found. ggit needs Git installed.",
+    "checking": "Checking Git…"
+  },
+  "repoEvents": {
+    "watchFailed": "Changes made outside ggit to {{name}} won't show up until you refresh.",
+    "refresh": "Refresh"
   }
 }

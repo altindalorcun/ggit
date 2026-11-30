@@ -5,7 +5,9 @@ import { AppShell } from "./app/AppShell";
 import { queryClient } from "./app/queryClient";
 import { ErrorBoundary } from "./app/ErrorBoundary";
 import { Toaster, TooltipProvider } from "./design/primitives";
+import { GitActionHost } from "./features/actions/GitActionHost";
 import { useCommandLog } from "./features/command-log/store";
+import { useRepoEvents } from "./features/repo/useRepoEvents";
 import { onCommandLog } from "./ipc/events";
 
 /** Subscribes once to backend command-log events for the lifetime of the app. */
@@ -32,11 +34,13 @@ function useCommandLogEvents() {
 function App() {
   const { t } = useTranslation();
   useCommandLogEvents();
+  useRepoEvents();
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
           <AppShell />
+          <GitActionHost />
           <Toaster dismissLabel={t("common.dismiss")} />
         </TooltipProvider>
       </QueryClientProvider>

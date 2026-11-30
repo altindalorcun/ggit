@@ -54,7 +54,6 @@ export async function restoreTabs(): Promise<void> {
           repoId: summary.id,
           path: summary.path,
           name: summary.name || tab.name,
-          head: summary.head,
         });
       } else if (failedIds.has(tab.id)) {
         failedNames.push(tab.name);

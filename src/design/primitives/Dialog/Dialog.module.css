@@ -83,6 +83,8 @@
   letter-spacing: 0;
   line-height: var(--leading-sm);
   color: var(--text-primary);
+  /* One line per command when an action runs several */
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
 }
