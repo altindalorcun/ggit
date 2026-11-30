@@ -229,8 +229,11 @@ describe("DiffView (working copy)", () => {
     // Hunk 1 sits 30px below the top of the viewport.
     scroller.scrollTop = hunkTop(before, 1, true) - 30;
 
-    // Staging hunk 1 leaves hunks 0 and (old) 2: new hunk 1 lands where the old one was.
-    const after = diffOf([hunk(1), hunk(40)]);
+    // Staging hunk 1 leaves hunks 0 and (old) 2, and hunk 0 grew (the file changed
+    // above it too): the new hunk 1 must land where the old one was, at a new offset.
+    const grown = { ...hunk(1), lines: [...hunk(1).lines, ...hunk(5).lines] };
+    const after = diffOf([grown, hunk(40)]);
+    expect(hunkTop(after, 1, true)).not.toBe(hunkTop(before, 1, true));
     vi.mocked(runPlan).mockImplementation(async () => {
       vi.mocked(getWorktreeDiff).mockResolvedValue(after);
       invalidateRepo("/r/a", { worktree: true }, client);

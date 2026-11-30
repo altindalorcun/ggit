@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import clsx from "clsx";
 import { GitCommitHorizontal } from "lucide-react";
@@ -15,6 +16,7 @@ import { useStatus } from "../changes/useStatus";
 import { noteGraphGeneration } from "../repo/generation";
 import { useRefs } from "../repo/useRefs";
 import { buildBadgeMap } from "./badges";
+import { MAX_VISIBLE_LANES } from "./drawGraph";
 import type { Badge } from "./badges";
 import { formatAbsoluteDate, formatDate } from "./formatDate";
 import { GraphCanvas } from "./GraphCanvas";
@@ -23,7 +25,8 @@ import { RefBadges } from "./RefBadges";
 import { useSelectedCommit, useSelection, WIP } from "./selection";
 import { useGraphRows } from "./useGraphRows";
 import type { GraphRows } from "./useGraphRows";
-import { rowMap } from "./wipRow";
+import { rowMap, wipExtraLanes, wipNodeFor } from "./wipRow";
+import type { WipHead } from "./wipRow";
 import styles from "./GraphView.module.css";
 
 /**
@@ -39,7 +42,6 @@ export function forgetGraphToasts(repoId: string): void {
 
 export const ROW_HEIGHT = 28;
 export const LANE_WIDTH = 14;
-const MAX_VISIBLE_LANES = 12;
 const OVERSCAN = 12;
 const SKELETON_ROWS = 24;
 /** Message, author, date, SHA. The graph column is decorative (aria-hidden). */
@@ -217,7 +219,6 @@ function GraphGrid({ tab, rows, badges, headId, wip, onScrolledChange }: GraphGr
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inset = useToolbarInset(scrollRef);
-  const graphWidth = graphColumnWidth(maxLanes);
   const selectedId = useSelectedCommit(tab.id);
   const select = useSelection((s) => s.select);
   /** A keyboard/pointer move onto a row whose page hasn't arrived: selected once it does. */
@@ -229,6 +230,44 @@ function GraphGrid({ tab, rows, badges, headId, wip, onScrolledChange }: GraphGr
   const scrolledRef = useRef(false);
   const hasWip = wip !== null;
   const map = useMemo(() => rowMap(total, hasWip), [total, hasWip]);
+
+  // HEAD's row, for the WIP node's lane and connector: from the shown pages when one
+  // holds it, else from the backend (only an answer for the shown generation counts).
+  // Recomputed when pages or HEAD change, never on scroll.
+  const cachedHead = useMemo(
+    () => (hasWip && headId !== null ? findIndex(headId) : undefined),
+    [hasWip, headId, findIndex],
+  );
+  const headQuery = useQuery({
+    queryKey: ["headRow", repoId, generation, headId],
+    queryFn: async () => {
+      const found = await findCommitRow(repoId ?? "", headId ?? "");
+      if (repoId !== null) noteGraphGeneration(repoId, found.graphGeneration);
+      return found;
+    },
+    enabled: hasWip && repoId !== null && headId !== null && cachedHead === undefined,
+  });
+  const fetchedHead =
+    headQuery.data !== undefined && headQuery.data.graphGeneration === generation
+      ? headQuery.data.row
+      : undefined;
+  const wipNode = useMemo(() => {
+    if (!hasWip) return null;
+    let head: WipHead;
+    const index = cachedHead ?? fetchedHead;
+    if (headId === null || total === 0 || index === null) head = null;
+    else if (index === undefined) head = "pending";
+    else {
+      const headRow = getRow(index);
+      head = {
+        row: map.toDisplay(index),
+        lane: headRow?.graph.lane ?? null,
+        color: headRow?.graph.color ?? null,
+      };
+    }
+    return wipNodeFor({ maxLanes, head });
+  }, [hasWip, cachedHead, fetchedHead, headId, total, getRow, map, maxLanes]);
+  const graphWidth = graphColumnWidth(maxLanes) + wipExtraLanes(wipNode) * LANE_WIDTH;
 
   const setRef = useCallback((el: HTMLDivElement | null) => {
     scrollRef.current = el;
@@ -451,17 +490,6 @@ function GraphGrid({ tab, rows, badges, headId, wip, onScrolledChange }: GraphGr
       return at === "wip" ? undefined : getRow(at);
     },
     [map, getRow],
-  );
-
-  // The WIP node sits in HEAD's lane and joins HEAD's node with a dashed line.
-  const headIndex = hasWip && headId !== null ? findIndex(headId) : undefined;
-  const headRow = headIndex === undefined ? undefined : getRow(headIndex);
-  const headDisplay = headIndex === undefined ? null : map.toDisplay(headIndex);
-  const headLane = headRow?.graph.lane ?? 0;
-  const headColor = headRow?.graph.color ?? 0;
-  const wipNode = useMemo(
-    () => (hasWip ? { headRow: headDisplay, lane: headLane, color: headColor } : null),
-    [hasWip, headDisplay, headLane, headColor],
   );
 
   const isSelected = (index: number, row: GraphPageRow | undefined) => {

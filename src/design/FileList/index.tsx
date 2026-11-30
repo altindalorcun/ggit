@@ -357,9 +357,13 @@ export function FileList<T>(props: FileListProps<T>) {
     const next = e.relatedTarget;
     if (next instanceof Node && e.currentTarget.contains(next)) return;
     const left = e.target;
-    // A row removed while focused blurs too; only a real move elsewhere ends it.
+    // Focus that went nowhere because its control was removed or disabled (a row or row
+    // action that started a write: write controls disable while busy) still belongs to
+    // the list, so it can come back when the row leaves. Only a real move elsewhere, or
+    // a click away from a control that is still usable, ends it.
     queueMicrotask(() => {
-      if (left.isConnected) focusInside.current = false;
+      const unusable = !left.isConnected || (left instanceof HTMLButtonElement && left.disabled);
+      if (!unusable) focusInside.current = false;
     });
   }
 

@@ -13,7 +13,8 @@ import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { findCommitRow, getGraphPage, getRefs, getStatus } from "../../ipc/repo";
 import { resetRepoGenerations } from "../repo/generation";
 import { formatDate } from "./formatDate";
-import { GraphView } from "./GraphView";
+import { graphColumnWidth, GraphView } from "./GraphView";
+import { laneX } from "./drawGraph";
 import { useGraphNav } from "./nav";
 import { useSelection, WIP } from "./selection";
 
@@ -583,6 +584,122 @@ describe("GraphView", () => {
       expect(useSelection.getState().selectedByTab[a.id]).toBe(row(49).commit.id);
       await user.keyboard("{Home}");
       expect(useSelection.getState().selectedByTab[a.id]).toBe(WIP);
+    });
+
+    /** Records the WIP drawing: arcs and lines made while the dash is on. */
+    function recordWip() {
+      const dashed: { name: string; args: number[] }[] = [];
+      let dash = false;
+      const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+        this: HTMLCanvasElement,
+      ) {
+        const rec =
+          (name: string) =>
+          (...args: number[]) => {
+            if (dash) dashed.push({ name, args });
+          };
+        return {
+          canvas: this,
+          setTransform() {},
+          clearRect() {
+            dashed.length = 0;
+          },
+          beginPath() {},
+          moveTo: rec("moveTo"),
+          lineTo: rec("lineTo"),
+          bezierCurveTo: rec("bezierCurveTo"),
+          arc: rec("arc"),
+          stroke() {},
+          fill() {},
+          setLineDash(segments: number[]) {
+            dash = segments.length > 0;
+          },
+        } as unknown as RenderingContext;
+      } as typeof HTMLCanvasElement.prototype.getContext);
+      return { dashed, restore: () => spy.mockRestore() };
+    }
+
+    /** A repository whose HEAD is commit row `headRow` (other branches are newer). */
+    function mockHeadAt(total: number, headRow: number) {
+      mockRepo(total);
+      vi.mocked(getRefs).mockResolvedValue({
+        head: { kind: "branch", name: "topic", target: row(headRow).commit.id },
+        local: [{ name: "topic", target: row(headRow).commit.id, upstream: null, isHead: true }],
+        remotes: [],
+        tags: [],
+        stashes: [],
+      });
+    }
+
+    it("puts the WIP node in HEAD's lane when HEAD is the top commit", async () => {
+      mockRepo(50);
+      vi.mocked(getStatus).mockResolvedValue(DIRTY);
+      const canvas = recordWip();
+      try {
+        renderView(<GraphView tab={tab("/r/top")} />);
+        await screen.findByRole("row", { name: /Uncommitted changes/ });
+        await waitFor(() =>
+          expect(canvas.dashed).toContainEqual({
+            name: "arc",
+            args: [laneX(0, 14), 14, 4, 0, Math.PI * 2],
+          }),
+        );
+        const cell = screen.getByRole("row", { name: /Uncommitted changes/ }).firstElementChild;
+        expect(cell).toHaveStyle({ width: `${graphColumnWidth(1)}px` });
+      } finally {
+        canvas.restore();
+      }
+    });
+
+    it("gives the WIP node a free lane and ends its connector at HEAD's row when HEAD is lower", async () => {
+      mockHeadAt(50, 5);
+      vi.mocked(getStatus).mockResolvedValue(DIRTY);
+      const canvas = recordWip();
+      try {
+        renderView(<GraphView tab={tab("/r/lower")} />);
+        await screen.findByRole("row", { name: /Uncommitted changes/ });
+        // maxLanes is 1: the free lane is lane 1, and the column grows by one lane.
+        await waitFor(() =>
+          expect(canvas.dashed).toContainEqual({
+            name: "arc",
+            args: [laneX(1, 14), 14, 4, 0, Math.PI * 2],
+          }),
+        );
+        const curve = canvas.dashed.find((c) => c.name === "bezierCurveTo");
+        // HEAD is display row 6: the curve ends in its node (lane 0, row center).
+        expect(curve?.args.slice(4)).toEqual([laneX(0, 14), 6 * 28 + 14]);
+        const cell = screen.getByRole("row", { name: /Uncommitted changes/ }).firstElementChild;
+        expect(cell).toHaveStyle({ width: `${graphColumnWidth(1) + 14}px` });
+        expect(findCommitRow).not.toHaveBeenCalled();
+      } finally {
+        canvas.restore();
+      }
+    });
+
+    it("resolves HEAD's row with findCommitRow when its page isn't loaded", async () => {
+      mockHeadAt(2000, 1500);
+      vi.mocked(getStatus).mockResolvedValue(DIRTY);
+      const canvas = recordWip();
+      try {
+        renderView(<GraphView tab={tab("/r/far")} />);
+        await screen.findByRole("row", { name: /Uncommitted changes/ });
+        await waitFor(() =>
+          expect(findCommitRow).toHaveBeenCalledWith("/r/far", row(1500).commit.id),
+        );
+        // The free lane, never lane 0; the connector runs down it past the viewport.
+        await waitFor(() =>
+          expect(canvas.dashed).toContainEqual({
+            name: "arc",
+            args: [laneX(1, 14), 14, 4, 0, Math.PI * 2],
+          }),
+        );
+        expect(canvas.dashed.some((c) => c.args[0] === laneX(0, 14))).toBe(false);
+        const down = canvas.dashed.filter((c) => c.name === "lineTo");
+        expect(down.length).toBeGreaterThan(0);
+        expect(Math.max(...down.map((c) => c.args[1] ?? 0))).toBeGreaterThanOrEqual(VIEWPORT);
+      } finally {
+        canvas.restore();
+      }
     });
 
     it("shows the WIP row in a repository without commits", async () => {

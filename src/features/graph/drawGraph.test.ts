@@ -164,30 +164,71 @@ describe("drawGraph", () => {
     expect(calls.find((c) => c.name === "bezierCurveTo")?.args[4]).toBe(x(3));
   });
 
-  it("draws the WIP row as a dashed ring in HEAD's lane, joined to HEAD by a dashed line", () => {
-    const { ctx, calls } = mockContext();
-    // Row 0 is WIP (no graph row); HEAD is row 2, lane 1, color 1.
-    drawGraph(ctx, [undefined, side, merge], {
-      ...OPTS,
-      wip: { headRow: 2, lane: 1, color: 1 },
-    });
-    const dash = calls.findIndex(
+  /** The calls made while the WIP dash was set. */
+  function dashed(calls: Call[]): Call[] {
+    const on = calls.findIndex(
       (c) => c.name === "setLineDash" && (c.args[0] as number[]).length > 0,
     );
-    const undash = calls.findIndex((c, i) => i > dash && c.name === "setLineDash");
-    expect(dash).toBeGreaterThan(-1);
-    expect(undash).toBeGreaterThan(dash);
-    const dashed = calls.slice(dash, undash);
-    // Line from the WIP node (row 0 center 14) down to HEAD's node (row 2 center 70).
-    expect(dashed).toContainEqual({ name: "moveTo", args: [x(1), 14 + 4] });
-    expect(dashed).toContainEqual({ name: "lineTo", args: [x(1), 70 - 4] });
-    expect(dashed).toContainEqual({ name: "arc", args: [x(1), 14, 4, 0, Math.PI * 2] });
-    expect(dashed.filter((c) => c.name === "stroke").map((c) => c.args[0])).toEqual(["#c1", "#c1"]);
+    const off = calls.findIndex((c, i) => i > on && c.name === "setLineDash");
+    expect(on).toBeGreaterThan(-1);
+    expect(off).toBeGreaterThan(on);
+    return calls.slice(on, off);
+  }
+
+  it("draws the WIP ring in HEAD's lane, joined straight down, when HEAD is the top commit", () => {
+    const { ctx, calls } = mockContext();
+    // Row 0 is WIP (no graph row); HEAD is row 1, lane 1, color 1.
+    drawGraph(ctx, [undefined, side, merge], {
+      ...OPTS,
+      wip: { lane: 1, free: false, color: 1, head: { row: 1, lane: 1 } },
+    });
+    const wip = dashed(calls);
+    expect(wip).toContainEqual({ name: "moveTo", args: [x(1), 14 + 4] });
+    expect(wip).toContainEqual({ name: "lineTo", args: [x(1), 42 - 4] });
+    expect(wip).toContainEqual({ name: "arc", args: [x(1), 14, 4, 0, Math.PI * 2] });
+    expect(wip.filter((c) => c.name === "bezierCurveTo")).toHaveLength(0);
+    expect(wip.filter((c) => c.name === "stroke").map((c) => c.args[0])).toEqual(["#c1", "#c1"]);
   });
 
-  it("draws no WIP line when HEAD's row is unknown", () => {
+  it("runs the connector down a free lane and curves into HEAD's node, over no other node", () => {
     const { ctx, calls } = mockContext();
-    drawGraph(ctx, [undefined], { ...OPTS, wip: { headRow: null, lane: 0, color: 0 } });
+    // maxLanes 2: the free lane is 2. HEAD is display row 6 (commit row 5), lane 0.
+    const rows = [undefined, merge, side, merge, side, merge, root];
+    drawGraph(ctx, rows, {
+      ...OPTS,
+      wip: { lane: 2, free: true, color: 0, head: { row: 6, lane: 0 } },
+    });
+    const wip = dashed(calls);
+    expect(wip).toContainEqual({ name: "arc", args: [x(2), 14, 4, 0, Math.PI * 2] });
+    // Straight down lane 2 to the row above HEAD...
+    expect(wip).toContainEqual({ name: "moveTo", args: [x(2), 14 + 4] });
+    expect(wip).toContainEqual({ name: "lineTo", args: [x(2), 5 * 28 + 14] });
+    // ...then a vertical-tangent curve into HEAD's node.
+    const curve = wip.find((c) => c.name === "bezierCurveTo");
+    expect(curve?.args.slice(4)).toEqual([x(0), 6 * 28 + 14]);
+    // Every straight segment stays in the free lane: no commit node lies under it.
+    for (const c of wip.filter((c) => c.name === "moveTo" || c.name === "lineTo")) {
+      expect(c.args[0]).toBe(x(2));
+    }
+  });
+
+  it("runs the connector to the bottom edge while HEAD's row is unresolved", () => {
+    const { ctx, calls } = mockContext();
+    drawGraph(ctx, [undefined, merge, side], {
+      ...OPTS,
+      wip: { lane: 2, free: true, color: 2, head: "pending" },
+    });
+    const wip = dashed(calls);
+    expect(wip).toContainEqual({ name: "lineTo", args: [x(2), 3 * 28] });
+    expect(wip.filter((c) => c.name === "bezierCurveTo")).toHaveLength(0);
+  });
+
+  it("draws only the WIP ring without a HEAD commit", () => {
+    const { ctx, calls } = mockContext();
+    drawGraph(ctx, [undefined], {
+      ...OPTS,
+      wip: { lane: 0, free: false, color: 0, head: null },
+    });
     expect(calls.filter((c) => c.name === "lineTo")).toHaveLength(0);
     expect(calls.filter((c) => c.name === "arc")).toHaveLength(1);
   });

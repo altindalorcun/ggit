@@ -1,3 +1,6 @@
+import { MAX_VISIBLE_LANES } from "./drawGraph";
+import type { WipNode } from "./drawGraph";
+
 /**
  * Display rows vs commit rows of the graph grid.
  *
@@ -27,4 +30,34 @@ export function rowMap(total: number, wip: boolean): RowMap {
     fromDisplay: (display) => (display < offset ? "wip" : display - offset),
     commitRange: (first, last) => [Math.max(0, first - offset), Math.max(0, last - offset)],
   };
+}
+
+/** HEAD as the WIP row needs it: display row, lane and color (lane/color once loaded). */
+export type WipHead = { row: number; lane: number | null; color: number | null } | "pending" | null;
+
+/**
+ * Where the WIP node sits and how it joins HEAD:
+ * - HEAD is the newest commit (display row 1): in HEAD's lane, straight down to it;
+ * - otherwise (another branch is newer, or HEAD's row isn't resolved yet): in a free
+ *   lane right of every lane, so its connector never runs over another commit;
+ * - no HEAD commit (no commits yet): the ring alone.
+ */
+export function wipNodeFor({ maxLanes, head }: { maxLanes: number; head: WipHead }): WipNode {
+  if (head === null) return { lane: 0, free: false, color: 0, head: null };
+  if (head !== "pending" && head.row === 1 && head.lane !== null) {
+    return {
+      lane: head.lane,
+      free: false,
+      color: head.color ?? head.lane,
+      head: { row: 1, lane: head.lane },
+    };
+  }
+  const lane = Math.min(maxLanes, MAX_VISIBLE_LANES);
+  if (head === "pending") return { lane, free: true, color: lane, head };
+  return { lane, free: true, color: head.color ?? lane, head: { row: head.row, lane: head.lane } };
+}
+
+/** The free lane takes one more lane of graph column. */
+export function wipExtraLanes(node: WipNode | null): number {
+  return node?.free ? 1 : 0;
 }

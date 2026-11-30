@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rowMap } from "./wipRow";
+import { rowMap, wipNodeFor } from "./wipRow";
 
 describe("rowMap", () => {
   it("is the identity without a WIP row", () => {
@@ -37,5 +37,36 @@ describe("rowMap", () => {
     const map = rowMap(0, true);
     expect(map.count).toBe(1);
     expect(map.fromDisplay(0)).toBe("wip");
+  });
+});
+
+describe("wipNodeFor", () => {
+  it("sits in HEAD's lane when HEAD is the newest commit (display row 1)", () => {
+    const node = wipNodeFor({ maxLanes: 3, head: { row: 1, lane: 2, color: 5 } });
+    expect(node).toEqual({ lane: 2, free: false, color: 5, head: { row: 1, lane: 2 } });
+  });
+
+  it("takes a free lane right of every lane when another branch is newer than HEAD", () => {
+    // HEAD is commit row 5, display row 6.
+    const node = wipNodeFor({ maxLanes: 3, head: { row: 6, lane: 0, color: 0 } });
+    expect(node).toEqual({ lane: 3, free: true, color: 0, head: { row: 6, lane: 0 } });
+  });
+
+  it("keeps the free lane while HEAD's row is unresolved, never falling back to lane 0", () => {
+    const node = wipNodeFor({ maxLanes: 2, head: "pending" });
+    expect(node).toEqual({ lane: 2, free: true, color: 2, head: "pending" });
+  });
+
+  it("puts the free lane just right of the visible lanes when lanes overflow", () => {
+    expect(wipNodeFor({ maxLanes: 20, head: { row: 9, lane: 4, color: 4 } }).lane).toBe(12);
+  });
+
+  it("draws only the ring when there is no HEAD commit", () => {
+    expect(wipNodeFor({ maxLanes: 0, head: null })).toEqual({
+      lane: 0,
+      free: false,
+      color: 0,
+      head: null,
+    });
   });
 });

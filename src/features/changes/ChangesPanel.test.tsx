@@ -166,6 +166,16 @@ describe("ChangesPanel", () => {
     expect(useDiffView.getState().open).toBeNull();
   });
 
+  it("Shift+Space acts like Space and never clicks the row", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await ready();
+    row("src/app.ts").focus();
+    await user.keyboard("{Shift>} {/Shift}");
+    await waitFor(() => expect(planStage).toHaveBeenCalledWith("/r/a", ["src/app.ts"]));
+    expect(useDiffView.getState().open).toBeNull();
+  });
+
   it("Space unstages a focused staged row", async () => {
     const user = userEvent.setup();
     renderPanel();

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { FileList, VIRTUALIZE_ABOVE } from "./index";
@@ -131,6 +131,43 @@ describe("FileList", () => {
     screen.getByRole("button", { name: "dir/file-0001.ts" }).focus();
     rerender(<FileList<Item> items={list.filter((_, i) => i !== 1)} {...props} />);
     // The row that slid into its place takes focus, so Space can act on the next one.
+    expect(screen.getByRole("button", { name: "dir/file-0002.ts" })).toHaveFocus();
+  });
+
+  it("keeps focus in the list when a keyboard-activated row action disables itself first", async () => {
+    const list = items(4);
+    const props = {
+      getKey: (i: Item) => i.path,
+      label: "Files",
+      renderRow: (i: Item) => <span>{i.path}</span>,
+      onRowClick: vi.fn(),
+    };
+    const actions =
+      (busy: boolean) =>
+      (i: Item, { tabIndex }: { tabIndex: 0 | -1 }) => (
+        <button type="button" tabIndex={tabIndex} disabled={busy}>
+          {`Stage ${i.path}`}
+        </button>
+      );
+    const { rerender } = render(
+      <FileList<Item> items={list} {...props} renderActions={actions(false)} />,
+    );
+    const stage = screen.getByRole("button", { name: "Stage dir/file-0001.ts" });
+    stage.focus();
+    // The action runs: write controls disable while it is busy, and the focused button
+    // loses focus to nowhere (WebKit/Chromium blur a focused control that gets disabled).
+    rerender(<FileList<Item> items={list} {...props} renderActions={actions(true)} />);
+    fireEvent.focusOut(stage, { relatedTarget: null });
+    stage.blur();
+    await act(async () => {});
+    // Then the row is staged and leaves the list.
+    rerender(
+      <FileList<Item>
+        items={list.filter((_, i) => i !== 1)}
+        {...props}
+        renderActions={actions(false)}
+      />,
+    );
     expect(screen.getByRole("button", { name: "dir/file-0002.ts" })).toHaveFocus();
   });
 });

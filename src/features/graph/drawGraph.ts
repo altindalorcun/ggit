@@ -20,14 +20,25 @@ export type GraphContext = Pick<
   | "setLineDash"
 > & { canvas: { width: number; height: number } };
 
-/** The WIP pseudo-row, always absolute row 0 (see `wipRow.ts`). */
+/** Lanes the graph column shows; deeper lanes are clamped to the last one. */
+export const MAX_VISIBLE_LANES = 12;
+
+/** The WIP pseudo-row, always absolute row 0 (see `wipNodeFor` in `wipRow.ts`). */
 export interface WipNode {
-  /** Absolute row of HEAD's commit, to join with a dashed line; null when unknown. */
-  headRow: number | null;
-  /** HEAD's lane: the WIP node sits above it. */
+  /** Lane of the WIP node: HEAD's, or with `free` a lane right of every other. */
   lane: number;
-  /** HEAD's lane color index. */
+  /** In the free lane: never clamped to the visible lanes, never shared with a commit. */
+  free: boolean;
+  /** Lane color index of the ring and connector. */
   color: number;
+  /**
+   * Where the dashed connector ends:
+   * - HEAD's absolute row and lane (`null` while its page isn't loaded): down the WIP
+   *   lane, then a curve into HEAD's node when the lanes differ;
+   * - `"pending"`: HEAD's row isn't resolved yet; down the WIP lane past the bottom edge;
+   * - `null`: no HEAD commit, the ring alone.
+   */
+  head: { row: number; lane: number | null } | "pending" | null;
 }
 
 export interface DrawGraphOptions {
@@ -137,25 +148,16 @@ export function drawGraph(
     }
   }
 
-  // The WIP row: drawn wherever it or its line crosses this window (its row is 0).
+  // The WIP row: drawn wherever it or its connector crosses this window (its row is 0).
   if (wip) {
-    const x = laneAt(wip.lane);
-    const rowY = (abs: number) => offsetY + (abs - firstIndex) * rowHeight + half;
-    const y = rowY(0);
-    ctx.strokeStyle = color(wip.color);
-    ctx.lineWidth = HOLLOW_LINE_WIDTH;
-    ctx.setLineDash(WIP_DASH);
-    if (wip.headRow !== null && wip.headRow > 0) {
-      ctx.beginPath();
-      ctx.moveTo(x, y + NODE_RADIUS);
-      ctx.lineTo(x, rowY(wip.headRow) - NODE_RADIUS);
-      ctx.stroke();
-    }
-    ctx.beginPath();
-    ctx.arc(x, y, NODE_RADIUS, 0, TAU);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.lineWidth = LINE_WIDTH;
+    drawWip(ctx, wip, {
+      laneAt,
+      freeLaneAt: (lane) => laneX(lane, laneWidth),
+      rowY: (abs) => offsetY + (abs - firstIndex) * rowHeight + half,
+      bend,
+      color: color(wip.color),
+      bottom: offsetY + rows.length * rowHeight,
+    });
   }
 
   // Nodes.
@@ -194,4 +196,55 @@ export function drawGraph(
       ctx.fill();
     }
   }
+}
+
+interface WipGeometry {
+  /** Lane center, clamped to the visible lanes. */
+  laneAt(lane: number): number;
+  /** Lane center, unclamped (the free lane sits right of the visible ones). */
+  freeLaneAt(lane: number): number;
+  /** Center y of absolute row `abs` on this canvas. */
+  rowY(abs: number): number;
+  bend: number;
+  color: string;
+  /** Bottom edge of the drawn rows. */
+  bottom: number;
+}
+
+/**
+ * The WIP ring and its dashed connector to HEAD. In the free lane the connector runs
+ * straight down (no commit node sits in that lane) to the row above HEAD's, then curves
+ * into HEAD's node like a lane change; in HEAD's own lane it is one short straight line.
+ */
+function drawWip(ctx: GraphContext, wip: WipNode, g: WipGeometry): void {
+  const x = wip.free ? g.freeLaneAt(wip.lane) : g.laneAt(wip.lane);
+  const y = g.rowY(0);
+  ctx.strokeStyle = g.color;
+  ctx.lineWidth = HOLLOW_LINE_WIDTH;
+  ctx.setLineDash(WIP_DASH);
+  const { head } = wip;
+  if (head === "pending") {
+    ctx.beginPath();
+    ctx.moveTo(x, y + NODE_RADIUS);
+    ctx.lineTo(x, g.bottom);
+    ctx.stroke();
+  } else if (head !== null && head.row > 0) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + NODE_RADIUS);
+    const headX = head.lane === null ? x : g.laneAt(head.lane);
+    const headY = g.rowY(head.row);
+    if (headX === x) {
+      ctx.lineTo(x, headY - NODE_RADIUS);
+    } else {
+      const above = g.rowY(head.row - 1);
+      ctx.lineTo(x, above);
+      ctx.bezierCurveTo(x, above + g.bend, headX, headY - g.bend, headX, headY);
+    }
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.arc(x, y, NODE_RADIUS, 0, TAU);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.lineWidth = LINE_WIDTH;
 }

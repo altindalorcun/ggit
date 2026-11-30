@@ -169,7 +169,8 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
   }
 
   function onRowKeyDown(section: SectionId, item: ChangeItem, e: KeyboardEvent) {
-    if (e.key !== " " || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // Shift+Space too: it would otherwise click the row (a plain click opens the diff).
+    if (e.key !== " " || e.altKey || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
     if (disabled || e.repeat) return;
     const items = targets(section, item);
