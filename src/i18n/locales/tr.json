@@ -36,7 +36,10 @@
     "directory": "Dizin",
     "stdout": "stdout",
     "stderr": "stderr",
-    "noOutput": "Çıktı yok."
+    "noOutput": "Çıktı yok.",
+    "allRepositories": "Tüm depolar",
+    "truncated": "kısaltıldı",
+    "truncatedHint": "Çıktının yalnızca ilk kısmı saklandı."
   },
   "tabs": {
     "label": "Açık repolar",

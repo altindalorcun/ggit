@@ -1,6 +1,7 @@
 import { ChevronRight, X } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useTabs } from "../../app/store/tabs";
 import { Button, IconButton } from "../../design/primitives";
 import type { CommandLogEntry } from "../../ipc/bindings/CommandLogEntry";
 import { useCommandLog } from "./store";
@@ -19,12 +20,17 @@ function formatDuration(ms: number, language: string): string {
   }).format(seconds ? ms / 1000 : ms);
 }
 
-function Row({ entry }: { entry: CommandLogEntry }) {
+function Row({ entry, repoName }: { entry: CommandLogEntry; repoName?: string }) {
   const { t, i18n } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
   // A spawn failure (no exit code) is a failure too.
   const failed = entry.exitCode !== 0;
+  const truncatedMarker = (
+    <span className={styles.truncated} title={t("commandLog.truncatedHint")}>
+      {t("commandLog.truncated")}
+    </span>
+  );
   const command = ["git", ...entry.args].join(" ");
   const exitCode = entry.exitCode === null ? "—" : String(entry.exitCode);
 
@@ -39,6 +45,7 @@ function Row({ entry }: { entry: CommandLogEntry }) {
       >
         <ChevronRight aria-hidden="true" size={12} strokeWidth={2} className={styles.chevron} />
         <span className={styles.command}>{command}</span>
+        {repoName && <span className={styles.repoName}>{repoName}</span>}
         <span
           className={styles.badge}
           data-status={failed ? "failed" : "succeeded"}
@@ -65,7 +72,10 @@ function Row({ entry }: { entry: CommandLogEntry }) {
           )}
           {entry.stdout !== "" && (
             <figure className={styles.stream}>
-              <figcaption className={styles.streamLabel}>{t("commandLog.stdout")}</figcaption>
+              <figcaption className={styles.streamLabel}>
+                {t("commandLog.stdout")}
+                {entry.stdoutTruncated && truncatedMarker}
+              </figcaption>
               <pre className={styles.output}>{entry.stdout}</pre>
             </figure>
           )}
@@ -73,6 +83,7 @@ function Row({ entry }: { entry: CommandLogEntry }) {
             <figure className={styles.stream}>
               <figcaption className={styles.streamLabel} data-failed={failed || undefined}>
                 {t("commandLog.stderr")}
+                {entry.stderrTruncated && truncatedMarker}
               </figcaption>
               <pre className={styles.output}>{entry.stderr}</pre>
             </figure>
@@ -90,7 +101,17 @@ export interface CommandLogPanelProps {
 /** The Command Log: every git command ggit ran, oldest first, newest at the bottom. */
 export function CommandLogPanel({ id }: CommandLogPanelProps) {
   const { t } = useTranslation();
-  const entries = useCommandLog((s) => s.entries);
+  const allEntries = useCommandLog((s) => s.entries);
+  const showAll = useCommandLog((s) => s.showAll);
+  const toggleShowAll = useCommandLog((s) => s.toggleShowAll);
+  const tabs = useTabs((s) => s.tabs);
+  const activeRepoId = useTabs((s) => s.tabs.find((tab) => tab.id === s.activeId)?.repoId ?? null);
+  // Without an active repository (Welcome screen) there is nothing to filter by: show all.
+  const all = showAll || activeRepoId === null;
+  const entries = useMemo(
+    () => (all ? allEntries : allEntries.filter((e) => e.repoId === activeRepoId)),
+    [all, allEntries, activeRepoId],
+  );
   const clear = useCommandLog((s) => s.clear);
   const toggle = useCommandLog((s) => s.toggle);
   const titleId = useId();
@@ -119,6 +140,10 @@ export function CommandLogPanel({ id }: CommandLogPanelProps) {
           {t("commandLog.title")}
         </h2>
         <div className={styles.actions}>
+          <label className={styles.allToggle}>
+            <input type="checkbox" checked={showAll} onChange={toggleShowAll} />
+            {t("commandLog.allRepositories")}
+          </label>
           <Button size="sm" variant="ghost" disabled={entries.length === 0} onClick={clear}>
             {t("commandLog.clear")}
           </Button>
@@ -141,7 +166,15 @@ export function CommandLogPanel({ id }: CommandLogPanelProps) {
           onScroll={onScroll}
         >
           {entries.map((entry) => (
-            <Row key={entry.id} entry={entry} />
+            <Row
+              key={entry.id}
+              entry={entry}
+              repoName={
+                showAll && entry.repoId !== null
+                  ? tabs.find((tab) => tab.repoId === entry.repoId)?.name
+                  : undefined
+              }
+            />
           ))}
         </ol>
       )}

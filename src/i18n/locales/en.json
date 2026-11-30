@@ -36,7 +36,10 @@
     "directory": "Directory",
     "stdout": "stdout",
     "stderr": "stderr",
-    "noOutput": "No output."
+    "noOutput": "No output.",
+    "allRepositories": "All repositories",
+    "truncated": "truncated",
+    "truncatedHint": "Only the first part of the output was kept."
   },
   "tabs": {
     "label": "Open repositories",

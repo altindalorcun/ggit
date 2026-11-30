@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { initI18n } from "../../i18n";
 import type { CommandLogEntry } from "../../ipc/bindings/CommandLogEntry";
 import { CommandLogPanel } from "./CommandLogPanel";
+import { useTabs } from "../../app/store/tabs";
 import { useCommandLog } from "./store";
 
 function entry(overrides: Partial<CommandLogEntry>): CommandLogEntry {
@@ -29,7 +30,8 @@ describe("CommandLogPanel", () => {
   });
 
   beforeEach(() => {
-    useCommandLog.setState({ entries: [], open: true });
+    useCommandLog.setState({ entries: [], open: true, showAll: false });
+    useTabs.setState({ tabs: [], activeId: null });
   });
 
   it("renders the command and a failed badge for a non-zero exit code", () => {
@@ -91,6 +93,67 @@ describe("CommandLogPanel", () => {
     const panel = screen.getByRole("region", { name: "Command Log" });
     await user.click(within(panel).getByRole("button", { name: "Clear" }));
     expect(useCommandLog.getState().entries).toEqual([]);
+  });
+
+  describe("per-repository filter", () => {
+    const tab = (id: string, repoId: string | null, name: string) => ({
+      id,
+      repoId,
+      path: `/p/${name}`,
+      name,
+    });
+    beforeEach(() => {
+      useTabs.setState({
+        tabs: [tab("t1", "r1", "alpha"), tab("t2", "r2", "beta")],
+        activeId: "t1",
+      });
+      useCommandLog.setState({
+        entries: [
+          entry({ id: 1, args: ["--version"], repoId: null }),
+          entry({ id: 2, args: ["fetch"], repoId: "r1" }),
+          entry({ id: 3, args: ["pull"], repoId: "r2" }),
+        ],
+      });
+    });
+
+    it("shows only the active repository's entries by default", () => {
+      render(<CommandLogPanel />);
+      expect(screen.getByText("git fetch")).toBeInTheDocument();
+      expect(screen.queryByText("git pull")).not.toBeInTheDocument();
+      expect(screen.queryByText("git --version")).not.toBeInTheDocument();
+    });
+
+    it("shows everything, with repository names, when All repositories is on", async () => {
+      const user = userEvent.setup();
+      render(<CommandLogPanel />);
+      await user.click(screen.getByRole("checkbox", { name: "All repositories" }));
+      expect(screen.getByText("git fetch")).toBeInTheDocument();
+      expect(screen.getByText("git pull")).toBeInTheDocument();
+      expect(screen.getByText("git --version")).toBeInTheDocument();
+      expect(screen.getByText("alpha")).toBeInTheDocument();
+      expect(screen.getByText("beta")).toBeInTheDocument();
+    });
+
+    it("shows all entries when the active tab has no repository", () => {
+      useTabs.setState({ activeId: null });
+      render(<CommandLogPanel />);
+      expect(screen.getByText("git pull")).toBeInTheDocument();
+      expect(screen.getByText("git --version")).toBeInTheDocument();
+    });
+  });
+
+  it("marks truncated stdout and stderr", async () => {
+    const user = userEvent.setup();
+    useCommandLog.setState({
+      entries: [entry({ stdout: "o", stderr: "e", stdoutTruncated: true, stderrTruncated: false })],
+    });
+    render(<CommandLogPanel />);
+    await user.click(screen.getByRole("button", { name: /git status/ }));
+    expect(screen.getAllByText("truncated")).toHaveLength(1);
+    expect(screen.getByText("truncated")).toHaveAttribute(
+      "title",
+      "Only the first part of the output was kept.",
+    );
   });
 
   describe("auto-scroll", () => {

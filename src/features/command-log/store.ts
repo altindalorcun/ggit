@@ -8,14 +8,18 @@ interface CommandLogState {
   /** Oldest first; the newest entry is last. */
   entries: CommandLogEntry[];
   open: boolean;
+  /** Show every repository's entries (and app-level ones). In memory only. */
+  showAll: boolean;
   append(entry: CommandLogEntry): void;
   clear(): void;
   toggle(): void;
+  toggleShowAll(): void;
 }
 
 export const useCommandLog = create<CommandLogState>()((set) => ({
   entries: [],
   open: false,
+  showAll: false,
 
   append(entry) {
     set((s) => {
@@ -32,5 +36,9 @@ export const useCommandLog = create<CommandLogState>()((set) => ({
 
   toggle() {
     set((s) => ({ open: !s.open }));
+  },
+
+  toggleShowAll() {
+    set((s) => ({ showAll: !s.showAll }));
   },
 }));

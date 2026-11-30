@@ -51,4 +51,10 @@ describe("useCommandLog", () => {
     useCommandLog.getState().toggle();
     expect(useCommandLog.getState().open).toBe(false);
   });
+
+  it("toggles showAll, off by default", () => {
+    expect(useCommandLog.getState().showAll).toBe(false);
+    useCommandLog.getState().toggleShowAll();
+    expect(useCommandLog.getState().showAll).toBe(true);
+  });
 });
