@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { isMac } from "../../design/platform";
 import { Button, TextField, Tooltip, toast } from "../../design/primitives";
 import type { IpcError } from "../../ipc/errors";
-import { getRefs, planCommit } from "../../ipc/repo";
+import { getRefs, getStatus, planCommit } from "../../ipc/repo";
 import { describeCommand } from "../actions/commandText";
 import { isExecuted, toastGitError, useGitAction } from "../actions/useGitAction";
 import { fetchCommitDetail } from "../commit-detail/queries";
@@ -41,8 +41,9 @@ export interface CommitComposerProps {
 /**
  * The bottom of the Changes panel: summary (with a 50/72 counter), description, Amend,
  * and Commit (⌘Enter / Ctrl+Enter). The draft lives per repository in memory. A commit
- * goes through `useGitAction`; on success the draft clears and the graph selects the
- * new HEAD. A missing Git identity is explained inline, with the commands to set one.
+ * goes through `useGitAction`; on success the draft clears and, once the working tree
+ * is clean, the graph selects the new HEAD (with changes left, the Changes panel stays).
+ * A missing Git identity is explained inline, with the commands to set one.
  */
 export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerProps) {
   const { t } = useTranslation();
@@ -108,18 +109,17 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
       const outcome = await run(() => planCommit(repoId, message, draft.amend), { onError });
       if (!isExecuted(outcome)) return;
       clear(repoId);
-      let newHead: string | null = null;
-      try {
-        newHead = headCommitId((await getRefs(repoId)).head);
-      } catch {
-        // The commit is made; only naming and selecting it failed.
-      }
+      // Read after the commit, never from the cache: what the commit left behind decides.
+      const [refs, status] = await Promise.allSettled([getRefs(repoId), getStatus(repoId)]);
+      // On a failed read the commit is still made; only naming or selecting it is skipped.
+      const newHead = refs.status === "fulfilled" ? headCommitId(refs.value.head) : null;
       if (newHead === null) {
         toast(t("composer.committedNoId"), { kind: "success" });
         return;
       }
       toast(t("composer.committed", { id: newHead.slice(0, SHORT_SHA) }), { kind: "success" });
-      select(tabId, newHead);
+      // Changes left (a partial commit, untracked files): stay in the Changes panel.
+      if (status.status === "fulfilled" && status.value.isClean) select(tabId, newHead);
     } finally {
       setCommitting(false);
     }

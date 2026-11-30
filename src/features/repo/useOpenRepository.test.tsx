@@ -243,5 +243,4 @@ describe("restoreTabs", () => {
     expect(toast.mock.calls[0][0]).toContain("sub");
     expect(repo.closeRepository).toHaveBeenCalledWith("/r/a");
   });
-
 });

@@ -10,17 +10,20 @@ import type { HeadState } from "../../ipc/bindings/HeadState";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import { appInfo } from "../../ipc/commands";
-import { getCommitDetail, getRefs, planCommit, runPlan } from "../../ipc/repo";
+import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
+import { getCommitDetail, getRefs, getStatus, planCommit, runPlan } from "../../ipc/repo";
 import { GitActionHost } from "../actions/GitActionHost";
 import { useGitActionStore } from "../actions/useGitAction";
 import { resetGitReadiness } from "../git/useGitReady";
-import { useSelection } from "../graph/selection";
+import { WIP, useSelection } from "../graph/selection";
 import { useSettings } from "../settings/store";
 import { useCommitDraft } from "./commitDraft";
 import { CommitComposer } from "./CommitComposer";
+import { statusKey } from "./useStatus";
 
 vi.mock("../../ipc/repo", () => ({
   getRefs: vi.fn(),
+  getStatus: vi.fn(),
   getCommitDetail: vi.fn(),
   planCommit: vi.fn(),
   runPlan: vi.fn(),
@@ -39,6 +42,19 @@ const refs = (head: HeadState): RefsSnapshot => ({
   remotes: [],
   tags: [],
   stashes: [],
+});
+
+const status = (dirty: boolean): WorkingStatus => ({
+  head: { kind: "branch", name: "main", target: NEW_HEAD },
+  upstream: null,
+  ahead: 0,
+  behind: 0,
+  staged: [],
+  unstaged: dirty ? [{ path: "src/left.ts", oldPath: null, kind: "modified" }] : [],
+  untracked: [],
+  conflicted: [],
+  needsIndexRefresh: false,
+  isClean: !dirty,
 });
 
 const commitPlan: OpPlanView = {
@@ -100,6 +116,8 @@ describe("CommitComposer", () => {
     vi.mocked(planCommit).mockResolvedValue(commitPlan);
     vi.mocked(runPlan).mockReset();
     vi.mocked(runPlan).mockResolvedValue({ generation: 3 });
+    vi.mocked(getStatus).mockReset();
+    vi.mocked(getStatus).mockResolvedValue(status(false));
   });
 
   afterEach(() => {
@@ -306,19 +324,42 @@ describe("CommitComposer", () => {
     expect(summary()).toHaveAccessibleDescription("73 characters");
   });
 
-  it("on success clears the draft, toasts the new commit and selects it", async () => {
-    const { user } = renderComposer();
+  it("on success with a clean tree clears the draft, toasts the new commit and selects it", async () => {
+    useSelection.getState().select(TAB, WIP);
+    const { user, client } = renderComposer();
     await settled();
+    // A stale pre-commit cache must not decide: only status read after the commit does
+    client.setQueryData(statusKey(REPO), status(true));
     await user.type(summary(), "Fix the parser");
     await user.type(description(), "Body");
     vi.mocked(getRefs).mockResolvedValue(refs({ kind: "branch", name: "main", target: NEW_HEAD }));
     await user.click(commitButton());
 
     expect(await screen.findByText("Committed b1c2d3e")).toBeInTheDocument();
-    expect(useSelection.getState().selectedByTab[TAB]).toBe(NEW_HEAD);
+    await waitFor(() => expect(useSelection.getState().selectedByTab[TAB]).toBe(NEW_HEAD));
+    expect(getStatus).toHaveBeenCalled();
+    expect(vi.mocked(getStatus).mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(runPlan).mock.invocationCallOrder[0] ?? Infinity,
+    );
     expect(summary()).toHaveValue("");
     expect(description()).toHaveValue("");
     expect(useCommitDraft.getState().drafts[REPO]).toBeUndefined();
+  });
+
+  it("keeps the Changes panel selected when changes remain after the commit", async () => {
+    useSelection.getState().select(TAB, WIP);
+    const { user, client } = renderComposer();
+    await settled();
+    client.setQueryData(statusKey(REPO), status(false));
+    await user.type(summary(), "Commit part of it");
+    vi.mocked(getRefs).mockResolvedValue(refs({ kind: "branch", name: "main", target: NEW_HEAD }));
+    vi.mocked(getStatus).mockResolvedValue(status(true));
+    await user.click(commitButton());
+
+    expect(await screen.findByText("Committed b1c2d3e")).toBeInTheDocument();
+    await waitFor(() => expect(getStatus).toHaveBeenCalled());
+    expect(useSelection.getState().selectedByTab[TAB]).toBe(WIP);
+    expect(summary()).toHaveValue("");
   });
 
   it("keeps the draft when the commit fails", async () => {
