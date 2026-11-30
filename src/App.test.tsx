@@ -22,13 +22,18 @@ const sample: CommandLogEntry = {
   stderrTruncated: false,
 };
 
+let backlog: CommandLogEntry[] = [];
+
 describe("App", () => {
   beforeAll(async () => {
     await initI18n("en-US");
   });
 
   beforeEach(() => {
-    mockIPC(() => undefined, { shouldMockEvents: true });
+    backlog = [];
+    mockIPC((cmd) => (cmd === "command_log_backlog" ? backlog : undefined), {
+      shouldMockEvents: true,
+    });
     useCommandLog.setState({ entries: [], open: false });
   });
 
@@ -72,6 +77,23 @@ describe("App", () => {
     });
     unmount();
     await emit("command-log", { ...sample, id: 8 });
+    expect(useCommandLog.getState().entries).toHaveLength(1);
+  });
+
+  it("shows an entry emitted before the subscription, from the backlog", async () => {
+    backlog = [{ ...sample, id: 1, args: ["--version"] }];
+    render(<App />);
+    await waitFor(() => expect(useCommandLog.getState().entries.map((e) => e.id)).toEqual([1]));
+  });
+
+  it("shows an entry delivered by both the event and the backlog once", async () => {
+    backlog = [sample];
+    render(<App />);
+    await waitFor(async () => {
+      await act(() => emit("command-log", sample));
+      expect(useCommandLog.getState().entries).toEqual([sample]);
+    });
+    await act(() => emit("command-log", sample));
     expect(useCommandLog.getState().entries).toHaveLength(1);
   });
 });

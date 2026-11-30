@@ -8,6 +8,7 @@ import { Toaster, TooltipProvider } from "./design/primitives";
 import { GitActionHost } from "./features/actions/GitActionHost";
 import { useCommandLog } from "./features/command-log/store";
 import { useRepoEvents } from "./features/repo/useRepoEvents";
+import { commandLogBacklog } from "./ipc/commands";
 import { onCommandLog } from "./ipc/events";
 
 /** Subscribes once to backend command-log events for the lifetime of the app. */
@@ -16,10 +17,17 @@ function useCommandLogEvents() {
     let disposed = false;
     let unlisten: (() => void) | undefined;
     onCommandLog((entry) => useCommandLog.getState().append(entry))
-      .then((fn) => {
+      .then(async (fn) => {
         // Unmounted before the subscription resolved: release it right away.
-        if (disposed) fn();
-        else unlisten = fn;
+        if (disposed) {
+          fn();
+          return;
+        }
+        unlisten = fn;
+        // Subscribed first, so nothing is missed; the backlog covers entries emitted earlier
+        // (e.g. the startup `git --version`). The store dedupes by id.
+        const backlog = await commandLogBacklog();
+        if (!disposed && Array.isArray(backlog)) useCommandLog.getState().merge(backlog);
       })
       .catch((error: unknown) => {
         console.error("ggit: could not subscribe to the Command Log", error);

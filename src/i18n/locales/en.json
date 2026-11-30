@@ -26,6 +26,7 @@
   },
   "commandLog": {
     "title": "Command Log",
+    "emptyForRepo": "No commands for this repository yet. Turn on All repositories to see the others.",
     "empty": "No commands have run yet.",
     "clear": "Clear",
     "exitCode": "Exit code",

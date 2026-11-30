@@ -134,6 +134,23 @@ describe("CommandLogPanel", () => {
       expect(screen.getByText("beta")).toBeInTheDocument();
     });
 
+    it("shows a filtered empty state, with Clear still enabled, when the filter hides everything", () => {
+      useCommandLog.setState({ entries: [entry({ id: 3, args: ["pull"], repoId: "r2" })] });
+      render(<CommandLogPanel />);
+      expect(screen.getByText(/No commands for this repository yet/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Clear" })).toBeEnabled();
+    });
+
+    it("falls back to the cwd basename for a repository without an open tab", async () => {
+      const user = userEvent.setup();
+      useCommandLog.setState({
+        entries: [entry({ id: 4, args: ["gc"], repoId: "gone", cwd: "/work/gamma" })],
+      });
+      render(<CommandLogPanel />);
+      await user.click(screen.getByRole("checkbox", { name: "All repositories" }));
+      expect(screen.getByText("gamma")).toBeInTheDocument();
+    });
+
     it("shows all entries when the active tab has no repository", () => {
       useTabs.setState({ activeId: null });
       render(<CommandLogPanel />);

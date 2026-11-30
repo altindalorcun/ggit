@@ -90,10 +90,13 @@ Expected: first rows appear within the target in `docs/perf.md`. Record the meas
 2. Open the Command Log, turn on "All repositories", and find the app-level
    `git --version` entry.
 
-Expected: the entry succeeds and the version matches your Homebrew git
-(`/opt/homebrew/bin/git --version`), not the Xcode/system git. The entry's output shows the
-version. The exact path is not shown in the log, so confirm the version differs from
-`/usr/bin/git --version`.
+Expected (pass): the entry has no "(Apple Git-" suffix and its version matches
+`/opt/homebrew/bin/git --version` (Apple Silicon) or `/usr/local/bin/git --version`
+(Intel).
+
+Fail: the entry shows "(Apple Git-...)", meaning the Xcode/system git was used. If the
+entry is missing altogether, record that as a failure of the Command Log backlog (the
+startup entry must be recoverable), not as a pass.
 
 ## Working copy
 

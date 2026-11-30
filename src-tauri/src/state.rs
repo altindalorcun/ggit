@@ -1,10 +1,11 @@
 use crate::events::COMMAND_LOG_EVENT;
 use crate::session::{AppError, Sessions};
 use ggit_core::cli::{env, CommandLogEntry, CommandSink, GitCli, GitVersion};
+use std::collections::VecDeque;
 use std::ffi::OsString;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
 
 /// Forwards every Command Log entry to the UI as a `command-log` event.
@@ -20,8 +21,36 @@ impl TauriSink {
 
 impl CommandSink for TauriSink {
     fn record(&self, entry: CommandLogEntry) {
+        if let Some(state) = self.app.try_state::<AppState>() {
+            state.backlog.push(entry.clone());
+        }
         // A closed window must not break git operations; drop the event.
         let _ = self.app.emit(COMMAND_LOG_EVENT, entry);
+    }
+}
+
+/// Most recent Command Log entries kept for the UI, which may subscribe after startup
+/// commands (the git probe) have already run.
+pub const BACKLOG_CAP: usize = 500;
+
+#[derive(Default)]
+pub struct CommandBacklog {
+    entries: Mutex<VecDeque<CommandLogEntry>>,
+}
+
+impl CommandBacklog {
+    pub fn push(&self, entry: CommandLogEntry) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if entries.len() == BACKLOG_CAP {
+            entries.pop_front();
+        }
+        entries.push_back(entry);
+    }
+
+    /// Oldest first.
+    pub fn snapshot(&self) -> Vec<CommandLogEntry> {
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.iter().cloned().collect()
     }
 }
 
@@ -64,6 +93,7 @@ pub struct AppState {
     probe_lock: tokio::sync::Mutex<()>,
     path_provider: PathProvider,
     pub sessions: Sessions,
+    pub backlog: CommandBacklog,
 }
 
 impl AppState {
@@ -85,6 +115,7 @@ impl AppState {
             probe_lock: tokio::sync::Mutex::new(()),
             path_provider,
             sessions: Sessions::new(),
+            backlog: CommandBacklog::default(),
         }
     }
 
@@ -180,6 +211,35 @@ mod tests {
 
     fn state_with_path(path: Arc<Mutex<OsString>>) -> AppState {
         AppState::with_path_provider(Arc::new(move || path.lock().unwrap().clone()))
+    }
+
+    fn log_entry(id: u64) -> CommandLogEntry {
+        CommandLogEntry {
+            id,
+            cwd: String::new(),
+            args: vec![],
+            started_at_ms: 0,
+            duration_ms: 0,
+            exit_code: Some(0),
+            stdout: String::new(),
+            stderr: String::new(),
+            repo_id: None,
+            stdout_truncated: false,
+            stderr_truncated: false,
+        }
+    }
+
+    #[test]
+    fn backlog_is_capped_and_ordered() {
+        let backlog = CommandBacklog::default();
+        for id in 1..=(BACKLOG_CAP as u64 + 3) {
+            backlog.push(log_entry(id));
+        }
+        let ids: Vec<u64> = backlog.snapshot().iter().map(|e| e.id).collect();
+        assert_eq!(ids.len(), BACKLOG_CAP);
+        assert_eq!(ids[0], 4);
+        assert_eq!(*ids.last().unwrap(), BACKLOG_CAP as u64 + 3);
+        assert!(ids.windows(2).all(|w| w[0] < w[1]));
     }
 
     #[tokio::test]

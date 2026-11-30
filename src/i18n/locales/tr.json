@@ -26,6 +26,7 @@
   },
   "commandLog": {
     "title": "Komut Günlüğü",
+    "emptyForRepo": "Bu repo için henüz komut yok. Diğerlerini görmek için Tüm repolar seçeneğini açın.",
     "empty": "Henüz çalıştırılan komut yok.",
     "clear": "Temizle",
     "exitCode": "Çıkış kodu",
@@ -37,7 +38,7 @@
     "stdout": "stdout",
     "stderr": "stderr",
     "noOutput": "Çıktı yok.",
-    "allRepositories": "Tüm depolar",
+    "allRepositories": "Tüm repolar",
     "truncated": "kısaltıldı",
     "truncatedHint": "Çıktının yalnızca ilk kısmı saklandı."
   },

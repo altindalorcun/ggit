@@ -20,6 +20,11 @@ function formatDuration(ms: number, language: string): string {
   }).format(seconds ? ms / 1000 : ms);
 }
 
+function basename(path: string): string {
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
+
 function Row({ entry, repoName }: { entry: CommandLogEntry; repoName?: string }) {
   const { t, i18n } = useTranslation();
   const [expanded, setExpanded] = useState(false);
@@ -144,7 +149,7 @@ export function CommandLogPanel({ id }: CommandLogPanelProps) {
             <input type="checkbox" checked={showAll} onChange={toggleShowAll} />
             {t("commandLog.allRepositories")}
           </label>
-          <Button size="sm" variant="ghost" disabled={entries.length === 0} onClick={clear}>
+          <Button size="sm" variant="ghost" disabled={allEntries.length === 0} onClick={clear}>
             {t("commandLog.clear")}
           </Button>
           <IconButton
@@ -157,7 +162,9 @@ export function CommandLogPanel({ id }: CommandLogPanelProps) {
         </div>
       </div>
       {entries.length === 0 ? (
-        <p className={styles.empty}>{t("commandLog.empty")}</p>
+        <p className={styles.empty}>
+          {allEntries.length === 0 ? t("commandLog.empty") : t("commandLog.emptyForRepo")}
+        </p>
       ) : (
         <ol
           ref={listRef}
@@ -171,7 +178,7 @@ export function CommandLogPanel({ id }: CommandLogPanelProps) {
               entry={entry}
               repoName={
                 showAll && entry.repoId !== null
-                  ? tabs.find((tab) => tab.repoId === entry.repoId)?.name
+                  ? (tabs.find((tab) => tab.repoId === entry.repoId)?.name ?? basename(entry.cwd))
                   : undefined
               }
             />

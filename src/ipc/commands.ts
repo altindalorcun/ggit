@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { CommandLogEntry } from "./bindings/CommandLogEntry";
 import type { AppInfo } from "./bindings/AppInfo";
 
 export function appInfo(): Promise<AppInfo> {
@@ -8,4 +9,9 @@ export function appInfo(): Promise<AppInfo> {
 /** Re-runs the git probe (e.g. after installing git) and returns the fresh app info. */
 export function reprobeGit(): Promise<AppInfo> {
   return invoke<AppInfo>("reprobe_git");
+}
+
+/** Recent Command Log entries (oldest first), for entries emitted before the UI subscribed. */
+export function commandLogBacklog(): Promise<CommandLogEntry[]> {
+  return invoke<CommandLogEntry[]>("command_log_backlog");
 }

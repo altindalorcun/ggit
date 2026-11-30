@@ -57,4 +57,17 @@ describe("useCommandLog", () => {
     useCommandLog.getState().toggleShowAll();
     expect(useCommandLog.getState().showAll).toBe(true);
   });
+
+  it("merges a backlog: dedupes by id and keeps id order", () => {
+    useCommandLog.getState().append(entry(3));
+    useCommandLog.getState().append(entry(5));
+    useCommandLog.getState().merge([entry(1), entry(3), entry(4)]);
+    expect(useCommandLog.getState().entries.map((e) => e.id)).toEqual([1, 3, 4, 5]);
+  });
+
+  it("ignores an appended entry whose id is already present", () => {
+    useCommandLog.getState().append(entry(1));
+    useCommandLog.getState().append(entry(1));
+    expect(useCommandLog.getState().entries).toHaveLength(1);
+  });
 });

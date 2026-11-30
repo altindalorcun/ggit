@@ -1,5 +1,5 @@
 use crate::state::{command_sink, AppState, GitStatus};
-use ggit_core::cli::GitVersion;
+use ggit_core::cli::{CommandLogEntry, GitVersion};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use ts_rs::TS;
@@ -47,6 +47,12 @@ pub async fn reprobe_git(app: AppHandle) -> AppInfo {
     let state = app.state::<AppState>();
     state.probe_git(command_sink(app.clone())).await;
     build_app_info(state.git_status(), state.git_version().as_ref(), platform())
+}
+
+/// Recent Command Log entries, oldest first, for entries emitted before the UI subscribed.
+#[tauri::command]
+pub fn command_log_backlog(state: State<'_, AppState>) -> Vec<CommandLogEntry> {
+    state.backlog.snapshot()
 }
 
 #[cfg(test)]
