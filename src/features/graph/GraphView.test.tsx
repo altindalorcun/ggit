@@ -9,17 +9,19 @@ import { initI18n } from "../../i18n";
 import type { GraphPage } from "../../ipc/bindings/GraphPage";
 import type { GraphPageRow } from "../../ipc/bindings/GraphPageRow";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
-import { findCommitRow, getGraphPage, getRefs } from "../../ipc/repo";
+import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
+import { findCommitRow, getGraphPage, getRefs, getStatus } from "../../ipc/repo";
 import { resetRepoGenerations } from "../repo/generation";
 import { formatDate } from "./formatDate";
 import { GraphView } from "./GraphView";
 import { useGraphNav } from "./nav";
-import { useSelection } from "./selection";
+import { useSelection, WIP } from "./selection";
 
 vi.mock("../../ipc/repo", () => ({
   getGraphPage: vi.fn(),
   getRefs: vi.fn(),
   findCommitRow: vi.fn(),
+  getStatus: vi.fn(),
 }));
 
 const toast = vi.hoisted(() => vi.fn());
@@ -102,6 +104,30 @@ function enableScrolling(rows: number) {
   };
 }
 
+const CLEAN: WorkingStatus = {
+  head: { kind: "branch", name: "main", target: null },
+  upstream: null,
+  ahead: 0,
+  behind: 0,
+  staged: [],
+  unstaged: [],
+  untracked: [],
+  conflicted: [],
+  needsIndexRefresh: false,
+  isClean: true,
+};
+
+const DIRTY: WorkingStatus = {
+  ...CLEAN,
+  staged: [{ path: "a.ts", oldPath: null, kind: "modified" }],
+  unstaged: [
+    { path: "a.ts", oldPath: null, kind: "modified" },
+    { path: "b.ts", oldPath: null, kind: "deleted" },
+  ],
+  untracked: [{ path: "c.ts", oldPath: null, kind: "untracked" }],
+  isClean: false,
+};
+
 const rowAt = (i: number) => screen.getByText(`Commit ${i}`).closest('[role="row"]');
 
 function tab(path: string, repoId: string | null = path): RepoTab {
@@ -147,6 +173,7 @@ describe("GraphView", () => {
     resetRepoGenerations();
     useSelection.setState({ selectedByTab: {} });
     vi.mocked(formatDate).mockClear();
+    vi.mocked(getStatus).mockResolvedValue(CLEAN);
   });
 
   afterEach(() => {
@@ -491,5 +518,79 @@ describe("GraphView", () => {
         .getAllByRole("gridcell")
         .map((c) => c.getAttribute("aria-colindex")),
     ).toEqual(["1", "2", "3", "4"]);
+  });
+
+  describe("WIP row", () => {
+    const wipRow = () => screen.queryByRole("row", { name: /Uncommitted changes/ });
+
+    it("shows the WIP row only when the working tree is dirty", async () => {
+      mockRepo(50);
+      vi.mocked(getStatus).mockResolvedValue(CLEAN);
+      const { unmount } = renderView(<GraphView tab={tab("/r/clean")} />);
+      await screen.findByText("Commit 0");
+      await waitFor(() => expect(getStatus).toHaveBeenCalledWith("/r/clean"));
+      expect(wipRow()).not.toBeInTheDocument();
+      expect(screen.getByRole("grid")).toHaveAttribute("aria-rowcount", "50");
+      unmount();
+
+      vi.mocked(getStatus).mockResolvedValue(DIRTY);
+      renderView(<GraphView tab={tab("/r/dirty")} />);
+      const wip = await screen.findByRole("row", { name: /Uncommitted changes/ });
+      // Unstaged counts untracked files too.
+      expect(wip).toHaveTextContent("3 unstaged");
+      expect(wip).toHaveTextContent("1 staged");
+      expect(wip).toHaveAttribute("aria-rowindex", "1");
+      expect(screen.getByRole("grid")).toHaveAttribute("aria-rowcount", "51");
+    });
+
+    it("sits above HEAD's row without changing commit row indices", async () => {
+      mockRepo(50);
+      vi.mocked(getStatus).mockResolvedValue(DIRTY);
+      renderView(<GraphView tab={tab("/r/a")} />);
+      await screen.findByRole("row", { name: /Uncommitted changes/ });
+      const rows = screen.getAllByRole("row");
+      expect(rows[0]).toBe(wipRow());
+      expect(rows[1]).toBe(rowAt(0));
+      expect(rowAt(0)).toHaveAttribute("aria-rowindex", "2");
+      // Commit rows keep their commit-index ids (findIndex / findCommitRow answers).
+      expect(rowAt(3)?.id).toMatch(/-3$/);
+    });
+
+    it("selects WIP on pointer down and moves between it and the commits with the keys", async () => {
+      mockRepo(50);
+      vi.mocked(getStatus).mockResolvedValue(DIRTY);
+      const user = userEvent.setup();
+      const a = tab("/r/a");
+      renderView(<GraphView tab={a} />);
+      const wip = await screen.findByRole("row", { name: /Uncommitted changes/ });
+      fireEvent.pointerDown(wip, { button: 0 });
+      expect(useSelection.getState().selectedByTab[a.id]).toBe(WIP);
+      expect(wip).toHaveAttribute("aria-selected", "true");
+      expect(findCommitRow).not.toHaveBeenCalled();
+
+      const grid = screen.getByRole("grid");
+      grid.focus();
+      await user.keyboard("{ArrowDown}");
+      expect(useSelection.getState().selectedByTab[a.id]).toBe(row(0).commit.id);
+      expect(wip).toHaveAttribute("aria-selected", "false");
+      expect(rowAt(0)).toHaveAttribute("aria-selected", "true");
+      await user.keyboard("{ArrowDown}");
+      expect(useSelection.getState().selectedByTab[a.id]).toBe(row(1).commit.id);
+      await user.keyboard("{ArrowUp}{ArrowUp}");
+      expect(useSelection.getState().selectedByTab[a.id]).toBe(WIP);
+      expect(grid).toHaveAttribute("aria-activedescendant", wip.id);
+      await user.keyboard("{End}");
+      expect(useSelection.getState().selectedByTab[a.id]).toBe(row(49).commit.id);
+      await user.keyboard("{Home}");
+      expect(useSelection.getState().selectedByTab[a.id]).toBe(WIP);
+    });
+
+    it("shows the WIP row in a repository without commits", async () => {
+      mockRepo(0);
+      vi.mocked(getStatus).mockResolvedValue(DIRTY);
+      renderView(<GraphView tab={tab("/r/fresh")} />);
+      expect(await screen.findByRole("row", { name: /Uncommitted changes/ })).toBeInTheDocument();
+      expect(screen.queryByText("No commits yet")).not.toBeInTheDocument();
+    });
   });
 });

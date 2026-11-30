@@ -1,13 +1,15 @@
 import { Copy, GitCommitHorizontal } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { DETAIL_REGION_ID } from "../../app/regions";
 import type { RepoTab } from "../../app/store/tabs";
 import { Button, IconButton, toast } from "../../design/primitives";
 import type { CommitDetail } from "../../ipc/bindings/CommitDetail";
 import { toIpcError } from "../../ipc/errors";
 import { formatAbsoluteDate } from "../graph/formatDate";
-import { useSelectedCommit, useSelection } from "../graph/selection";
+import { useSelectedCommit, useSelection, WIP } from "../graph/selection";
 import { useDiffView } from "./diffStore";
-import { FileList } from "./FileList";
+import { CommitFiles } from "./FileList";
 import { avatarColorIndex, initials, splitMessage } from "./format";
 import { useCommitDetail } from "./queries";
 import styles from "./CommitDetailPanel.module.css";
@@ -59,6 +61,9 @@ function CommitBody({ tab, detail }: { tab: RepoTab; detail: CommitDetail }) {
   const openDiff = useDiffView((s) => s.openDiff);
   const open = useDiffView((s) => s.open);
   const { summary, body } = splitMessage(detail.message);
+  // The detail region scrolls; long file lists virtualize against it. It is in the
+  // document before a commit's body mounts (that waits for the detail to load).
+  const [scroller] = useState(() => document.getElementById(DETAIL_REGION_ID) ?? undefined);
   const committerDiffers =
     detail.committerName !== detail.authorName || detail.committerEmail !== detail.authorEmail;
 
@@ -133,9 +138,10 @@ function CommitBody({ tab, detail }: { tab: RepoTab; detail: CommitDetail }) {
         )}
       </dl>
 
-      <FileList
+      <CommitFiles
         files={detail.files}
         activePath={activePath}
+        scrollElement={scroller}
         onOpen={(path) => openDiff({ tabId: tab.id, commitId: detail.id, path })}
       />
     </article>
@@ -149,8 +155,10 @@ export interface CommitDetailPanelProps {
 /** The selected commit of a Repository Tab: message, author, SHA, parents and files. */
 export function CommitDetailPanel({ tab }: CommitDetailPanelProps) {
   const { t } = useTranslation();
-  const selectedId = useSelectedCommit(tab.id);
-  const query = useCommitDetail(tab.repoId, selectedId);
+  const selected = useSelectedCommit(tab.id);
+  // The WIP row's selection belongs to the Changes panel, not to a commit.
+  const selectedId = selected === WIP ? null : selected;
+  const query = useCommitDetail(tab.repoId, selectedId, { debounce: true });
 
   if (selectedId === null) {
     return (

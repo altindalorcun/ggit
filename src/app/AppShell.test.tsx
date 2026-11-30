@@ -1,13 +1,14 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { isMac } from "../design/platform";
 import { useCommandLog } from "../features/command-log/store";
 import { useDiffView } from "../features/commit-detail/diffStore";
 import { resetGitReadiness } from "../features/git/useGitReady";
-import { useSelection } from "../features/graph/selection";
+import { useSelection, WIP } from "../features/graph/selection";
 import { appInfo } from "../ipc/commands";
+import { getStatus } from "../ipc/repo";
 import { summaryFor } from "../test/summary";
 import { initI18n } from "../i18n";
 import { AppShell } from "./AppShell";
@@ -29,6 +30,27 @@ vi.mock("../ipc/repo", () => ({
   getRefs: vi.fn(async () => ({ local: [], remotes: [], tags: [], stashes: [] })),
   findCommitRow: vi.fn(async () => ({ row: null, graphGeneration: 1 })),
   getCommitDetail: vi.fn(() => new Promise(() => {})),
+  getStatus: vi.fn(async () => ({
+    head: { kind: "branch", name: "main", target: null },
+    upstream: null,
+    ahead: 0,
+    behind: 0,
+    staged: [],
+    unstaged: [],
+    untracked: [],
+    conflicted: [],
+    needsIndexRefresh: false,
+    isClean: true,
+  })),
+  getWorktreeDiff: vi.fn(async () => ({
+    path: "src/a.ts",
+    binary: false,
+    tooLarge: false,
+    truncated: false,
+    submodule: false,
+    noNewlineAtEof: { old: false, new: false },
+    hunks: [],
+  })),
   getFileDiff: vi.fn(async () => ({
     path: "src/a.ts",
     binary: false,
@@ -218,5 +240,45 @@ describe("AppShell", () => {
       expect(screen.queryByTestId("diff-view")).not.toBeInTheDocument();
       expect(useDiffView.getState().open).toBeNull();
     });
+  });
+
+  it("shows the Changes panel in the detail region when the WIP row is selected", async () => {
+    const clean = vi.mocked(getStatus).getMockImplementation();
+    // jsdom has no layout: give the graph's scroller a viewport for the virtualizer.
+    const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get: () => 560,
+    });
+    onTestFinished(() => {
+      if (clean) vi.mocked(getStatus).mockImplementation(clean);
+      if (height) Object.defineProperty(HTMLElement.prototype, "clientHeight", height);
+    });
+    vi.mocked(getStatus).mockResolvedValue({
+      head: { kind: "branch", name: "main", target: null },
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      staged: [],
+      unstaged: [{ path: "src/a.ts", oldPath: null, kind: "modified" }],
+      untracked: [],
+      conflicted: [],
+      needsIndexRefresh: false,
+      isClean: false,
+    });
+    const tabId = useTabs.getState().openTab(summaryFor("/work/ggit"));
+    renderShell();
+    const wip = await screen.findByRole("row", { name: /Uncommitted changes/ });
+    const detail = screen.getByTestId("detail");
+    expect(within(detail).queryByRole("heading", { name: "Changes" })).not.toBeInTheDocument();
+
+    fireEvent.pointerDown(wip, { button: 0 });
+    expect(useSelection.getState().selectedByTab[tabId]).toBe(WIP);
+    expect(await within(detail).findByRole("heading", { name: "Changes" })).toBeInTheDocument();
+    expect(within(detail).getByRole("region", { name: /Unstaged/ })).toBeInTheDocument();
+
+    // A working-copy diff opens over the graph, like a commit's.
+    await userEvent.setup().click(within(detail).getByRole("button", { name: /a\.ts/ }));
+    expect(await screen.findByTestId("diff-view")).toBeInTheDocument();
   });
 });

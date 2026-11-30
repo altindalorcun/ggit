@@ -1,0 +1,319 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createQueryClient } from "../../app/queryClient";
+import type { RepoTab } from "../../app/store/tabs";
+import { Toaster, toast } from "../../design/primitives";
+import { initI18n } from "../../i18n";
+import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
+import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
+import { appInfo } from "../../ipc/commands";
+import {
+  getStatus,
+  planDiscard,
+  planStage,
+  planUnstage,
+  refreshRepository,
+  runPlan,
+} from "../../ipc/repo";
+import { GitActionHost } from "../actions/GitActionHost";
+import { useGitActionStore } from "../actions/useGitAction";
+import { useDiffView } from "../commit-detail/diffStore";
+import { resetGitReadiness } from "../git/useGitReady";
+import { WIP } from "../graph/selection";
+import { useSettings } from "../settings/store";
+import { ChangesPanel } from "./ChangesPanel";
+
+vi.mock("../../ipc/repo", () => ({
+  getStatus: vi.fn(),
+  planStage: vi.fn(),
+  planUnstage: vi.fn(),
+  planDiscard: vi.fn(),
+  runPlan: vi.fn(),
+  refreshRepository: vi.fn(),
+}));
+vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
+vi.mock("../../design/platform", () => ({ isMac: () => true }));
+
+const TAB: RepoTab = { id: "tab:/r/a", repoId: "/r/a", path: "/r/a", name: "a" };
+
+const STATUS: WorkingStatus = {
+  head: { kind: "branch", name: "main", target: "a".repeat(40) },
+  upstream: null,
+  ahead: 0,
+  behind: 0,
+  staged: [
+    { path: "docs/guide.md", oldPath: null, kind: "modified" },
+    { path: "src/new-name.ts", oldPath: "src/old-name.ts", kind: "renamed" },
+  ],
+  unstaged: [
+    { path: "src/app.ts", oldPath: null, kind: "modified" },
+    { path: "src/gone.ts", oldPath: null, kind: "deleted" },
+  ],
+  untracked: [{ path: "src/notes.txt", oldPath: null, kind: "untracked" }],
+  conflicted: [{ path: "src/merge.ts", oldPath: null, kind: "conflicted" }],
+  needsIndexRefresh: false,
+  isClean: false,
+};
+
+const plan = (id: string, risky: OpPlanView["risky"] = null): OpPlanView => ({
+  planId: id,
+  commands: [{ args: ["add", "--", "x"], stdinPreview: null }],
+  risky,
+});
+
+function renderPanel() {
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <ChangesPanel tab={TAB} />
+      <GitActionHost />
+      <Toaster dismissLabel="Dismiss" />
+    </QueryClientProvider>,
+  );
+}
+
+const section = (name: RegExp) => screen.getByRole("region", { name });
+/** A file row's main button: named by its status, file name and directory. */
+const row = (path: string) => {
+  const name = path.slice(path.lastIndexOf("/") + 1).replace(/[.]/g, "\\.");
+  return screen.getByRole("button", { name: new RegExp(`(^| )${name}( |$)`) });
+};
+
+/** The row's action buttons live beside its main button, inside the same list item. */
+function actionOf(path: string, action: string): HTMLElement {
+  const item = row(path).closest("li");
+  if (!item) throw new Error(`no row for ${path}`);
+  return within(item).getByRole("button", { name: action });
+}
+
+async function ready() {
+  await screen.findByRole("region", { name: /Unstaged/ });
+  await waitFor(() => expect(actionOf("src/app.ts", "Stage")).toBeEnabled());
+}
+
+describe("ChangesPanel", () => {
+  beforeAll(async () => {
+    await initI18n("en-US");
+  });
+
+  beforeEach(() => {
+    resetGitReadiness();
+    useGitActionStore.setState({ pending: null, busy: false });
+    useDiffView.setState({ open: null });
+    useSettings.setState({ showCommandPreview: false });
+    vi.mocked(appInfo).mockResolvedValue({
+      appVersion: "0.1.0",
+      gitStatus: "ready",
+      gitVersion: "2.47.0",
+      platform: "macos",
+    });
+    vi.mocked(getStatus).mockReset();
+    vi.mocked(getStatus).mockResolvedValue(STATUS);
+    for (const fn of [planStage, planUnstage, planDiscard]) vi.mocked(fn).mockReset();
+    vi.mocked(planStage).mockResolvedValue(plan("stage"));
+    vi.mocked(planUnstage).mockResolvedValue(plan("unstage"));
+    vi.mocked(runPlan).mockReset();
+    vi.mocked(runPlan).mockResolvedValue({ generation: 2 });
+    vi.mocked(refreshRepository).mockReset();
+  });
+
+  afterEach(() => {
+    act(() => toast.dismiss());
+  });
+
+  it("lists unstaged (with untracked) and staged files with counts", async () => {
+    renderPanel();
+    const unstaged = await screen.findByRole("region", { name: /Unstaged/ });
+    expect(within(unstaged).getByRole("heading")).toHaveTextContent("3");
+    expect(within(unstaged).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(unstaged).getByLabelText("Untracked")).toBeInTheDocument();
+    expect(within(unstaged).getByLabelText("Deleted")).toBeInTheDocument();
+
+    const staged = section(/^Staged/);
+    expect(within(staged).getByRole("heading")).toHaveTextContent("2");
+    expect(within(staged).getByText("from src/old-name.ts")).toBeInTheDocument();
+    expect(getStatus).toHaveBeenCalledWith("/r/a");
+  });
+
+  it("Stage button runs planStage([path]) via useGitAction", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await ready();
+    await user.click(actionOf("src/app.ts", "Stage"));
+    await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "stage"));
+    expect(planStage).toHaveBeenCalledTimes(1);
+    expect(planStage).toHaveBeenCalledWith("/r/a", ["src/app.ts"]);
+  });
+
+  it("Unstage on a staged rename unstages both of its paths", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await ready();
+    await user.click(actionOf("src/new-name.ts", "Unstage"));
+    await waitFor(() =>
+      expect(planUnstage).toHaveBeenCalledWith("/r/a", ["src/new-name.ts", "src/old-name.ts"]),
+    );
+  });
+
+  it("Space stages the focused row without opening its diff", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await ready();
+    row("src/notes.txt").focus();
+    await user.keyboard(" ");
+    await waitFor(() => expect(planStage).toHaveBeenCalledWith("/r/a", ["src/notes.txt"]));
+    expect(useDiffView.getState().open).toBeNull();
+  });
+
+  it("Space unstages a focused staged row", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await ready();
+    row("docs/guide.md").focus();
+    await user.keyboard(" ");
+    await waitFor(() => expect(planUnstage).toHaveBeenCalledWith("/r/a", ["docs/guide.md"]));
+  });
+
+  it("multi-select Discard shows the risky dialog listing all paths", async () => {
+    const user = userEvent.setup();
+    vi.mocked(planDiscard).mockResolvedValue(
+      plan("discard", {
+        kind: "discardChanges",
+        revert: ["src/app.ts", "src/gone.ts"],
+        delete: ["src/notes.txt"],
+      }),
+    );
+    renderPanel();
+    await ready();
+    await user.click(row("src/app.ts"));
+    await user.keyboard("{Shift>}");
+    await user.click(row("src/notes.txt"));
+    await user.keyboard("{/Shift}");
+    expect(row("src/gone.ts")).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(actionOf("src/notes.txt", "Discard"));
+    const dialog = await screen.findByRole("alertdialog", { name: "Discard changes?" });
+    expect(planDiscard).toHaveBeenCalledTimes(1);
+    // Rows are listed by path; the batch keeps that order.
+    expect(planDiscard).toHaveBeenCalledWith("/r/a", [
+      "src/app.ts",
+      "src/gone.ts",
+      "src/notes.txt",
+    ]);
+    expect(dialog).toHaveTextContent("These files will be permanently deleted: src/notes.txt.");
+    expect(dialog).toHaveTextContent(
+      "Changes in these files will be lost: src/app.ts, src/gone.ts.",
+    );
+    expect(runPlan).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "discard"));
+  });
+
+  it("⌘-click toggles rows in and out of the selection", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await ready();
+    await user.click(row("src/app.ts"));
+    await user.keyboard("{Meta>}");
+    await user.click(row("src/notes.txt"));
+    await user.keyboard("{/Meta}");
+    expect(row("src/app.ts")).toHaveAttribute("aria-pressed", "true");
+    expect(row("src/gone.ts")).toHaveAttribute("aria-pressed", "false");
+    expect(row("src/notes.txt")).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(actionOf("src/app.ts", "Stage"));
+    await waitFor(() =>
+      expect(planStage).toHaveBeenCalledWith("/r/a", ["src/app.ts", "src/notes.txt"]),
+    );
+  });
+
+  it("Stage All and Unstage All act on their whole section", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await ready();
+    await user.click(within(section(/Unstaged/)).getByRole("button", { name: "Stage All" }));
+    await waitFor(() =>
+      expect(planStage).toHaveBeenCalledWith("/r/a", [
+        "src/app.ts",
+        "src/gone.ts",
+        "src/notes.txt",
+      ]),
+    );
+    await user.click(within(section(/^Staged/)).getByRole("button", { name: "Unstage All" }));
+    await waitFor(() =>
+      expect(planUnstage).toHaveBeenCalledWith("/r/a", [
+        "docs/guide.md",
+        "src/new-name.ts",
+        "src/old-name.ts",
+      ]),
+    );
+  });
+
+  it("lists conflicted files read-only, with a note", async () => {
+    renderPanel();
+    const conflicts = await screen.findByRole("region", { name: /Conflicts/ });
+    expect(within(conflicts).getByText("merge.ts")).toBeInTheDocument();
+    expect(within(conflicts).getByText(/can't resolve conflicts yet/)).toBeInTheDocument();
+    expect(within(conflicts).queryByRole("button", { name: /Stage|Discard/ })).toBeNull();
+  });
+
+  it("opens a file's working-copy diff and marks its row", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await ready();
+    await user.click(row("src/notes.txt"));
+    expect(useDiffView.getState().open).toEqual({
+      tabId: TAB.id,
+      commitId: WIP,
+      path: "src/notes.txt",
+      side: "untracked",
+    });
+    expect(row("src/notes.txt")).toHaveAttribute("aria-current", "true");
+    await user.click(row("docs/guide.md"));
+    expect(useDiffView.getState().open).toMatchObject({ path: "docs/guide.md", side: "staged" });
+  });
+
+  it("disables write controls until git is ready", async () => {
+    vi.mocked(appInfo).mockResolvedValue({
+      appVersion: "0.1.0",
+      gitStatus: "probing",
+      gitVersion: null,
+      platform: "macos",
+    });
+    renderPanel();
+    await screen.findByRole("region", { name: /Unstaged/ });
+    expect(actionOf("src/app.ts", "Stage")).toBeDisabled();
+    expect(actionOf("src/app.ts", "Discard")).toBeDisabled();
+    expect(within(section(/Unstaged/)).getByRole("button", { name: "Stage All" })).toBeDisabled();
+  });
+
+  it("refreshes the repository from the Refresh button", async () => {
+    const user = userEvent.setup();
+    vi.mocked(refreshRepository).mockResolvedValue({
+      repoId: "/r/a",
+      generation: 3,
+      graphGeneration: 1,
+      refs: true,
+      worktree: true,
+      config: true,
+    });
+    renderPanel();
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(refreshRepository).toHaveBeenCalledWith("/r/a");
+  });
+
+  it("says so when the working tree is clean", async () => {
+    vi.mocked(getStatus).mockResolvedValue({
+      ...STATUS,
+      staged: [],
+      unstaged: [],
+      untracked: [],
+      conflicted: [],
+      isClean: true,
+    });
+    renderPanel();
+    expect(await screen.findByText("No changes")).toBeInTheDocument();
+  });
+});

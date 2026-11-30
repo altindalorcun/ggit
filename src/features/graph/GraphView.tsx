@@ -1,4 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
+import clsx from "clsx";
 import { GitCommitHorizontal } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent, RefObject } from "react";
@@ -7,8 +8,10 @@ import { DETAIL_REGION_ID } from "../../app/regions";
 import type { RepoTab } from "../../app/store/tabs";
 import { Button, toast, Tooltip } from "../../design/primitives";
 import type { GraphPageRow } from "../../ipc/bindings/GraphPageRow";
+import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { toIpcError } from "../../ipc/errors";
 import { findCommitRow } from "../../ipc/repo";
+import { useStatus } from "../changes/useStatus";
 import { noteGraphGeneration } from "../repo/generation";
 import { useRefs } from "../repo/useRefs";
 import { buildBadgeMap } from "./badges";
@@ -17,9 +20,10 @@ import { formatAbsoluteDate, formatDate } from "./formatDate";
 import { GraphCanvas } from "./GraphCanvas";
 import { noopScrollToIndex, useGraphNav } from "./nav";
 import { RefBadges } from "./RefBadges";
-import { useSelectedCommit, useSelection } from "./selection";
+import { useSelectedCommit, useSelection, WIP } from "./selection";
 import { useGraphRows } from "./useGraphRows";
 import type { GraphRows } from "./useGraphRows";
+import { rowMap } from "./wipRow";
 import styles from "./GraphView.module.css";
 
 /**
@@ -45,8 +49,10 @@ export function graphColumnWidth(maxLanes: number): number {
   return Math.min(Math.max(maxLanes, 1), MAX_VISIBLE_LANES) * LANE_WIDTH + 12;
 }
 
-const rowElementId = (tabId: string, index: number) =>
-  `graph-row-${tabId.replace(/[^A-Za-z0-9_-]/g, "_")}-${index}`;
+const safeId = (tabId: string) => tabId.replace(/[^A-Za-z0-9_-]/g, "_");
+/** Commit rows are identified by commit index, not display row (see `wipRow.ts`). */
+const rowElementId = (tabId: string, index: number) => `graph-row-${safeId(tabId)}-${index}`;
+const wipElementId = (tabId: string) => `graph-row-${safeId(tabId)}-wip`;
 
 /** Deterministic, varied skeleton widths so placeholder rows don't look like a barcode. */
 function skeletonWidth(index: number): string {
@@ -54,7 +60,10 @@ function skeletonWidth(index: number): string {
 }
 
 interface CommitRowProps {
+  /** Commit index (pages, findIndex). */
   index: number;
+  /** Display row, 1-based, for `aria-rowindex` (the WIP row may sit above). */
+  rowIndex: number;
   start: number;
   id: string;
   row: GraphPageRow | undefined;
@@ -67,6 +76,7 @@ interface CommitRowProps {
 
 const CommitRow = memo(function CommitRow({
   index,
+  rowIndex,
   start,
   id,
   row,
@@ -85,7 +95,7 @@ const CommitRow = memo(function CommitRow({
     <div
       role="row"
       id={id}
-      aria-rowindex={index + 1}
+      aria-rowindex={rowIndex}
       aria-selected={selected}
       aria-busy={row ? undefined : true}
       className={styles.row}
@@ -120,6 +130,62 @@ const CommitRow = memo(function CommitRow({
   );
 });
 
+interface WipRowProps {
+  id: string;
+  start: number;
+  status: WorkingStatus;
+  selected: boolean;
+  graphWidth: number;
+  onSelect(): void;
+}
+
+/** The working copy's uncommitted changes, above HEAD's row: label and counts. */
+const WipRow = memo(function WipRow({
+  id,
+  start,
+  status,
+  selected,
+  graphWidth,
+  onSelect,
+}: WipRowProps) {
+  const { t } = useTranslation();
+  const unstaged = status.unstaged.length + status.untracked.length;
+  const staged = status.staged.length;
+  const conflicted = status.conflicted.length;
+  return (
+    <div
+      role="row"
+      id={id}
+      aria-rowindex={1}
+      aria-selected={selected}
+      className={clsx(styles.row, styles.wipRow)}
+      style={{ transform: `translateY(${start}px)` }}
+      onPointerDown={(e) => {
+        if (e.button === 0) onSelect();
+      }}
+    >
+      <div className={styles.graphCell} style={{ width: graphWidth }} aria-hidden="true" />
+      <div role="gridcell" aria-colindex={1} className={styles.message}>
+        <span className={styles.wipLabel}>{t("wip.label")}</span>
+        {conflicted > 0 && (
+          <span className={clsx(styles.wipCount, styles.wipConflicted)}>
+            {t("wip.conflicted", { count: conflicted })}
+          </span>
+        )}
+        {unstaged > 0 && (
+          <span className={styles.wipCount}>{t("wip.unstaged", { count: unstaged })}</span>
+        )}
+        {staged > 0 && (
+          <span className={styles.wipCount}>{t("wip.staged", { count: staged })}</span>
+        )}
+      </div>
+      <div role="gridcell" aria-colindex={2} className={styles.author} />
+      <div role="gridcell" aria-colindex={3} className={styles.date} />
+      <div role="gridcell" aria-colindex={4} className={styles.sha} />
+    </div>
+  );
+});
+
 function useToolbarInset(ref: RefObject<HTMLElement | null>): number {
   const [inset, setInset] = useState(0);
   useLayoutEffect(() => {
@@ -137,12 +203,14 @@ function useToolbarInset(ref: RefObject<HTMLElement | null>): number {
 interface GraphGridProps {
   tab: RepoTab;
   rows: GraphRows;
+  /** The working copy, when it has changes: shown as the WIP row above HEAD's. */
+  wip: WorkingStatus | null;
   badges: Map<string, Badge[]>;
   headId: string | null;
   onScrolledChange?(scrolled: boolean): void;
 }
 
-function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridProps) {
+function GraphGrid({ tab, rows, badges, headId, wip, onScrolledChange }: GraphGridProps) {
   const { t, i18n } = useTranslation();
   const { total, maxLanes, getRow, findIndex, setVisibleRange, generation } = rows;
   const repoId = tab.repoId;
@@ -159,6 +227,8 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
     null,
   );
   const scrolledRef = useRef(false);
+  const hasWip = wip !== null;
+  const map = useMemo(() => rowMap(total, hasWip), [total, hasWip]);
 
   const setRef = useCallback((el: HTMLDivElement | null) => {
     scrollRef.current = el;
@@ -168,7 +238,7 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
   // The app does not use React Compiler; the instance reaches callbacks through `latest`.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
-    count: total,
+    count: map.count,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: OVERSCAN,
@@ -181,14 +251,25 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
   const lastRendered = items[items.length - 1]?.index ?? -1;
 
   useEffect(() => {
-    setVisibleRange(firstRendered, Math.max(firstRendered, lastRendered));
-  }, [firstRendered, lastRendered, setVisibleRange]);
+    const [first, last] = map.commitRange(firstRendered, Math.max(firstRendered, lastRendered));
+    setVisibleRange(first, last);
+  }, [firstRendered, lastRendered, setVisibleRange, map]);
 
   // Latest values for stable callbacks.
-  const latest = useRef({ getRow, findIndex, virtualizer, generation });
+  const latest = useRef({ getRow, findIndex, virtualizer, generation, map });
   useLayoutEffect(() => {
-    latest.current = { getRow, findIndex, virtualizer, generation };
+    latest.current = { getRow, findIndex, virtualizer, generation, map };
   });
+
+  // The WIP row appearing or going away shifts every commit row: keep what's on screen
+  // in place (unless at the very top, where the WIP row should simply show up).
+  const shownWip = useRef(hasWip);
+  useLayoutEffect(() => {
+    if (shownWip.current === hasWip) return;
+    shownWip.current = hasWip;
+    const el = scrollRef.current;
+    if (el && el.scrollTop > 0) el.scrollTop += hasWip ? ROW_HEIGHT : -ROW_HEIGHT;
+  }, [hasWip]);
 
   /** Selects the loaded row at `index` as this grid's own choice. */
   const commit = useCallback(
@@ -202,7 +283,8 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
 
   const navigate = useCallback(
     (index: number, reveal: boolean) => {
-      if (reveal) latest.current.virtualizer.scrollToIndex(index, { align: "auto" });
+      const { virtualizer: v, map: m } = latest.current;
+      if (reveal) v.scrollToIndex(m.toDisplay(index), { align: "auto" });
       const row = latest.current.getRow(index);
       if (row) commit(index, row);
       else setPendingIndex(index);
@@ -211,6 +293,18 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
   );
 
   const onSelect = useCallback((index: number) => navigate(index, false), [navigate]);
+
+  /** Selects the WIP row (display row 0) as this grid's own choice. */
+  const selectWip = useCallback(
+    (reveal: boolean) => {
+      setPendingIndex(null);
+      setLocated({ id: WIP, index: -1, generation: latest.current.generation });
+      select(tab.id, WIP);
+      if (reveal) latest.current.virtualizer.scrollToIndex(0, { align: "auto" });
+    },
+    [select, tab.id],
+  );
+  const onSelectWip = useCallback(() => selectWip(false), [selectWip]);
 
   // A pending move lands once its row loads (and only then; never re-selects later).
   useEffect(() => {
@@ -225,6 +319,14 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
   const locatedId = located?.id ?? null;
   const locatedGeneration = located?.generation ?? 0;
   useEffect(() => {
+    if (selectedId === WIP) {
+      // Not a commit: nothing to locate. A selection made elsewhere reveals the top.
+      if (locatedId === WIP) return;
+      setPendingIndex(null);
+      setLocated({ id: WIP, index: -1, generation });
+      latest.current.virtualizer.scrollToIndex(0, { align: "auto" });
+      return;
+    }
     const moved = selectedId === locatedId && locatedGeneration < generation;
     if (selectedId === locatedId && !moved) return;
     if (!moved) setPendingIndex(null);
@@ -235,7 +337,8 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
     const id = selectedId;
     const reveal = (index: number) => {
       setLocated({ id, index, generation });
-      if (!moved) latest.current.virtualizer.scrollToIndex(index, { align: "center" });
+      const { virtualizer: v, map: m } = latest.current;
+      if (!moved) v.scrollToIndex(m.toDisplay(index), { align: "center" });
     };
     const cached = latest.current.findIndex(id);
     if (cached !== undefined) {
@@ -262,8 +365,10 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
 
   // Other features (the sidebar) jump to rows through the nav store.
   useEffect(() => {
-    const scrollToIndex = (index: number) =>
-      latest.current.virtualizer.scrollToIndex(index, { align: "center" });
+    const scrollToIndex = (index: number) => {
+      const { virtualizer: v, map: m } = latest.current;
+      v.scrollToIndex(m.toDisplay(index), { align: "center" });
+    };
     useGraphNav.setState({ scrollToIndex });
     return () => {
       if (useGraphNav.getState().scrollToIndex === scrollToIndex) {
@@ -272,15 +377,26 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
     };
   }, []);
 
+  /** Commit index of the active (selected or pending) commit row. */
   const activeIndex =
-    pendingIndex ?? (located !== null && located.id === selectedId ? located.index : null);
+    pendingIndex ??
+    (located !== null && located.id === selectedId && located.index >= 0 ? located.index : null);
+  const wipActive = pendingIndex === null && selectedId === WIP && hasWip;
+  /** Display row of the active row, WIP included. */
+  const activeDisplay = wipActive ? 0 : activeIndex === null ? null : map.toDisplay(activeIndex);
   const activeRendered =
-    activeIndex !== null && activeIndex >= firstRendered && activeIndex <= lastRendered;
+    activeDisplay !== null && activeDisplay >= firstRendered && activeDisplay <= lastRendered;
+  let activeId: string | undefined;
+  if (activeRendered) {
+    activeId =
+      wipActive || activeIndex === null ? wipElementId(tab.id) : rowElementId(tab.id, activeIndex);
+  }
 
+  /** Keys move through display rows; the WIP row is selected as WIP, never as an index. */
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
-    const last = total - 1;
-    const current = activeIndex;
+    const last = map.count - 1;
+    const current = activeDisplay;
     const topRow = virtualizer.range?.startIndex ?? 0;
     const page = Math.max(1, Math.floor((e.currentTarget.clientHeight - inset) / ROW_HEIGHT) - 1);
     let next: number;
@@ -313,7 +429,9 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
         return;
     }
     e.preventDefault();
-    navigate(next, true);
+    const target = map.fromDisplay(next);
+    if (target === "wip") selectWip(true);
+    else navigate(target, true);
   }
 
   function onScroll() {
@@ -325,6 +443,26 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
   }
 
   useEffect(() => () => onScrolledChange?.(false), [onScrolledChange]);
+
+  /** The canvas draws display rows; the WIP row has no commit row behind it. */
+  const getDisplayRow = useCallback(
+    (display: number) => {
+      const at = map.fromDisplay(display);
+      return at === "wip" ? undefined : getRow(at);
+    },
+    [map, getRow],
+  );
+
+  // The WIP node sits in HEAD's lane and joins HEAD's node with a dashed line.
+  const headIndex = hasWip && headId !== null ? findIndex(headId) : undefined;
+  const headRow = headIndex === undefined ? undefined : getRow(headIndex);
+  const headDisplay = headIndex === undefined ? null : map.toDisplay(headIndex);
+  const headLane = headRow?.graph.lane ?? 0;
+  const headColor = headRow?.graph.color ?? 0;
+  const wipNode = useMemo(
+    () => (hasWip ? { headRow: headDisplay, lane: headLane, color: headColor } : null),
+    [hasWip, headDisplay, headLane, headColor],
+  );
 
   const isSelected = (index: number, row: GraphPageRow | undefined) => {
     if (pendingIndex !== null) return index === pendingIndex;
@@ -338,9 +476,9 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
         className={styles.scroller}
         role="grid"
         aria-label={t("graph.label")}
-        aria-rowcount={total}
+        aria-rowcount={map.count}
         aria-colcount={COLUMN_COUNT}
-        aria-activedescendant={activeRendered ? rowElementId(tab.id, activeIndex) : undefined}
+        aria-activedescendant={activeId}
         data-active-rendered={activeRendered || undefined}
         tabIndex={0}
         onKeyDown={onKeyDown}
@@ -349,27 +487,43 @@ function GraphGrid({ tab, rows, badges, headId, onScrolledChange }: GraphGridPro
         <div className={styles.content} style={{ height: virtualizer.getTotalSize() }}>
           <GraphCanvas
             scrollElement={scrollElement}
-            total={total}
+            total={map.count}
             rowHeight={ROW_HEIGHT}
             laneWidth={LANE_WIDTH}
             width={graphWidth}
             paddingStart={inset}
-            getRow={getRow}
+            getRow={getDisplayRow}
             headId={headId}
+            wip={wipNode}
             visibleLanes={Math.min(Math.max(maxLanes, 1), MAX_VISIBLE_LANES)}
             overflowing={maxLanes > MAX_VISIBLE_LANES}
           />
           {items.map((item) => {
-            const row = getRow(item.index);
+            const at = map.fromDisplay(item.index);
+            if (at === "wip") {
+              return wip === null ? null : (
+                <WipRow
+                  key="wip"
+                  id={wipElementId(tab.id)}
+                  start={item.start}
+                  status={wip}
+                  selected={wipActive}
+                  graphWidth={graphWidth}
+                  onSelect={onSelectWip}
+                />
+              );
+            }
+            const row = getRow(at);
             return (
               <CommitRow
-                key={item.key}
-                index={item.index}
+                key={`c${at}`}
+                index={at}
+                rowIndex={item.index + 1}
                 start={item.start}
-                id={rowElementId(tab.id, item.index)}
+                id={rowElementId(tab.id, at)}
                 row={row}
                 badges={row ? badges.get(row.commit.id) : undefined}
-                selected={isSelected(item.index, row)}
+                selected={isSelected(at, row)}
                 graphWidth={graphWidth}
                 language={i18n.language}
                 onSelect={onSelect}
@@ -415,6 +569,8 @@ export function GraphView({ tab, onScrolledChange }: GraphViewProps) {
   const { t } = useTranslation();
   const rows = useGraphRows(tab.repoId);
   const refs = useRefs(tab.repoId);
+  const status = useStatus(tab.repoId);
+  const wip = status.data && !status.data.isClean ? status.data : null;
 
   const head = refs.data?.head;
   const badges = useMemo(() => buildBadgeMap(refs.data, head), [refs.data, head]);
@@ -453,7 +609,7 @@ export function GraphView({ tab, onScrolledChange }: GraphViewProps) {
         </Button>
       </div>
     );
-  } else if (rows.total === 0) {
+  } else if (rows.total === 0 && wip === null) {
     body = (
       <div className={styles.state}>
         <GitCommitHorizontal className={styles.stateIcon} aria-hidden="true" strokeWidth={1.5} />
@@ -468,6 +624,7 @@ export function GraphView({ tab, onScrolledChange }: GraphViewProps) {
         rows={rows}
         badges={badges}
         headId={headId}
+        wip={wip}
         onScrolledChange={onScrolledChange}
       />
     );

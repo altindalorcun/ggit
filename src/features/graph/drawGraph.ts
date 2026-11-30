@@ -17,7 +17,18 @@ export type GraphContext = Pick<
   | "strokeStyle"
   | "fillStyle"
   | "globalCompositeOperation"
+  | "setLineDash"
 > & { canvas: { width: number; height: number } };
+
+/** The WIP pseudo-row, always absolute row 0 (see `wipRow.ts`). */
+export interface WipNode {
+  /** Absolute row of HEAD's commit, to join with a dashed line; null when unknown. */
+  headRow: number | null;
+  /** HEAD's lane: the WIP node sits above it. */
+  lane: number;
+  /** HEAD's lane color index. */
+  color: number;
+}
 
 export interface DrawGraphOptions {
   rowHeight: number;
@@ -44,6 +55,8 @@ export interface DrawGraphOptions {
    * clamped to the last visible lane (default: unlimited).
    */
   visibleLanes?: number;
+  /** The WIP row at absolute row 0: a dashed ring joined to HEAD by a dashed line. */
+  wip?: WipNode | null;
 }
 
 /** Horizontal inset of lane 0 inside the graph column (half of its 12px slack). */
@@ -53,6 +66,7 @@ const LINE_WIDTH = 2;
 const HOLLOW_LINE_WIDTH = 1.5;
 const HEAD_RING_RADIUS = 6.5;
 const HEAD_RING_WIDTH = 1.5;
+const WIP_DASH = [3, 3];
 const TAU = Math.PI * 2;
 
 /** Center x of `lane` in CSS pixels. */
@@ -82,6 +96,7 @@ export function drawGraph(
     offsetY = 0,
     merges,
     visibleLanes = Infinity,
+    wip,
   } = opts;
   const laneAt = (lane: number) => laneX(Math.min(lane, visibleLanes - 1), laneWidth);
   const half = rowHeight / 2;
@@ -120,6 +135,27 @@ export function drawGraph(
       ctx.strokeStyle = color(c);
       ctx.stroke();
     }
+  }
+
+  // The WIP row: drawn wherever it or its line crosses this window (its row is 0).
+  if (wip) {
+    const x = laneAt(wip.lane);
+    const rowY = (abs: number) => offsetY + (abs - firstIndex) * rowHeight + half;
+    const y = rowY(0);
+    ctx.strokeStyle = color(wip.color);
+    ctx.lineWidth = HOLLOW_LINE_WIDTH;
+    ctx.setLineDash(WIP_DASH);
+    if (wip.headRow !== null && wip.headRow > 0) {
+      ctx.beginPath();
+      ctx.moveTo(x, y + NODE_RADIUS);
+      ctx.lineTo(x, rowY(wip.headRow) - NODE_RADIUS);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, NODE_RADIUS, 0, TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineWidth = LINE_WIDTH;
   }
 
   // Nodes.

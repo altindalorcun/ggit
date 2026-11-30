@@ -1,9 +1,13 @@
 import { create } from "zustand";
+import type { DiffSide } from "../../ipc/bindings/DiffSide";
 
 export interface OpenDiff {
   tabId: string;
+  /** The commit, or `WIP` for a working-copy diff (then `side` says which one). */
   commitId: string;
   path: string;
+  /** Set for working-copy diffs only. */
+  side?: DiffSide;
 }
 
 interface DiffViewState {

@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../app/queryClient";
@@ -259,5 +259,32 @@ describe("CommitDetailPanel", () => {
       path: "src/app/AppShell.tsx",
     });
     expect(fileRow(/AppShell\.tsx/)).toHaveAttribute("aria-current", "true");
+  });
+
+  it("fetches only the last of five rapid selections", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderPanel();
+      const ids = ["c1", "c2", "c3", "c4", "c5"].map((c) => c.padEnd(40, "0"));
+      for (const id of ids) {
+        selectCommit(id);
+        act(() => vi.advanceTimersByTime(30));
+      }
+      act(() => vi.advanceTimersByTime(150));
+      await waitFor(() => expect(getCommitDetail).toHaveBeenCalledTimes(1));
+      expect(getCommitDetail).toHaveBeenCalledWith("/r/a", ids[4]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows a cached commit at once, without waiting for the debounce", async () => {
+    selectCommit(ID);
+    renderPanel();
+    await screen.findByRole("heading", { name: "Add the refs sidebar" });
+    selectCommit(PARENT_A);
+    selectCommit(ID);
+    expect(screen.getByRole("heading", { name: "Add the refs sidebar" })).toBeVisible();
+    expect(getCommitDetail).toHaveBeenCalledTimes(1);
   });
 });

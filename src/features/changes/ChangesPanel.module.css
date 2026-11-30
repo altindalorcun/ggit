@@ -1,0 +1,148 @@
+/*
+ * Changes panel: fills the detail region. Each section's list scrolls on its own and
+ * sections share the height by how much they hold, so a long unstaged list never
+ * pushes the staged one out of view.
+ */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-1) var(--space-4);
+}
+
+.title {
+  flex: 1;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: var(--tracking-lg);
+  line-height: var(--leading-lg);
+}
+
+.sections {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 var(--space-2) var(--space-2);
+}
+
+.section {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  /* Header, two whole rows and the top hairline: neither section is ever squeezed shut */
+  min-height: calc(32px + 2 * 26px + 1px);
+}
+
+.section + .section {
+  margin-top: var(--space-2);
+  border-top: 1px solid var(--separator);
+}
+
+.sectionHeader {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 0 0 var(--space-2);
+}
+
+.sectionTitle {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+}
+
+.section[data-tone="warning"] .sectionTitle {
+  color: var(--warning);
+}
+
+.count {
+  color: var(--text-tertiary);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  flex: 1 1 auto;
+}
+
+.empty,
+.note {
+  margin: 0;
+  padding: 0 var(--space-2) var(--space-2);
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+}
+
+.note {
+  color: var(--text-secondary);
+}
+
+/* Loading, error and clean states */
+
+.state {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-6);
+  text-align: center;
+}
+
+.stateText {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-secondary);
+}
+
+.stateText p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.stateIcon {
+  width: 28px;
+  height: 28px;
+  margin-bottom: var(--space-2);
+  color: var(--text-tertiary);
+}
+
+.stateTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: var(--tracking-lg);
+  line-height: var(--leading-lg);
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-secondary);
+}

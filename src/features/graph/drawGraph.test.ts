@@ -31,6 +31,7 @@ function mockContext() {
     strokeStyle: "",
     fillStyle: "",
     globalCompositeOperation: "source-over",
+    setLineDash: rec("setLineDash"),
   };
   const count = (name: string) => calls.filter((c) => c.name === name).length;
   return { ctx, calls, count };
@@ -161,5 +162,33 @@ describe("drawGraph", () => {
     expect(move.every((c) => c.args[0] === x(11))).toBe(true);
     expect(calls.filter((c) => c.name === "lineTo")[0].args[0]).toBe(x(11));
     expect(calls.find((c) => c.name === "bezierCurveTo")?.args[4]).toBe(x(3));
+  });
+
+  it("draws the WIP row as a dashed ring in HEAD's lane, joined to HEAD by a dashed line", () => {
+    const { ctx, calls } = mockContext();
+    // Row 0 is WIP (no graph row); HEAD is row 2, lane 1, color 1.
+    drawGraph(ctx, [undefined, side, merge], {
+      ...OPTS,
+      wip: { headRow: 2, lane: 1, color: 1 },
+    });
+    const dash = calls.findIndex(
+      (c) => c.name === "setLineDash" && (c.args[0] as number[]).length > 0,
+    );
+    const undash = calls.findIndex((c, i) => i > dash && c.name === "setLineDash");
+    expect(dash).toBeGreaterThan(-1);
+    expect(undash).toBeGreaterThan(dash);
+    const dashed = calls.slice(dash, undash);
+    // Line from the WIP node (row 0 center 14) down to HEAD's node (row 2 center 70).
+    expect(dashed).toContainEqual({ name: "moveTo", args: [x(1), 14 + 4] });
+    expect(dashed).toContainEqual({ name: "lineTo", args: [x(1), 70 - 4] });
+    expect(dashed).toContainEqual({ name: "arc", args: [x(1), 14, 4, 0, Math.PI * 2] });
+    expect(dashed.filter((c) => c.name === "stroke").map((c) => c.args[0])).toEqual(["#c1", "#c1"]);
+  });
+
+  it("draws no WIP line when HEAD's row is unknown", () => {
+    const { ctx, calls } = mockContext();
+    drawGraph(ctx, [undefined], { ...OPTS, wip: { headRow: null, lane: 0, color: 0 } });
+    expect(calls.filter((c) => c.name === "lineTo")).toHaveLength(0);
+    expect(calls.filter((c) => c.name === "arc")).toHaveLength(1);
   });
 });

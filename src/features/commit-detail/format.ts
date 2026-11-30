@@ -60,10 +60,4 @@ export function splitMessage(message: string): { summary: string; body: string }
   return { summary: message.slice(0, newline).trim(), body: message.slice(newline + 1).trim() };
 }
 
-/** Last path segment and its directory (with trailing slash, or ""). */
-export function splitPath(path: string): { dir: string; name: string } {
-  const slash = path.lastIndexOf("/");
-  return slash === -1
-    ? { dir: "", name: path }
-    : { dir: path.slice(0, slash + 1), name: path.slice(slash + 1) };
-}
+export { splitPath } from "../../design/FileList";

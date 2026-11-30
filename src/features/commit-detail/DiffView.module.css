@@ -68,6 +68,14 @@
   flex: none;
 }
 
+/* Which side of the working copy the diff shows */
+.side {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+}
+
 /* Diff body */
 
 .scroller {
@@ -202,6 +210,24 @@
   position: sticky;
   left: 0;
   padding: 0 var(--space-3);
+}
+
+/* Working-copy diffs: a taller header holding the hunk's actions, pinned to the right */
+.hunk[data-actions] {
+  align-items: center;
+  height: 28px;
+}
+
+.hunkActions {
+  position: sticky;
+  right: 0;
+  display: flex;
+  gap: var(--space-1);
+  margin-left: auto;
+  padding: 0 var(--space-2);
+  background: var(--bg-panel);
+  font-family: var(--font-ui);
+  white-space: nowrap;
 }
 
 /* Notices (binary, too large, empty, truncated) */

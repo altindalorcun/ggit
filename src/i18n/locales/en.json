@@ -75,6 +75,31 @@
     "withUpstream": "{{name}}, in sync with {{upstream}}",
     "upstreamHere": ", in sync with {{upstream}}"
   },
+  "wip": {
+    "label": "Uncommitted changes",
+    "unstaged": "{{count}} unstaged",
+    "staged": "{{count}} staged",
+    "conflicted": "{{count}} conflicted"
+  },
+  "changes": {
+    "title": "Changes",
+    "refresh": "Refresh",
+    "loading": "Loading changes…",
+    "loadFailed": "Couldn't load the changes: {{message}}",
+    "clean": "No changes",
+    "cleanHint": "The working tree matches the last commit.",
+    "unstaged": "Unstaged",
+    "staged": "Staged",
+    "conflicts": "Conflicts",
+    "conflictsNote": "ggit can't resolve conflicts yet. Resolve these files in your editor or terminal.",
+    "stage": "Stage",
+    "unstage": "Unstage",
+    "discard": "Discard",
+    "stageAll": "Stage All",
+    "unstageAll": "Unstage All",
+    "noUnstaged": "Nothing to stage",
+    "noStaged": "Nothing staged yet"
+  },
   "sidebar": {
     "label": "Branches, tags and stashes",
     "filter": "Filter",
@@ -113,7 +138,9 @@
       "modified": "Modified",
       "deleted": "Deleted",
       "renamed": "Renamed",
-      "typechange": "Type changed"
+      "typechange": "Type changed",
+      "untracked": "Untracked",
+      "conflicted": "Conflicted"
     }
   },
   "diff": {
@@ -125,7 +152,23 @@
     "tooLarge": "This file is too large to display.",
     "truncated": "This diff was truncated. The rest of the file isn't shown.",
     "empty": "No content changes.",
-    "lines": "{{additions}} additions, {{deletions}} deletions"
+    "lines": "{{additions}} additions, {{deletions}} deletions",
+    "side": {
+      "staged": "Staged",
+      "unstaged": "Unstaged",
+      "untracked": "Untracked"
+    },
+    "hunk": "Hunk {{header}}",
+    "stageHunk": "Stage hunk",
+    "unstageHunk": "Unstage hunk",
+    "discardHunk": "Discard hunk",
+    "stageFile": "Stage file",
+    "unstageFile": "Unstage file",
+    "noneLeft": {
+      "staged": "No staged changes are left in this file.",
+      "unstaged": "No unstaged changes are left in this file.",
+      "untracked": "This file is empty."
+    }
   },
   "gitAction": {
     "previewTitle_one": "Run this Git command?",

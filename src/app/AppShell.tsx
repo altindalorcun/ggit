@@ -5,13 +5,14 @@ import type { UIEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { spring, useReducedMotionSafe } from "../design/motion";
 import { isMac } from "../design/platform";
+import { ChangesPanel } from "../features/changes/ChangesPanel";
 import { CommandLogPanel } from "../features/command-log/CommandLogPanel";
 import { CommitDetailPanel } from "../features/commit-detail/CommitDetailPanel";
 import { GitStatusBanner } from "../features/git/GitStatusBanner";
 import { useDiffView } from "../features/commit-detail/diffStore";
 import { DiffView } from "../features/commit-detail/DiffView";
 import { GraphView } from "../features/graph/GraphView";
-import { useSelectedCommit } from "../features/graph/selection";
+import { useSelectedCommit, WIP } from "../features/graph/selection";
 import { useCommandLog } from "../features/command-log/store";
 import { RefsSidebar } from "../features/sidebar/RefsSidebar";
 import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
@@ -119,15 +120,22 @@ function RepoMain({ tab, onScrolledChange }: RepoMainProps) {
       <GitStatusBanner />
       {diff && (
         <DiffView
-          key={`${diff.commitId}:${diff.path}`}
+          key={`${diff.commitId}:${diff.side ?? ""}:${diff.path}`}
           tab={tab}
           commitId={diff.commitId}
           path={diff.path}
+          side={diff.side}
           onClose={close}
         />
       )}
     </>
   );
+}
+
+/** The detail region: the Changes panel for the WIP row, else the selected commit. */
+function RepoDetail({ tab }: { tab: RepoTab }) {
+  const wip = useSelectedCommit(tab.id) === WIP;
+  return wip ? <ChangesPanel tab={tab} /> : <CommitDetailPanel tab={tab} />;
 }
 
 /**
@@ -199,7 +207,7 @@ export function AppShell() {
               className={styles.detail}
               style={{ width: detailWidth }}
             >
-              {activeTab && <CommitDetailPanel key={activeTab.id} tab={activeTab} />}
+              {activeTab && <RepoDetail key={activeTab.id} tab={activeTab} />}
             </aside>
           </>
         )}

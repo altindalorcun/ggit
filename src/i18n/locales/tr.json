@@ -75,6 +75,31 @@
     "withUpstream": "{{name}}, {{upstream}} ile aynı commit'te",
     "upstreamHere": ", {{upstream}} ile aynı commit'te"
   },
+  "wip": {
+    "label": "Commit'lenmemiş değişiklikler",
+    "unstaged": "{{count}} stage edilmemiş",
+    "staged": "{{count}} stage edilmiş",
+    "conflicted": "{{count}} çakışmalı"
+  },
+  "changes": {
+    "title": "Değişiklikler",
+    "refresh": "Yenile",
+    "loading": "Değişiklikler yükleniyor…",
+    "loadFailed": "Değişiklikler yüklenemedi: {{message}}",
+    "clean": "Değişiklik yok",
+    "cleanHint": "Çalışma dizini son commit ile aynı.",
+    "unstaged": "Stage edilmemiş",
+    "staged": "Stage edilmiş",
+    "conflicts": "Çakışmalar",
+    "conflictsNote": "ggit henüz çakışmaları çözemiyor. Bu dosyaları düzenleyicinizde ya da terminalde çözün.",
+    "stage": "Stage et",
+    "unstage": "Unstage et",
+    "discard": "At",
+    "stageAll": "Tümünü stage et",
+    "unstageAll": "Tümünü unstage et",
+    "noUnstaged": "Stage edilecek bir şey yok",
+    "noStaged": "Henüz stage edilmiş bir şey yok"
+  },
   "sidebar": {
     "label": "Branch'ler, tag'ler ve stash'ler",
     "filter": "Filtrele",
@@ -113,7 +138,9 @@
       "modified": "Değiştirildi",
       "deleted": "Silindi",
       "renamed": "Yeniden adlandırıldı",
-      "typechange": "Türü değişti"
+      "typechange": "Türü değişti",
+      "untracked": "İzlenmiyor",
+      "conflicted": "Çakışmalı"
     }
   },
   "diff": {
@@ -125,7 +152,23 @@
     "tooLarge": "Bu dosya gösterilemeyecek kadar büyük.",
     "truncated": "Bu diff kısaltıldı. Dosyanın geri kalanı gösterilmiyor.",
     "empty": "İçerik değişikliği yok.",
-    "lines": "{{additions}} ekleme, {{deletions}} silme"
+    "lines": "{{additions}} ekleme, {{deletions}} silme",
+    "side": {
+      "staged": "Stage edilmiş",
+      "unstaged": "Stage edilmemiş",
+      "untracked": "İzlenmiyor"
+    },
+    "hunk": "Hunk {{header}}",
+    "stageHunk": "Hunk'ı stage et",
+    "unstageHunk": "Hunk'ı unstage et",
+    "discardHunk": "Hunk'ı at",
+    "stageFile": "Dosyayı stage et",
+    "unstageFile": "Dosyayı unstage et",
+    "noneLeft": {
+      "staged": "Bu dosyada stage edilmiş değişiklik kalmadı.",
+      "unstaged": "Bu dosyada stage edilmemiş değişiklik kalmadı.",
+      "untracked": "Bu dosya boş."
+    }
   },
   "gitAction": {
     "previewTitle_one": "Bu Git komutu çalıştırılsın mı?",

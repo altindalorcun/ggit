@@ -1,34 +1,14 @@
-import clsx from "clsx";
-import { FileMinus, FilePen, FilePlus, FileSymlink, FileType } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
+import { FileList, FilePath, FileStatusIcon } from "../../design/FileList";
+import type { FileChangeKind } from "../../design/FileList";
 import type { ChangedFile } from "../../ipc/bindings/ChangedFile";
-import type { FileStatus } from "../../ipc/bindings/FileStatus";
-import { splitPath } from "./format";
 import styles from "./FileList.module.css";
 
-const STATUS_ICON: Record<FileStatus, LucideIcon> = {
-  added: FilePlus,
-  modified: FilePen,
-  deleted: FileMinus,
-  renamed: FileSymlink,
-  typechange: FileType,
-};
-
-export function StatusIcon({ status }: { status: FileStatus }) {
+/** Status glyph with its translated name (commit and working-copy kinds alike). */
+export function StatusIcon({ status }: { status: FileChangeKind }) {
   const { t } = useTranslation();
-  const Icon = STATUS_ICON[status];
-  return (
-    <span
-      role="img"
-      aria-label={t(`detail.status.${status}`)}
-      className={styles.status}
-      data-status={status}
-    >
-      <Icon aria-hidden="true" size={14} strokeWidth={1.75} />
-    </span>
-  );
+  return <FileStatusIcon status={status} label={t(`detail.status.${status}`)} />;
 }
 
 /** "+12 −3", or "binary" / "too large" when there are no meaningful line counts. */
@@ -44,15 +24,19 @@ export function ChangeCounts({ file }: { file: ChangedFile }) {
   );
 }
 
-export interface FileListProps {
+const fileKey = (file: ChangedFile) => file.path;
+
+export interface CommitFilesProps {
   files: readonly ChangedFile[];
   /** Path whose diff is open, if any. */
   activePath: string | null;
   onOpen(path: string): void;
+  /** The scrolling region the list sits in (for virtualizing long lists). */
+  scrollElement?: HTMLElement;
 }
 
 /** A commit's changed files with status and line counts; choosing one opens its diff. */
-export function FileList({ files, activePath, onOpen }: FileListProps) {
+export function CommitFiles({ files, activePath, onOpen, scrollElement }: CommitFilesProps) {
   const { t } = useTranslation();
   const headingId = useId();
   const additions = files.reduce((n, f) => n + f.additions, 0);
@@ -75,34 +59,24 @@ export function FileList({ files, activePath, onOpen }: FileListProps) {
       {files.length === 0 ? (
         <p className={styles.empty}>{t("detail.noFiles")}</p>
       ) : (
-        <ul className={styles.list} aria-label={title}>
-          {files.map((file) => {
-            const { dir, name } = splitPath(file.path);
-            const active = file.path === activePath;
-            return (
-              <li key={file.path}>
-                <button
-                  type="button"
-                  className={clsx(styles.row)}
-                  aria-current={active ? "true" : undefined}
-                  onClick={() => onOpen(file.path)}
-                >
-                  <StatusIcon status={file.status} />
-                  <span className={styles.path}>
-                    <span className={styles.name}>{name}</span>
-                    {dir && <span className={styles.dir}>{dir.replace(/\/$/, "")}</span>}
-                    {file.oldPath && (
-                      <span className={styles.from}>
-                        {t("detail.renamedFrom", { path: file.oldPath })}
-                      </span>
-                    )}
-                  </span>
-                  <ChangeCounts file={file} />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <FileList
+          items={files}
+          getKey={fileKey}
+          label={title}
+          scrollElement={scrollElement}
+          isCurrent={(file) => file.path === activePath}
+          onRowClick={(file) => onOpen(file.path)}
+          renderRow={(file) => (
+            <>
+              <StatusIcon status={file.status} />{" "}
+              <FilePath
+                path={file.path}
+                note={file.oldPath ? t("detail.renamedFrom", { path: file.oldPath }) : undefined}
+              />{" "}
+              <ChangeCounts file={file} />
+            </>
+          )}
+        />
       )}
     </section>
   );

@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import type { GraphPageRow } from "../../ipc/bindings/GraphPageRow";
 import type { GraphRow } from "../../ipc/bindings/GraphRow";
 import { drawGraph } from "./drawGraph";
+import type { WipNode } from "./drawGraph";
 import styles from "./GraphView.module.css";
 
 /** Backing-store height cap in device pixels (WebKit/GPU texture limits, memory). */
@@ -87,6 +88,8 @@ export interface GraphCanvasProps {
   visibleLanes: number;
   /** More lanes exist than fit: fade the column's right edge. */
   overflowing: boolean;
+  /** The WIP row at row 0 (rows are display rows: `getRow(0)` is then undefined). */
+  wip?: WipNode | null;
 }
 
 /**
@@ -123,6 +126,7 @@ export const GraphCanvas = memo(function GraphCanvas(props: GraphCanvasProps) {
       getRow,
       headId,
       visibleLanes,
+      wip,
     } = latest.current;
     const canvas = canvasRef.current;
     if (!canvas || !scrollElement) return;
@@ -178,6 +182,7 @@ export const GraphCanvas = memo(function GraphCanvas(props: GraphCanvasProps) {
       headRow,
       merges,
       offsetY: (from - v.first) * rowHeight,
+      wip,
     });
   }, []);
 
@@ -212,16 +217,18 @@ export const GraphCanvas = memo(function GraphCanvas(props: GraphCanvasProps) {
   }, [scrollElement, schedule]);
 
   // Data, geometry, theme or density changed: redraw in place.
-  const { getRow, total, width, paddingStart, headId, visibleLanes, overflowing } = props;
+  const { getRow, total, width, paddingStart, headId, visibleLanes, overflowing, wip } = props;
   useEffect(() => {
     view.current.dirty = true;
     schedule();
-  }, [getRow, total, width, paddingStart, headId, visibleLanes, palette, dpr, schedule]);
+  }, [getRow, total, width, paddingStart, headId, visibleLanes, wip, palette, dpr, schedule]);
 
-  return <canvas
+  return (
+    <canvas
       ref={canvasRef}
       className={overflowing ? `${styles.canvas} ${styles.canvasOverflow}` : styles.canvas}
       data-overflowing={overflowing || undefined}
       aria-hidden="true"
-    />;
+    />
+  );
 });

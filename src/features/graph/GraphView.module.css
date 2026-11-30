@@ -157,6 +157,30 @@
   padding-top: 1px;
 }
 
+/* WIP row: the working copy's uncommitted changes, above HEAD */
+
+.wipLabel {
+  flex: none;
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+.wipCount {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--tracking-sm);
+}
+
+.wipConflicted {
+  color: var(--warning);
+}
+
+.row[aria-selected="true"] .wipLabel {
+  color: var(--text-primary);
+}
+
 /* Ref badges */
 
 .badges {

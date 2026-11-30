@@ -1,7 +1,13 @@
 import { create } from "zustand";
 
+/**
+ * Selection value of the graph's WIP row (the working copy's uncommitted changes).
+ * Never a commit id: those are hex.
+ */
+export const WIP = "WIP";
+
 interface SelectionState {
-  /** Selected commit id per Repository Tab id; survives tab switches. */
+  /** Selected commit id (or `WIP`) per Repository Tab id; survives tab switches. */
   selectedByTab: Record<string, string | null>;
   select(tabId: string, commitId: string | null): void;
 }
@@ -17,7 +23,7 @@ export const useSelection = create<SelectionState>()((set) => ({
   },
 }));
 
-/** The commit selected in `tabId`'s graph, or null. */
+/** The commit selected in `tabId`'s graph (or `WIP`), or null. */
 export function useSelectedCommit(tabId: string): string | null {
   return useSelection((s) => s.selectedByTab[tabId] ?? null);
 }
