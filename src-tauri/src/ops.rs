@@ -86,6 +86,9 @@ impl HunkOp {
 #[derive(Clone, Debug)]
 enum Fingerprint {
     None,
+    /// An amend rewrites the commit HEAD named when it was planned (`None`: unborn);
+    /// HEAD must still name it.
+    Head(Option<String>),
     /// The path plan is rebuilt (validation included) and must run the same commands;
     /// e.g. an untracked file replaced by a directory must not reach `git clean`.
     Paths {
@@ -292,21 +295,30 @@ fn check_in_status(st: &WorkingStatus, op: PathOp, paths: &[String]) -> Result<(
             .flat_map(|e| std::iter::once(e.path.as_str()).chain(e.old_path.as_deref()))
             .collect(),
     };
-    let what = match op {
-        PathOp::Stage => "no changes to stage",
-        PathOp::Unstage => "no staged changes",
-        PathOp::Discard => "no working-tree changes to discard",
-    };
+    // The paths are valid (`ops::plan_*` checked them); the UI's status is stale.
     match paths.iter().find(|p| !allowed.contains(p.as_str())) {
-        Some(p) => Err(RepoError::InvalidPath(format!(
-            "{p:?} has {what}; refresh and try again"
-        ))),
+        Some(p) => Err(RepoError::PathNotChanged(format!("{p:?}"))),
         None => Ok(()),
     }
 }
 
 fn plan_changed() -> AppError {
     AppError::PlanExpired("the files changed since the preview; review it again".into())
+}
+
+fn head_moved() -> AppError {
+    AppError::PlanExpired("HEAD moved since the preview; review it again".into())
+}
+
+/// The commit HEAD names now; `None` while it is unborn.
+fn head_id(repo: &Repo) -> Result<Option<String>, RepoError> {
+    let git = |e: &dyn std::fmt::Display| RepoError::Git(e.to_string());
+    repo.gix()
+        .head()
+        .map_err(|e| git(&e))?
+        .try_peel_to_id()
+        .map(|id| id.map(|id| id.to_string()))
+        .map_err(|e| git(&e))
 }
 
 fn build_path_plan(repo: &Repo, op: PathOp, paths: &[String]) -> Result<OpPlan, RepoError> {
@@ -407,6 +419,10 @@ fn ensure_shown(path: &str, shown: &Hunk, plan: &OpPlan) -> Result<(), RepoError
 fn verify(repo: &Repo, fingerprint: &Fingerprint, stored: &OpPlan) -> Result<(), AppError> {
     match fingerprint {
         Fingerprint::None => Ok(()),
+        Fingerprint::Head(planned) => match head_id(repo) {
+            Ok(now) if now == *planned => Ok(()),
+            _ => Err(head_moved()),
+        },
         Fingerprint::Paths { op, paths } => match build_path_plan(repo, *op, paths) {
             Ok(rebuilt) if rebuilt.invocations == stored.invocations => Ok(()),
             _ => Err(plan_changed()),
@@ -523,8 +539,9 @@ impl Sessions {
         blocking(move || worktree_diff(&repo, &path, side)).await
     }
 
-    /// Plans staging, unstaging or discarding whole files. Every path must have a change
-    /// of the right kind in the current status (`invalidPath` otherwise).
+    /// Plans staging, unstaging or discarding whole files. Every path must be valid
+    /// (`invalidPath`) and have a change of the right kind in the current status
+    /// (`pathNotChanged` otherwise: the UI's status is stale).
     pub async fn plan_paths(
         &self,
         id: &str,
@@ -559,6 +576,8 @@ impl Sessions {
         Ok(session.issue(plan, Fingerprint::Hunk { op, path, index }))
     }
 
+    /// Plans a commit. An amend remembers the HEAD it was planned against; `run_plan`
+    /// refuses it (`planExpired`) once HEAD names another commit.
     pub async fn plan_commit(
         &self,
         id: &str,
@@ -567,18 +586,24 @@ impl Sessions {
     ) -> Result<OpPlanView, AppError> {
         let session = self.get(id)?;
         // A session whose repository is gone (or found enclosing) plans nothing.
-        session.repo()?;
+        let repo = session.repo()?;
         let plan = ops::plan_commit(&message, amend)?;
-        Ok(session.issue(plan, Fingerprint::None))
+        let fingerprint = if amend {
+            Fingerprint::Head(blocking(move || head_id(&repo)).await?)
+        } else {
+            Fingerprint::None
+        };
+        Ok(session.issue(plan, fingerprint))
     }
 
     /// Runs a plan this session issued, once: unknown, used or expired ids fail with
     /// `planExpired` (the age is checked again once the write lock is held). Under the
     /// lock the plan is rebuilt from the current files first: a path plan that would now
-    /// run other commands is `planExpired`, a changed hunk `hunkUnavailable`. After git
-    /// ran, refs and worktree are invalidated (only the worktree after a failure, which
-    /// may still have touched the index) and `repo-changed` is emitted; refusals before
-    /// git runs emit nothing.
+    /// run other commands, or an amend whose HEAD moved, is `planExpired`, a changed hunk
+    /// `hunkUnavailable`. After git ran, the worktree is invalidated, and refs too after a
+    /// successful commit (index-only plans move no ref, so the graph stays cached; a hook
+    /// that moves one is caught by the watcher), and `repo-changed` is emitted; refusals
+    /// before git runs emit nothing.
     pub async fn run_plan(
         &self,
         id: &str,
@@ -612,7 +637,7 @@ impl Sessions {
             }
             let result = ops::execute(&cli, &session.root, Some(id), &plan).await;
             let scope = InvalidateScope {
-                refs: result.is_ok(),
+                refs: result.is_ok() && plan.kind == OpKind::Commit,
                 worktree: true,
                 config: false,
             };
@@ -823,14 +848,19 @@ mod tests {
         // Planning ran nothing.
         assert!(f.log.0.lock().unwrap().is_empty());
 
+        let graph = f.s.graph_page(&f.id, 0, 1).await.unwrap().graph_generation;
         let before = f.rec.changed().len();
         let done = f.run(&plan).await.unwrap();
         assert_eq!(f.t.git(&["diff", "--cached", "--name-only"]), "a.txt");
         let changed = f.rec.changed();
         assert_eq!(changed.len(), before + 1);
         let last = changed.last().unwrap();
-        assert!(last.refs && last.worktree && !last.config);
+        // Staging moves no ref: only the worktree is invalidated, the graph stays cached.
+        assert!(!last.refs && last.worktree && !last.config, "{last:?}");
+        assert_eq!(last.graph_generation, graph);
         assert_eq!(last.generation, done.generation);
+        let page = f.s.graph_page(&f.id, 0, 1).await.unwrap();
+        assert_eq!(page.graph_generation, graph);
 
         assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
         assert_eq!(f.log.with("add").len(), 1);
@@ -919,33 +949,33 @@ mod tests {
         // Clean tracked file: nothing to stage, unstage or discard.
         assert_eq!(
             kind(f.plan(PathOp::Stage, &["a.txt"]).await),
-            K::InvalidPath
+            K::PathNotChanged
         );
         assert_eq!(
             kind(f.plan(PathOp::Unstage, &["a.txt"]).await),
-            K::InvalidPath
+            K::PathNotChanged
         );
         assert_eq!(
             kind(f.plan(PathOp::Discard, &["a.txt"]).await),
-            K::InvalidPath
+            K::PathNotChanged
         );
         // Unstaged only: cannot be unstaged.
         f.write("a.txt", "changed\n");
         assert_eq!(
             kind(f.plan(PathOp::Unstage, &["a.txt"]).await),
-            K::InvalidPath
+            K::PathNotChanged
         );
-        // One bad path fails the whole plan.
+        // One path without a change fails the whole plan.
         assert_eq!(
             kind(f.plan(PathOp::Stage, &["a.txt", "missing.txt"]).await),
-            K::InvalidPath
+            K::PathNotChanged
         );
         // Staged new file without working-tree edits: nothing to discard.
         f.write("b.txt", "new\n");
         f.t.git(&["add", "b.txt"]);
         assert_eq!(
             kind(f.plan(PathOp::Discard, &["b.txt"]).await),
-            K::InvalidPath
+            K::PathNotChanged
         );
         assert!(f.plan(PathOp::Unstage, &["b.txt"]).await.is_ok());
         // ... but with edits it has working-tree changes to discard.
@@ -964,8 +994,16 @@ mod tests {
         assert!(f.plan(PathOp::Discard, &["u.txt"]).await.is_ok());
         assert_eq!(
             kind(f.plan(PathOp::Unstage, &["u.txt"]).await),
-            K::InvalidPath
+            K::PathNotChanged
         );
+        // A path ggit may never touch stays `invalidPath`, whatever the status says.
+        for bad in ["../outside.txt", ".git/config", "/etc/passwd", ""] {
+            assert_eq!(
+                kind(f.plan(PathOp::Stage, &["u.txt", bad]).await),
+                K::InvalidPath,
+                "{bad:?}"
+            );
+        }
         assert!(f.log.0.lock().unwrap().is_empty());
     }
 
@@ -1211,6 +1249,7 @@ mod tests {
         f.write("a.txt", "changed\n");
         f.t.git(&["add", "a.txt"]);
         let head = f.t.git(&["rev-parse", "HEAD"]);
+        let graph = f.s.graph_page(&f.id, 0, 1).await.unwrap().graph_generation;
         let plan =
             f.s.plan_commit(&f.id, "second".into(), false)
                 .await
@@ -1219,7 +1258,9 @@ mod tests {
         f.run(&plan).await.unwrap();
         assert_ne!(f.t.git(&["rev-parse", "HEAD"]), head);
         assert_eq!(f.t.git(&["log", "-1", "--format=%s"]), "second");
-        assert!(f.rec.changed().last().unwrap().refs);
+        let last = f.rec.changed().last().cloned().unwrap();
+        assert!(last.refs && last.worktree, "{last:?}");
+        assert!(last.graph_generation > graph, "{last:?}");
 
         f.write("a.txt", "again\n");
         let stage = f.plan(PathOp::Stage, &["a.txt"]).await.unwrap();
@@ -1227,6 +1268,33 @@ mod tests {
         let timeouts = f.session().hooks.run_timeouts.lock().unwrap().clone();
         assert_eq!(timeouts, [COMMIT_TIMEOUT, DEFAULT_TIMEOUT]);
         assert_eq!(f.cli.timeout(), DEFAULT_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn amend_plan_refuses_to_run_after_head_moved() {
+        let f = fixture().await;
+        let amend =
+            f.s.plan_commit(&f.id, "reworded".into(), true)
+                .await
+                .unwrap();
+        // Another commit lands while the preview is open: amend would rewrite it.
+        f.t.commit("b.txt", "b\n", "elsewhere");
+        let moved = f.t.git(&["rev-parse", "HEAD"]);
+        let events = f.rec.changed().len();
+        let err = f.run(&amend).await.unwrap_err();
+        assert_eq!(err.kind(), K::PlanExpired);
+        assert_eq!(f.t.git(&["rev-parse", "HEAD"]), moved);
+        assert_eq!(f.t.git(&["log", "-1", "--format=%s"]), "elsewhere");
+        assert!(f.log.with("commit").is_empty());
+        assert_eq!(f.rec.changed().len(), events);
+
+        // Planned against the current HEAD, it runs.
+        let amend =
+            f.s.plan_commit(&f.id, "reworded".into(), true)
+                .await
+                .unwrap();
+        f.run(&amend).await.unwrap();
+        assert_eq!(f.t.git(&["log", "--format=%s"]), "reworded\nfirst");
     }
 
     #[tokio::test]

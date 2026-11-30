@@ -118,7 +118,7 @@ export function planCommit(id: string, message: string, amend: boolean): Promise
  * Runs a plan from a `plan*` call, once. `repo-changed` follows only when git actually
  * ran, whether it succeeded or failed (e.g. `nothingToCommit`, `patchFailed`). Refusals
  * before git runs emit nothing: `planExpired` (unknown, used, older than five minutes,
- * or its files changed since the preview), `gitUnavailable`, `hunkUnavailable` (the
+ * its files changed since the preview, or HEAD moved under an amend), `gitUnavailable`, `hunkUnavailable` (the
  * file changed since the hunk was shown), `notARepository` (the repository is gone)
  * and `notOpen`.
  */
