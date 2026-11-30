@@ -52,9 +52,10 @@ const PIPE_GRACE: Duration = Duration::from_millis(500);
 /// Default wall-clock limit for one git invocation.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Variables that would point git at another repository, index or object store than
-/// the one in its working directory; never passed to a child.
-pub const REPO_ENV_VARS: [&str; 7] = [
+/// Variables never passed to a child: those that would point git at another
+/// repository, index or object store than the one in its working directory, and the
+/// global pathspec settings, which git refuses next to `--literal-pathspecs`.
+pub const REPO_ENV_VARS: [&str; 10] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
@@ -62,6 +63,9 @@ pub const REPO_ENV_VARS: [&str; 7] = [
     "GIT_COMMON_DIR",
     "GIT_NAMESPACE",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
 ];
 
 /// One git call: arguments (never a shell) and optional bytes piped to stdin.
