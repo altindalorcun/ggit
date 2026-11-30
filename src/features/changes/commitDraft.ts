@@ -1,0 +1,81 @@
+import { create } from "zustand";
+
+/** A repository's commit message in progress. In memory only: never persisted. */
+export interface CommitDraft {
+  summary: string;
+  description: string;
+  /** Amend the last commit instead of making a new one. */
+  amend: boolean;
+  /** The draft set aside while amending; amend off brings it back. */
+  saved: { summary: string; description: string } | null;
+  /** The last commit failed for want of a Git identity: show how to set one. */
+  identityHelp: boolean;
+}
+
+export const EMPTY_DRAFT: CommitDraft = {
+  summary: "",
+  description: "",
+  amend: false,
+  saved: null,
+  identityHelp: false,
+};
+
+interface CommitDraftState {
+  /** Draft per repoId; survives switching tabs and leaving the Changes panel. */
+  drafts: Record<string, CommitDraft>;
+  update(repoId: string, patch: Partial<CommitDraft>): void;
+  /** Drops the repository's draft (after a commit, or when its tab closes). */
+  clear(repoId: string): void;
+}
+
+export const useCommitDraft = create<CommitDraftState>()((set) => ({
+  drafts: {},
+  update(repoId, patch) {
+    set((s) => ({
+      drafts: { ...s.drafts, [repoId]: { ...(s.drafts[repoId] ?? EMPTY_DRAFT), ...patch } },
+    }));
+  },
+  clear(repoId) {
+    set((s) => {
+      if (!(repoId in s.drafts)) return s;
+      const drafts = { ...s.drafts };
+      delete drafts[repoId];
+      return { drafts };
+    });
+  },
+}));
+
+/** The commit message git receives: the summary, then the description after a blank line. */
+export function composeMessage(summary: string, description: string): string {
+  return summary + (description ? "\n\n" + description : "");
+}
+
+/**
+ * A commit message → the composer's fields: the first paragraph (up to the first blank
+ * line, its lines joined the way git joins a subject) and the rest.
+ */
+export function splitForAmend(message: string): { summary: string; description: string } {
+  const blank = /\n[ \t]*\n/.exec(message);
+  const head = blank ? message.slice(0, blank.index) : message;
+  const rest = blank ? message.slice(blank.index + blank[0].length) : "";
+  return {
+    summary: head
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "")
+      .join(" "),
+    description: rest.replace(/^\s*\n/, "").trimEnd(),
+  };
+}
+
+/** Summary length in characters (code points), the unit the 50/72 guidance counts. */
+export function summaryLength(summary: string): number {
+  return [...summary].length;
+}
+
+/** Counter tone: past 50 characters a warning, past 72 too long for most tools. */
+export function summaryTone(length: number): "warning" | "danger" | undefined {
+  if (length > 72) return "danger";
+  if (length > 50) return "warning";
+  return undefined;
+}

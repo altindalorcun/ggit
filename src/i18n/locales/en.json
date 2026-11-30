@@ -100,6 +100,25 @@
     "noUnstaged": "Nothing to stage",
     "noStaged": "Nothing staged yet"
   },
+  "composer": {
+    "label": "Commit",
+    "summary": "Summary",
+    "summaryPlaceholder": "Summary (required)",
+    "characters_one": "{{count}} character",
+    "characters_other": "{{count}} characters",
+    "description": "Description",
+    "descriptionPlaceholder": "Description (optional)",
+    "amend": "Amend last commit",
+    "commit": "Commit",
+    "amendCommit": "Amend Commit",
+    "commitHint": "Commit the staged changes",
+    "amendHint": "Replace the last commit with the staged changes and this message",
+    "committed": "Committed {{id}}",
+    "committedNoId": "Committed",
+    "identityTitle": "Git doesn't know who you are yet",
+    "identityHint": "Run these commands in a terminal with your own name and email, then commit again.",
+    "copyCommands": "Copy commands"
+  },
   "sidebar": {
     "label": "Branches, tags and stashes",
     "filter": "Filter",

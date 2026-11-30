@@ -13,6 +13,7 @@ import {
   getStatus,
   planDiscard,
   planStage,
+  planCommit,
   planUnstage,
   refreshRepository,
   runPlan,
@@ -24,6 +25,7 @@ import { resetGitReadiness } from "../git/useGitReady";
 import { WIP } from "../graph/selection";
 import { useSettings } from "../settings/store";
 import { ChangesPanel } from "./ChangesPanel";
+import { useCommitDraft } from "./commitDraft";
 
 vi.mock("../../ipc/repo", () => ({
   getStatus: vi.fn(),
@@ -32,6 +34,15 @@ vi.mock("../../ipc/repo", () => ({
   planDiscard: vi.fn(),
   runPlan: vi.fn(),
   refreshRepository: vi.fn(),
+  getRefs: vi.fn(async () => ({
+    head: { kind: "branch", name: "main", target: "a".repeat(40) },
+    local: [],
+    remotes: [],
+    tags: [],
+    stashes: [],
+  })),
+  getCommitDetail: vi.fn(),
+  planCommit: vi.fn(),
 }));
 vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
 vi.mock("../../design/platform", () => ({ isMac: () => true }));
@@ -101,6 +112,7 @@ describe("ChangesPanel", () => {
     resetGitReadiness();
     useGitActionStore.setState({ pending: null, busy: false });
     useDiffView.setState({ open: null });
+    useCommitDraft.setState({ drafts: {} });
     useSettings.setState({ showCommandPreview: false });
     vi.mocked(appInfo).mockResolvedValue({
       appVersion: "0.1.0",
@@ -325,5 +337,18 @@ describe("ChangesPanel", () => {
     });
     renderPanel();
     expect(await screen.findByText("No changes")).toBeInTheDocument();
+    // Still there for an amend that only rewords the last commit
+    expect(screen.getByRole("group", { name: "Commit" })).toBeInTheDocument();
+  });
+
+  it("commits the staged files from the composer at the bottom", async () => {
+    const user = userEvent.setup();
+    vi.mocked(planCommit).mockResolvedValue(plan("commit"));
+    renderPanel();
+    await ready();
+    const composer = screen.getByRole("group", { name: "Commit" });
+    await user.type(within(composer).getByRole("textbox", { name: "Summary" }), "Fix");
+    await user.click(within(composer).getByRole("button", { name: "Commit" }));
+    await waitFor(() => expect(planCommit).toHaveBeenCalledWith("/r/a", "Fix", false));
   });
 });

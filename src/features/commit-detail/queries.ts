@@ -1,8 +1,28 @@
 import { useQuery } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { DiffSide } from "../../ipc/bindings/DiffSide";
 import { toIpcError } from "../../ipc/errors";
 import { getCommitDetail, getFileDiff, getWorktreeDiff } from "../../ipc/repo";
+
+const commitDetailKey = (repoId: string | null, commitId: string | null) =>
+  ["commitDetail", repoId, commitId] as const;
+
+async function loadCommitDetail(repoId: string | null, commitId: string | null) {
+  try {
+    return await getCommitDetail(repoId ?? "", commitId ?? "");
+  } catch (e) {
+    throw toIpcError(e);
+  }
+}
+
+/** A commit's detail from the shared cache, fetched once if missing (amend's prefill). */
+export function fetchCommitDetail(client: QueryClient, repoId: string, commitId: string) {
+  return client.fetchQuery({
+    queryKey: commitDetailKey(repoId, commitId),
+    queryFn: () => loadCommitDetail(repoId, commitId),
+  });
+}
 
 /** Selection changes are coalesced this long before a commit's detail is fetched. */
 export const SELECTION_DEBOUNCE_MS = 100;
@@ -31,14 +51,8 @@ export function useCommitDetail(
 ) {
   const settledId = useSettled(commitId, debounce ? SELECTION_DEBOUNCE_MS : 0);
   return useQuery({
-    queryKey: ["commitDetail", repoId, commitId],
-    queryFn: async () => {
-      try {
-        return await getCommitDetail(repoId ?? "", commitId ?? "");
-      } catch (e) {
-        throw toIpcError(e);
-      }
-    },
+    queryKey: commitDetailKey(repoId, commitId),
+    queryFn: () => loadCommitDetail(repoId, commitId),
     enabled: repoId !== null && commitId !== null && commitId === settledId,
   });
 }

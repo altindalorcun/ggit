@@ -285,6 +285,39 @@ describe("useGitAction outcomes", () => {
     await expect(first).resolves.toBeNull();
   });
 
+  it("lets onError handle a failure: no toast when it returns true, still null", async () => {
+    useSettings.setState({ showCommandPreview: false });
+    const failure = { kind: "identityMissing", message: "Author identity unknown" };
+    vi.mocked(runPlan).mockRejectedValue(failure);
+    render(<Toaster dismissLabel="Dismiss" />);
+    const { result } = renderHook(() => useGitAction("/r/a"));
+    await waitFor(() => expect(result.current.disabled).toBe(false));
+
+    const handled = vi.fn(() => true);
+    await act(async () => {
+      await expect(
+        result.current.run(async () => stagePlan, { onError: handled }),
+      ).resolves.toBeNull();
+    });
+    expect(handled).toHaveBeenCalledWith(failure);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    const declined = vi.fn(() => false);
+    await act(async () => {
+      await expect(
+        result.current.run(
+          async () => {
+            throw { kind: "invalidPath", message: "outside" };
+          },
+          { onError: declined },
+        ),
+      ).resolves.toBeNull();
+    });
+    expect(declined).toHaveBeenCalledWith({ kind: "invalidPath", message: "outside" });
+    expect(await screen.findByRole("alert")).toHaveTextContent("ggit can't change this path.");
+    act(() => toast.dismiss());
+  });
+
   it("answers “unavailable” while git isn't ready or there is no repository", async () => {
     vi.mocked(appInfo).mockResolvedValue({ ...ready, gitStatus: "missing", gitVersion: null });
     const makePlan = vi.fn(async () => stagePlan);

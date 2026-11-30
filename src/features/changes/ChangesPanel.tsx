@@ -11,12 +11,12 @@ import type { StatusEntry } from "../../ipc/bindings/StatusEntry";
 import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { toIpcError } from "../../ipc/errors";
 import { planDiscard, planStage, planUnstage, refreshRepository } from "../../ipc/repo";
-import { useGitAction } from "../actions/useGitAction";
-import type { GitActionOutcome } from "../actions/useGitAction";
+import { isExecuted, useGitAction } from "../actions/useGitAction";
 import { useDiffView } from "../commit-detail/diffStore";
 import { StatusIcon } from "../commit-detail/FileList";
 import { WIP } from "../graph/selection";
 import { invalidateRepo } from "../repo/invalidateRepo";
+import { CommitComposer } from "./CommitComposer";
 import { unstagePaths, useStatus } from "./useStatus";
 import styles from "./ChangesPanel.module.css";
 
@@ -55,8 +55,6 @@ function sectionsOf(status: WorkingStatus): Record<SectionId, ChangeItem[]> {
   };
 }
 
-const isExecuted = (outcome: GitActionOutcome) => typeof outcome === "object" && outcome !== null;
-
 interface SectionProps {
   title: string;
   count: number;
@@ -92,8 +90,9 @@ export interface ChangesPanelProps {
 /**
  * The working copy of a Repository Tab (the graph's WIP row): unstaged and staged files
  * with Stage / Unstage / Discard per file or per selection, Stage All / Unstage All,
- * Space to toggle the focused row, conflicted files listed read-only. Every write goes
- * through `useGitAction` (Command Preview, Risky Action dialog for Discard).
+ * Space to toggle the focused row, conflicted files listed read-only, and the commit
+ * composer at the bottom. Every write goes through `useGitAction` (Command Preview,
+ * Risky Action dialog for Discard).
  */
 export function ChangesPanel({ tab }: ChangesPanelProps) {
   const { t } = useTranslation();
@@ -359,6 +358,9 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
         />
       </header>
       {body}
+      {repoId !== null && status.data && (
+        <CommitComposer repoId={repoId} tabId={tab.id} stagedCount={status.data.staged.length} />
+      )}
     </div>
   );
 }

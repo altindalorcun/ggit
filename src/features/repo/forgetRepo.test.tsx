@@ -7,6 +7,7 @@ import { initI18n } from "../../i18n";
 import type { GraphPage } from "../../ipc/bindings/GraphPage";
 import { getGraphPage } from "../../ipc/repo";
 import { summaryFor } from "../../test/summary";
+import { useCommitDraft } from "../changes/commitDraft";
 import { GraphView } from "../graph/GraphView";
 import { useSelection } from "../graph/selection";
 import { useSidebar } from "../sidebar/store";
@@ -62,6 +63,7 @@ describe("closing a repository tab", () => {
     const tab = useTabs.getState().tabs[0];
     useSelection.getState().select(tab.id, "a".repeat(40));
     useSidebar.getState().setFilter(tab.id, "feat");
+    useCommitDraft.getState().update("/r/x", { summary: "half-written" });
 
     const view = render(
       <QueryClientProvider client={queryClient}>
@@ -75,6 +77,7 @@ describe("closing a repository tab", () => {
     expect(queryClient.getQueryCache().findAll()).toHaveLength(0);
     expect(useSelection.getState().selectedByTab[tab.id]).toBeUndefined();
     expect(useSidebar.getState().filterByTab[tab.id]).toBeUndefined();
+    expect(useCommitDraft.getState().drafts["/r/x"]).toBeUndefined();
 
     build = "new build";
     const before = vi.mocked(getGraphPage).mock.calls.length;

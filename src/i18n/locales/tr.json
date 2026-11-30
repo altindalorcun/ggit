@@ -100,6 +100,25 @@
     "noUnstaged": "Stage edilecek bir şey yok",
     "noStaged": "Henüz stage edilmiş bir şey yok"
   },
+  "composer": {
+    "label": "Commit",
+    "summary": "Özet",
+    "summaryPlaceholder": "Özet (zorunlu)",
+    "characters_one": "{{count}} karakter",
+    "characters_other": "{{count}} karakter",
+    "description": "Açıklama",
+    "descriptionPlaceholder": "Açıklama (isteğe bağlı)",
+    "amend": "Son commit'i amend et",
+    "commit": "Commit et",
+    "amendCommit": "Amend et",
+    "commitHint": "Stage edilmiş değişiklikleri commit et",
+    "amendHint": "Son commit'i stage edilmiş değişiklikler ve bu mesajla değiştir",
+    "committed": "{{id}} commit edildi",
+    "committedNoId": "Commit edildi",
+    "identityTitle": "Git henüz kim olduğunuzu bilmiyor",
+    "identityHint": "Bu komutları kendi adınız ve e-postanızla bir terminalde çalıştırın, sonra yeniden commit edin.",
+    "copyCommands": "Komutları kopyala"
+  },
   "sidebar": {
     "label": "Branch'ler, tag'ler ve stash'ler",
     "filter": "Filtrele",

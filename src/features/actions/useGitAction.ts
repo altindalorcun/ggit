@@ -6,6 +6,7 @@ import { toast } from "../../design/primitives";
 import type { ExecResult } from "../../ipc/bindings/ExecResult";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import { toIpcError } from "../../ipc/errors";
+import type { IpcError } from "../../ipc/errors";
 import { runPlan } from "../../ipc/repo";
 import { isGitReady, useGitReady } from "../git/useGitReady";
 import { useSettings } from "../settings/store";
@@ -38,9 +39,18 @@ export const useGitActionStore = create<GitActionState>(() => ({ pending: null, 
  */
 export type GitActionOutcome = ExecResult | null | "busy" | "unavailable";
 
+/** True when git ran and succeeded. */
+export const isExecuted = (outcome: GitActionOutcome): outcome is ExecResult =>
+  typeof outcome === "object" && outcome !== null;
+
 export interface GitActionOptions {
   /** Shown as a success toast once git finished (most writes speak for themselves). */
   successMessage?: string;
+  /**
+   * Sees a planning or run failure first. Returning `true` means the caller handled it
+   * (e.g. inline help), so no toast is shown; `run` still resolves `null`.
+   */
+  onError?: (error: IpcError) => boolean;
 }
 
 /** Error toast for a failed plan or run: translated by kind, git's own words under Details. */
@@ -56,9 +66,9 @@ export function toastGitError(error: unknown, t: TFunction): void {
  * The one way the UI writes to a repository. `run(makePlan)` builds the plan, then:
  * a Risky Action always asks first (even with the preview off); otherwise, with the
  * Command Preview setting on, the exact command lines are shown with Run/Cancel. The
- * plan then runs once via `runPlan`. Failures become a translated toast. Resolves a
- * `GitActionOutcome`. `repo-changed` follows a write that ran git, and refreshes what
- * it touched.
+ * plan then runs once via `runPlan`. Failures become a translated toast (unless
+ * `opts.onError` handles them). Resolves a `GitActionOutcome`. `repo-changed` follows a
+ * write that ran git, and refreshes what it touched.
  *
  * `disabled` is what write controls should bind to.
  */
@@ -76,12 +86,16 @@ export function useGitAction(repoId: string | null) {
       if (useGitActionStore.getState().busy) return "busy";
       useGitActionStore.setState({ busy: true });
       try {
+        const fail = (e: unknown): null => {
+          if (!opts.onError?.(toIpcError(e))) toastGitError(e, t);
+          return null;
+        };
+
         let plan: OpPlanView;
         try {
           plan = await makePlan();
         } catch (e) {
-          toastGitError(e, t);
-          return null;
+          return fail(e);
         }
 
         const execute = async (): Promise<ExecResult | null> => {
@@ -90,8 +104,7 @@ export function useGitAction(repoId: string | null) {
             if (opts.successMessage) toast(opts.successMessage, { kind: "success" });
             return result;
           } catch (e) {
-            toastGitError(e, t);
-            return null;
+            return fail(e);
           }
         };
 

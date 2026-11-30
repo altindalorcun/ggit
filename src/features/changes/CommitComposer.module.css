@@ -1,0 +1,159 @@
+/*
+ * Commit composer: pinned to the bottom of the Changes panel, under a hairline. The
+ * fields read as one stack; Amend sits on the leading edge, Commit on the trailing one.
+ */
+
+.composer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--separator);
+}
+
+.summary {
+  position: relative;
+}
+
+/* Room for the counter inside the field's trailing edge */
+.summary input {
+  width: 100%;
+  padding-right: 40px;
+}
+
+.counter {
+  position: absolute;
+  top: 0;
+  right: var(--space-2);
+  display: flex;
+  align-items: center;
+  height: 28px;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-xs);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.counter[data-tone="warning"] {
+  color: var(--warning);
+  font-weight: 500;
+}
+
+.counter[data-tone="danger"] {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Matches TextField's input: same fill, hairline and radius */
+.description {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  max-height: 240px;
+  padding: 5px var(--space-2);
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--bg-control);
+  box-shadow: inset 0 0 0 0.5px var(--border-control);
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: var(--leading-md);
+  resize: vertical;
+  transition: box-shadow var(--duration-fade) ease;
+}
+
+.description::placeholder {
+  color: var(--text-tertiary);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.amend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-right: auto;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+}
+
+.amend input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.amend:has(input:disabled) {
+  opacity: 0.5;
+}
+
+/* Missing Git identity: a quiet warning panel, not an error shout */
+.help {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--warning) 35%, transparent);
+}
+
+.helpTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+}
+
+.helpText {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+}
+
+.helpCommands {
+  align-self: stretch;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2);
+  /* Wraps in a narrow panel instead of scrolling: every character stays visible */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-sm);
+  background: var(--bg-control);
+  box-shadow: inset 0 0 0 0.5px var(--border-control);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+@media (prefers-contrast: more) {
+  .description,
+  .helpCommands {
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+}

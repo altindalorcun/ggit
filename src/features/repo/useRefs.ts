@@ -1,6 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { toIpcError } from "../../ipc/errors";
+import type { HeadState } from "../../ipc/bindings/HeadState";
 import { getRefs } from "../../ipc/repo";
+
+/** The commit HEAD points at, or null (unborn HEAD, or not known yet). */
+export function headCommitId(head: HeadState | undefined): string | null {
+  if (head?.kind === "detached") return head.target;
+  if (head?.kind === "branch") return head.target;
+  return null;
+}
 
 /** The repository's refs, shared by the graph badges and the sidebar. Gated on `repoId`. */
 export function useRefs(repoId: string | null) {
