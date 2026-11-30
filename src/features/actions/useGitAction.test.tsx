@@ -10,7 +10,7 @@ import { appInfo, reprobeGit } from "../../ipc/commands";
 import { runPlan } from "../../ipc/repo";
 import { resetGitReadiness } from "../git/useGitReady";
 import { useSettings } from "../settings/store";
-import { describeCommand, formatCommand } from "./commandText";
+import { describeCommand, formatCommand, subcommand } from "./commandText";
 import { GitActionHost } from "./GitActionHost";
 import { useGitAction, useGitActionStore } from "./useGitAction";
 import type { GitActionOutcome } from "./useGitAction";
@@ -189,6 +189,54 @@ describe("useGitAction", () => {
     await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "d1"));
   });
 
+  it("keeps a 5,000-file discard readable: 10 names, collapsed commands, git clean shown", async () => {
+    useSettings.setState({ showCommandPreview: false });
+    const names = (prefix: string, from: number, n: number) =>
+      Array.from({ length: n }, (_, i) => `${prefix}${from + i}.txt`);
+    // 2,500 reverted and 2,500 deleted files, each in 5 chunked commands of 500 paths.
+    const chunks = (sub: string[], prefix: string) =>
+      [0, 1, 2, 3, 4].map((c) => ({
+        args: ["--literal-pathspecs", ...sub, "--", ...names(prefix, c * 500, 500)],
+        stdinPreview: null,
+      }));
+    const commands = [
+      ...chunks(["restore", "--worktree"], "r"),
+      ...chunks(["clean", "-f", "-q"], "d"),
+    ];
+    const { user, button } = await renderHarness(async () => ({
+      planId: "big",
+      commands,
+      risky: {
+        kind: "discardChanges",
+        revert: names("r", 0, 2500),
+        delete: names("d", 0, 2500),
+      },
+    }));
+    await user.click(button);
+
+    const dialog = await screen.findByRole("alertdialog", { name: "Discard changes?" });
+    const first10 = (prefix: string) => names(prefix, 0, 10).join(", ");
+    expect(dialog).toHaveAccessibleDescription(
+      `These files will be permanently deleted: ${first10("d")} and 2490 more files. ` +
+        `Changes in these files will be lost: ${first10("r")} and 2490 more files.`,
+    );
+    // The first command and the head of the first `git clean`, never every path.
+    const list = within(dialog).getByRole("list", { name: "Commands" });
+    expect(list).toHaveTextContent(`git --literal-pathspecs restore --worktree -- r0.txt`);
+    expect(list).toHaveTextContent(`git --literal-pathspecs clean -f -q -- d0.txt`);
+    expect(list.textContent).toContain("d49.txt");
+    expect(list.textContent).not.toContain("r50.txt");
+    expect(list.textContent).not.toContain("d50.txt");
+    expect(dialog.textContent).not.toContain("r2499.txt");
+    expect(within(dialog).getByText("+4900 more paths in 10 commands")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await user.click(within(dialog).getByRole("button", { name: "Copy all commands" }));
+    expect(writeText).toHaveBeenCalledWith(commands.map((c) => formatCommand(c.args)).join("\n"));
+    writeText.mockRestore();
+    expect(runPlan).not.toHaveBeenCalled();
+  });
+
   it("states the lines a hunk discard loses, and cancels to null", async () => {
     const { user, button } = await renderHarness(async () => ({
       planId: "h1",
@@ -228,7 +276,7 @@ describe("useGitAction", () => {
     const { user, button } = await renderHarness();
     await user.click(button);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The files changed since the preview. Please try again.",
+      "This action is out of date. Please try again.",
     );
   });
 
@@ -351,6 +399,13 @@ describe("command text", () => {
       "git add -- $'zero\\u200bwidth' $'it\\'s\\n'",
     );
     expect(formatCommand(["add", "--", "isolate\u2066x"])).toBe("git add -- $'isolate\\u2066x'");
+  });
+
+  it("finds the subcommand past global options", () => {
+    expect(subcommand(["--literal-pathspecs", "clean", "-f", "-q", "--", "a"])).toBe("clean");
+    expect(subcommand(["-c", "i18n.commitEncoding=UTF-8", "commit", "--file=-"])).toBe("commit");
+    expect(subcommand(["-C", "dir", "add", "--", "clean"])).toBe("add");
+    expect(subcommand(["--", "clean"])).toBeUndefined();
   });
 
   it("describes write controls with static commands", () => {

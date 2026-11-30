@@ -66,6 +66,18 @@ function pathStart(args: readonly string[]): number {
   return at < 0 ? args.length : at + 1;
 }
 
+/** The git subcommand (`add`, `clean`, …): the first argument that is not a global option. */
+export function subcommand(args: readonly string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    // `-c <name=value>` and `-C <path>` take the next argument as their value.
+    if (arg === "-c" || arg === "-C") i++;
+    else if (arg === "--") return undefined;
+    else if (!arg.startsWith("-")) return arg;
+  }
+  return undefined;
+}
+
 /** How many path arguments (those after `--`) a command carries. */
 export function countPaths(args: readonly string[]): number {
   return args.length - pathStart(args);

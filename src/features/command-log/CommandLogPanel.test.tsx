@@ -48,6 +48,19 @@ describe("CommandLogPanel", () => {
     expect(screen.getByText("Succeeded")).toBeInTheDocument();
   });
 
+  it("quotes arguments and escapes hidden characters the way the Command Preview does", () => {
+    useCommandLog.setState({
+      entries: [
+        entry({ args: ["--literal-pathspecs", "add", "--", "my file.txt", "evil‮txt.exe"] }),
+      ],
+    });
+    render(<CommandLogPanel />);
+    expect(
+      screen.getByText("git --literal-pathspecs add -- 'my file.txt' $'evil\\u202etxt.exe'"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/‮/)).toBeNull();
+  });
+
   it("treats a spawn failure (exitCode null) as failed", () => {
     useCommandLog.setState({ entries: [entry({ args: ["fetch"], exitCode: null })] });
     render(<CommandLogPanel />);

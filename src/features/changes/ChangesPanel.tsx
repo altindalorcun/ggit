@@ -5,13 +5,13 @@ import { useTranslation } from "react-i18next";
 import type { RepoTab } from "../../app/store/tabs";
 import { FileList, FilePath } from "../../design/FileList";
 import { isMac } from "../../design/platform";
-import { Button, IconButton, toast } from "../../design/primitives";
+import { Button, IconButton } from "../../design/primitives";
 import type { DiffSide } from "../../ipc/bindings/DiffSide";
 import type { StatusEntry } from "../../ipc/bindings/StatusEntry";
 import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { toIpcError } from "../../ipc/errors";
 import { planDiscard, planStage, planUnstage, refreshRepository } from "../../ipc/repo";
-import { isExecuted, useGitAction } from "../actions/useGitAction";
+import { isExecuted, toastGitError, useGitAction } from "../actions/useGitAction";
 import { useDiffView } from "../commit-detail/diffStore";
 import { StatusIcon } from "../commit-detail/FileList";
 import { WIP } from "../graph/selection";
@@ -190,7 +190,7 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
       const changed = await refreshRepository(repoId);
       invalidateRepo(changed.repoId, changed);
     } catch (e) {
-      toast(t(`gitAction.errors.${toIpcError(e).kind}`), { kind: "error" });
+      toastGitError(e, t);
     } finally {
       setRefreshing(false);
     }

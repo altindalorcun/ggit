@@ -95,4 +95,30 @@ describe("useRepoEvents", () => {
     await waitFor(() => expect(graphGenerationOf("/r/ev")).toBe(9));
     await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
   });
+
+  it("toasts a failed Refresh with git's message under Details", async () => {
+    useTabs.getState().openTab(summaryFor("/r/ev"));
+    ipc.mockImplementation((cmd: string) => {
+      if (cmd === "refresh_repository") {
+        throw { kind: "notARepository", message: "not a git repository: /r/ev" };
+      }
+      return undefined;
+    });
+    const user = userEvent.setup();
+    render(<Events />);
+    const message = "Changes made outside ggit to ev won't show up until you refresh.";
+    await emitUntil(
+      "repo-watch-failed",
+      { repoId: "/r/ev", message: "inotify limit" },
+      () => screen.queryByText(message) !== null,
+    );
+    const item = screen.getByText(message).closest("li");
+    if (!item) throw new Error("toast not found");
+    await user.click(within(item).getByRole("button", { name: "Refresh" }));
+    const failure = await screen.findByText("This folder is no longer a Git repository.");
+    const toastItem = failure.closest("li");
+    if (!toastItem) throw new Error("error toast not found");
+    await user.click(within(toastItem).getByRole("button", { name: "Details" }));
+    expect(within(toastItem).getByText("not a git repository: /r/ev")).toBeVisible();
+  });
 });

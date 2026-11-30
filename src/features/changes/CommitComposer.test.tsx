@@ -297,6 +297,21 @@ describe("CommitComposer", () => {
     );
   });
 
+  it("sends HEAD's message unchanged when an amend leaves the prefill as it was", async () => {
+    // A first paragraph of several lines shows joined in the one-line summary field.
+    const original = "Fix bug\n- a\n- b\n\nWhy it broke.\n";
+    vi.mocked(getCommitDetail).mockResolvedValue(detailOf(OLD_HEAD, original));
+    const { user } = renderComposer(0);
+    await settled();
+    await waitFor(() => expect(amend()).toBeEnabled());
+    await user.click(amend());
+    await waitFor(() => expect(summary()).toHaveValue("Fix bug - a - b"));
+    expect(description()).toHaveValue("Why it broke.");
+
+    await user.click(commitButton());
+    await waitFor(() => expect(planCommit).toHaveBeenCalledWith(REPO, original, true));
+  });
+
   it("restores the saved draft when amend is turned off", async () => {
     vi.mocked(getCommitDetail).mockResolvedValue({
       id: OLD_HEAD,

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   EMPTY_DRAFT,
   composeMessage,
+  draftMessage,
   splitForAmend,
   summaryLength,
   summaryTone,
@@ -17,6 +18,23 @@ describe("composeMessage", () => {
 
   it("is the summary alone without a description", () => {
     expect(composeMessage("Fix the parser", "")).toBe("Fix the parser");
+  });
+});
+
+describe("draftMessage", () => {
+  const raw = "Fix bug\n- a\n- b\n\nWhy.\n";
+  const fields = splitForAmend(raw);
+  const amending = { ...EMPTY_DRAFT, ...fields, amend: true, prefill: fields, prefillRaw: raw };
+
+  it("is HEAD's raw message for an unedited amend", () => {
+    expect(draftMessage(amending)).toBe(raw);
+  });
+
+  it("composes the fields once the amend message is edited, or without amend", () => {
+    expect(draftMessage({ ...amending, summary: "Fix bug" })).toBe("Fix bug\n\nWhy.");
+    expect(draftMessage({ ...amending, amend: false })).toBe(
+      composeMessage(fields.summary, "Why."),
+    );
   });
 });
 

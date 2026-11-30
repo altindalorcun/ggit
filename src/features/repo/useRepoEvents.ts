@@ -4,9 +4,9 @@ import { useTranslation } from "react-i18next";
 import { useTabs } from "../../app/store/tabs";
 import { toast } from "../../design/primitives";
 import type { RepoWatchFailed } from "../../ipc/bindings/RepoWatchFailed";
-import { toIpcError } from "../../ipc/errors";
 import { onRepoChanged, onRepoWatchFailed } from "../../ipc/events";
 import { refreshRepository } from "../../ipc/repo";
+import { toastGitError } from "../actions/useGitAction";
 import { invalidateRepo } from "./invalidateRepo";
 
 /** Repositories whose watch failure was already toasted this session. */
@@ -64,9 +64,7 @@ export function useRepoEvents(): void {
             onClick: () => {
               refreshRepository(e.repoId)
                 .then((changed) => invalidateRepo(changed.repoId, changed))
-                .catch((error: unknown) => {
-                  toast(t(`gitAction.errors.${toIpcError(error).kind}`), { kind: "error" });
-                });
+                .catch((error: unknown) => toastGitError(error, t));
             },
           },
         });

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import type { ReactNode } from "react";
 import { Button } from "../Button";
 import { Dialog } from "./Dialog";
 import styles from "./Dialog.module.css";
@@ -10,6 +11,8 @@ export interface RiskyActionDialogProps {
   consequence: string;
   /** The exact git command that will run. */
   command?: string;
+  /** Richer command display (e.g. a collapsible list), shown after `command`. */
+  children?: ReactNode;
   confirmLabel: string;
   cancelLabel: string;
   onConfirm: () => void;
@@ -26,6 +29,7 @@ export function RiskyActionDialog({
   title,
   consequence,
   command,
+  children,
   confirmLabel,
   cancelLabel,
   onConfirm,
@@ -66,6 +70,7 @@ export function RiskyActionDialog({
       }
     >
       {command && <code className={styles.command}>{command}</code>}
+      {children}
     </Dialog>
   );
 }

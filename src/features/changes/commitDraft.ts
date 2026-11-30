@@ -17,6 +17,11 @@ export interface CommitDraft {
   amendBase: string | null;
   /** The prefilled amend message, to tell whether the user has edited it since. */
   prefill: MessageFields | null;
+  /**
+   * HEAD's message exactly as git stored it. The fields can't hold every message as is
+   * (a multi-line first paragraph shows joined), so an unedited amend sends this.
+   */
+  prefillRaw: string | null;
   /** The last commit failed for want of a Git identity: show how to set one. */
   identityHelp: boolean;
 }
@@ -28,6 +33,7 @@ export const EMPTY_DRAFT: CommitDraft = {
   saved: null,
   amendBase: null,
   prefill: null,
+  prefillRaw: null,
   identityHelp: false,
 };
 
@@ -68,6 +74,17 @@ export const useCommitDraft = create<CommitDraftState>()((set) => ({
 /** The commit message git receives: the summary, then the description after a blank line. */
 export function composeMessage(summary: string, description: string): string {
   return summary + (description ? "\n\n" + description : "");
+}
+
+/**
+ * The message a commit of `draft` sends: HEAD's own message, byte for byte, for an amend
+ * whose prefill the user left alone; otherwise the fields composed.
+ */
+export function draftMessage(draft: CommitDraft): string {
+  if (draft.amend && draft.prefillRaw !== null && isPrefillUnedited(draft)) {
+    return draft.prefillRaw;
+  }
+  return composeMessage(draft.summary, draft.description);
 }
 
 /**

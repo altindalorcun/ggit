@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useTabs } from "../../app/store/tabs";
 import { Button, IconButton } from "../../design/primitives";
 import type { CommandLogEntry } from "../../ipc/bindings/CommandLogEntry";
+import { formatCommand } from "../actions/commandText";
 import { useCommandLog } from "./store";
 import styles from "./CommandLogPanel.module.css";
 
@@ -36,7 +37,8 @@ function Row({ entry, repoName }: { entry: CommandLogEntry; repoName?: string })
       {t("commandLog.truncated")}
     </span>
   );
-  const command = ["git", ...entry.args].join(" ");
+  // Quoted and escaped like the Command Preview: hidden characters never show raw.
+  const command = formatCommand(entry.args);
   const exitCode = entry.exitCode === null ? "—" : String(entry.exitCode);
 
   return (

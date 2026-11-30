@@ -212,6 +212,8 @@
     "discard": "Discard",
     "deleteFiles": "These files will be permanently deleted: {{files}}.",
     "revertFiles": "Changes in these files will be lost: {{files}}.",
+    "andMoreFiles_one": "{{files}} and {{count}} more file",
+    "andMoreFiles_other": "{{files}} and {{count}} more files",
     "discardHunk_one": "{{count}} line in {{path}} will be lost.",
     "discardHunk_other": "{{count}} lines in {{path}} will be lost.",
     "details": "Details",
@@ -235,7 +237,7 @@
       "timeout": "Git took too long and was stopped.",
       "notOpen": "This repository is no longer open.",
       "internal": "Something went wrong inside ggit.",
-      "planExpired": "The files changed since the preview. Please try again.",
+      "planExpired": "This action is out of date. Please try again.",
       "gitUnavailable": "Git isn't ready yet. Please try again in a moment.",
       "unknown": "Something went wrong."
     }

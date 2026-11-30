@@ -326,6 +326,21 @@ describe("ChangesPanel", () => {
     expect(refreshRepository).toHaveBeenCalledWith("/r/a");
   });
 
+  it("toasts a failed refresh with git's message under Details", async () => {
+    const user = userEvent.setup();
+    vi.mocked(refreshRepository).mockRejectedValue({
+      kind: "notARepository",
+      message: "not a git repository: /r/a",
+    });
+    renderPanel();
+    await ready();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This folder is no longer a Git repository.");
+    await user.click(within(alert).getByRole("button", { name: "Details" }));
+    expect(within(alert).getByText("not a git repository: /r/a")).toBeVisible();
+  });
+
   it("says so when the working tree is clean", async () => {
     vi.mocked(getStatus).mockResolvedValue({
       ...STATUS,

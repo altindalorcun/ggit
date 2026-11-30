@@ -15,7 +15,7 @@ import { headCommitId, useRefs } from "../repo/useRefs";
 import type { CommitDraft } from "./commitDraft";
 import {
   EMPTY_DRAFT,
-  composeMessage,
+  draftMessage,
   isPrefillUnedited,
   splitForAmend,
   summaryLength,
@@ -41,6 +41,7 @@ function amendOff(draft: CommitDraft): Partial<CommitDraft> {
     saved: null,
     amendBase: null,
     prefill: null,
+    prefillRaw: null,
   };
 }
 
@@ -102,7 +103,12 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
         const latest = useCommitDraft.getState().drafts[repoId] ?? EMPTY_DRAFT;
         if (!latest.amend) return;
         const fields = splitForAmend(head.message);
-        update(repoId, { ...fields, prefill: fields, amendBase: prefillFor });
+        update(repoId, {
+          ...fields,
+          prefill: fields,
+          prefillRaw: head.message,
+          amendBase: prefillFor,
+        });
       },
       (e: unknown) => {
         if (!current) return;
@@ -128,6 +134,7 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
       saved: { summary: draft.summary, description: draft.description },
       amendBase: null,
       prefill: null,
+      prefillRaw: null,
     });
   }
 
@@ -142,7 +149,7 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
 
   async function commit() {
     if (!canCommit || inFlight.current) return;
-    const message = composeMessage(draft.summary, draft.description);
+    const message = draftMessage(draft);
     inFlight.current = true;
     setCommitting(true);
     try {

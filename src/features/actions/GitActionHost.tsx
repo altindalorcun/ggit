@@ -4,10 +4,20 @@ import { useTranslation } from "react-i18next";
 import { RiskyActionDialog } from "../../design/primitives";
 import type { RiskyConsequence } from "../../ipc/bindings/RiskyConsequence";
 import { useSettings } from "../settings/store";
+import { CommandList } from "./CommandList";
 import { CommandPreviewDialog } from "./CommandPreviewDialog";
-import { formatCommand } from "./commandText";
 import { useGitActionStore } from "./useGitAction";
 import type { PendingAction } from "./useGitAction";
+
+/** Most file names a consequence spells out; the rest are counted. */
+const MAX_NAMED_FILES = 10;
+
+/** `a, b, c`, or the first names and "and N more files" for a long list. */
+function fileList(files: readonly string[], t: TFunction): string {
+  const named = files.slice(0, MAX_NAMED_FILES).join(", ");
+  const rest = files.length - MAX_NAMED_FILES;
+  return rest > 0 ? t("gitAction.andMoreFiles", { files: named, count: rest }) : named;
+}
 
 /** Exactly what a Risky Action loses, in plain language. */
 export function describeConsequence(risky: RiskyConsequence, t: TFunction): string {
@@ -16,10 +26,10 @@ export function describeConsequence(risky: RiskyConsequence, t: TFunction): stri
   }
   const parts: string[] = [];
   if (risky.delete.length > 0) {
-    parts.push(t("gitAction.deleteFiles", { files: risky.delete.join(", ") }));
+    parts.push(t("gitAction.deleteFiles", { files: fileList(risky.delete, t) }));
   }
   if (risky.revert.length > 0) {
-    parts.push(t("gitAction.revertFiles", { files: risky.revert.join(", ") }));
+    parts.push(t("gitAction.revertFiles", { files: fileList(risky.revert, t) }));
   }
   return parts.join(" ");
 }
@@ -60,14 +70,15 @@ export function GitActionHost() {
         open={open && risky !== null && !running}
         title={t("gitAction.discardTitle")}
         consequence={risky ? describeConsequence(risky, t) : ""}
-        command={commands.map((c) => formatCommand(c.args)).join("\n")}
         confirmLabel={t("gitAction.discard")}
         cancelLabel={t("common.cancel")}
         onConfirm={() => {
           if (shown) start(shown);
         }}
         onCancel={() => shown?.cancel()}
-      />
+      >
+        <CommandList commands={commands} />
+      </RiskyActionDialog>
       <CommandPreviewDialog
         key={plan?.planId}
         open={open && risky === null}

@@ -212,6 +212,8 @@
     "discard": "At",
     "deleteFiles": "Bu dosyalar kalıcı olarak silinecek: {{files}}.",
     "revertFiles": "Bu dosyalardaki değişiklikler kaybolacak: {{files}}.",
+    "andMoreFiles_one": "{{files}} ve {{count}} dosya daha",
+    "andMoreFiles_other": "{{files}} ve {{count}} dosya daha",
     "discardHunk_one": "{{path}} dosyasındaki {{count}} satır kaybolacak.",
     "discardHunk_other": "{{path}} dosyasındaki {{count}} satır kaybolacak.",
     "details": "Ayrıntılar",
@@ -235,7 +237,7 @@
       "timeout": "Git çok uzun sürdü ve durduruldu.",
       "notOpen": "Bu repo artık açık değil.",
       "internal": "ggit'in içinde bir şeyler ters gitti.",
-      "planExpired": "Önizlemeden bu yana dosyalar değişti. Lütfen tekrar deneyin.",
+      "planExpired": "Bu işlem güncelliğini yitirdi. Lütfen tekrar deneyin.",
       "gitUnavailable": "Git henüz hazır değil. Lütfen birazdan tekrar deneyin.",
       "unknown": "Bir şeyler ters gitti."
     }
