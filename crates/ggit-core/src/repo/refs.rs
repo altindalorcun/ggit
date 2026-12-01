@@ -94,6 +94,9 @@ pub struct StashEntry {
     pub index: u32,
     pub message: String,
     pub target: String,
+    /// Distinct paths the stash changes (against its first parent), plus the untracked
+    /// files it holds.
+    pub files: u32,
 }
 
 fn git_err(e: impl std::fmt::Display) -> RepoError {
@@ -255,7 +258,7 @@ pub(crate) fn operation(repo: &gix::Repository) -> RepoOperation {
     }
 }
 
-fn conflicted_count(repo: &gix::Repository) -> Result<u32, RepoError> {
+pub(crate) fn conflicted_count(repo: &gix::Repository) -> Result<u32, RepoError> {
     if repo.is_bare() {
         return Ok(0);
     }
@@ -269,7 +272,10 @@ fn conflicted_count(repo: &gix::Repository) -> Result<u32, RepoError> {
     u32::try_from(paths.len()).map_err(git_err)
 }
 
-fn stashes(repo: &gix::Repository) -> Result<Vec<StashEntry>, RepoError> {
+/// The stash reflog, newest first: `(index, message, stash commit id)`.
+pub(crate) fn stash_log(
+    repo: &gix::Repository,
+) -> Result<Vec<(u32, String, gix::ObjectId)>, RepoError> {
     let Some(stash) = repo.try_find_reference("refs/stash").map_err(git_err)? else {
         return Ok(Vec::new());
     };
@@ -280,11 +286,24 @@ fn stashes(repo: &gix::Repository) -> Result<Vec<StashEntry>, RepoError> {
     let mut out = Vec::new();
     for (i, line) in iter.enumerate() {
         let line = line.map_err(git_err)?;
-        out.push(StashEntry {
-            index: u32::try_from(i).map_err(git_err)?,
-            message: line.message.to_str_lossy().into_owned(),
-            target: line.new_oid.to_string(),
-        });
+        out.push((
+            u32::try_from(i).map_err(git_err)?,
+            line.message.to_str_lossy().into_owned(),
+            line.new_oid,
+        ));
     }
     Ok(out)
+}
+
+fn stashes(repo: &gix::Repository) -> Result<Vec<StashEntry>, RepoError> {
+    Ok(stash_log(repo)?
+        .into_iter()
+        .map(|(index, message, id)| StashEntry {
+            index,
+            message,
+            target: id.to_string(),
+            // Decoration only: an unreadable stash commit counts as 0 files.
+            files: crate::diff::stash_file_count(repo, id).unwrap_or(0),
+        })
+        .collect())
 }

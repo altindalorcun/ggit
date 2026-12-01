@@ -501,6 +501,24 @@ fn build_hunks(old: &[u8], new: &[u8]) -> (Vec<Hunk>, bool) {
     (hunks, truncated)
 }
 
+/// Distinct paths a stash commit changes against its first parent, plus the paths in
+/// its third (untracked-files) parent when present.
+pub(crate) fn stash_file_count(
+    repo: &gix::Repository,
+    id: gix::ObjectId,
+) -> Result<u32, RepoError> {
+    let commit = repo.find_commit(id).map_err(|e| git_err(&e))?;
+    let mut paths: std::collections::HashSet<String> = changes_of(repo, &commit)?
+        .into_iter()
+        .map(|c| c.path)
+        .collect();
+    if let Some(untracked) = commit.parent_ids().nth(2) {
+        let untracked = repo.find_commit(untracked).map_err(|e| git_err(&e))?;
+        paths.extend(changes_of(repo, &untracked)?.into_iter().map(|c| c.path));
+    }
+    u32::try_from(paths.len()).map_err(|e| git_err(&e))
+}
+
 /// Details of `id` (any rev resolving to a commit) and its changed files,
 /// diffed against the first parent (the empty tree for a root commit).
 pub fn commit_detail(repo: &Repo, id: &str) -> Result<CommitDetail, RepoError> {

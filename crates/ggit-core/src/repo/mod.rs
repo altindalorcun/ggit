@@ -2,7 +2,9 @@
 
 mod refs;
 
-pub(crate) use refs::{operation, remote_names_longest_first, split_remote_branch};
+pub(crate) use refs::{
+    conflicted_count, operation, remote_names_longest_first, split_remote_branch, stash_log,
+};
 pub use refs::{
     LocalBranch, RefsSnapshot, RemoteBranch, RemoteGroup, RepoOperation, StashEntry, TagRef,
 };
@@ -47,6 +49,10 @@ pub enum RepoError {
     /// The operation (`merging`, `rebasing`, ...) that must finish first.
     #[error("another operation is in progress: {0}")]
     OperationInProgress(String),
+    #[error("there are no local changes to stash")]
+    NothingToStash,
+    #[error("no merge is in progress")]
+    NotMerging,
 }
 
 impl RepoError {
@@ -66,6 +72,8 @@ impl RepoError {
             RepoError::RefNotFound(_) => ErrorKind::RefNotFound,
             RepoError::BranchCheckedOut(_) => ErrorKind::BranchCheckedOut,
             RepoError::OperationInProgress(_) => ErrorKind::OperationInProgress,
+            RepoError::NothingToStash => ErrorKind::NothingToStash,
+            RepoError::NotMerging => ErrorKind::NotMerging,
         }
     }
 }

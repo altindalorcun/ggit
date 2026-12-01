@@ -8,12 +8,16 @@
 mod branch;
 mod commit;
 mod index;
+mod merge;
 mod patch;
+mod stash;
 mod tag;
 
 pub use branch::{
     plan_checkout, plan_create_branch, plan_delete_branch, plan_rename_branch, CheckoutTarget,
 };
+pub use merge::{plan_merge, plan_merge_abort};
+pub use stash::{plan_stash_apply, plan_stash_drop, plan_stash_pop, plan_stash_push};
 pub use tag::{plan_create_tag, plan_delete_tag};
 
 pub use commit::plan_commit;

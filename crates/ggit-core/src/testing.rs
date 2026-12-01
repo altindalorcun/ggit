@@ -140,7 +140,7 @@ impl TestRepo {
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
-    fn write(&self, file: &str, content: &str) {
+    pub fn write(&self, file: &str, content: &str) {
         let p = self.path().join(file);
         if let Some(parent) = p.parent() {
             std::fs::create_dir_all(parent).expect("create parent dirs");
