@@ -205,3 +205,116 @@ fn tags_and_remote_branches_protect_commits() {
         0
     );
 }
+
+#[test]
+fn rebase_apply_dir_reports_applying_mailbox() {
+    let t = TestRepo::new();
+    t.commit("a.txt", "a", "base");
+    let dir = t.path().join(".git/rebase-apply");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("applying"), "").unwrap();
+    let refs = open(t.path()).unwrap().refs().unwrap();
+    assert_eq!(refs.operation, RepoOperation::ApplyingMailbox);
+    assert_eq!(
+        serde_json::to_value(&refs).unwrap()["operation"],
+        "applyingMailbox"
+    );
+}
+
+#[test]
+fn walk_error_leaves_ahead_behind_none_and_refs_still_read() {
+    let origin = TestRepo::new();
+    origin.commit("a.txt", "a", "base");
+    let t = origin.clone_to();
+    t.git(&["branch", "--track", "other", "origin/main"]);
+    // `update-ref` refuses unknown objects, so write the ref file directly.
+    std::fs::write(
+        t.path().join(".git/refs/remotes/origin/main"),
+        "1111111111111111111111111111111111111111\n",
+    )
+    .unwrap();
+    let refs = open(t.path()).unwrap().refs().unwrap();
+    let main = refs.local.iter().find(|b| b.name == "main").unwrap();
+    assert_eq!((main.ahead, main.behind), (None, None));
+    assert_eq!(main.upstream.as_deref(), Some("origin/main"));
+    assert!(refs.local.iter().any(|b| b.name == "other"));
+}
+
+#[test]
+fn detached_head_at_branch_tip_protects_it() {
+    let t = TestRepo::new();
+    t.commit("a.txt", "a", "base");
+    t.branch("feat");
+    t.checkout("feat");
+    let tip = t.commit("b.txt", "1", "f1");
+    t.git(&["checkout", "-q", "--detach"]);
+    let repo = open(t.path()).unwrap();
+    assert_eq!(
+        unique_commit_count(&repo, oid(&tip), Some("refs/heads/feat")).unwrap(),
+        0
+    );
+}
+
+#[test]
+fn head_on_another_branch_containing_the_commits_protects_them() {
+    let t = TestRepo::new();
+    t.commit("a.txt", "a", "base");
+    t.branch("feat");
+    t.checkout("feat");
+    let tip = t.commit("b.txt", "1", "f1");
+    t.git(&["checkout", "-q", "-b", "other"]);
+    let repo = open(t.path()).unwrap();
+    // `other` is a branch ref too; remove it from the picture by measuring via HEAD only.
+    t.git(&["branch", "-D", "feat"]);
+    assert_eq!(
+        unique_commit_count(&repo, oid(&tip), Some("refs/heads/feat")).unwrap(),
+        0
+    );
+}
+
+#[test]
+fn head_on_the_measured_branch_does_not_protect_it() {
+    let t = TestRepo::new();
+    t.commit("a.txt", "a", "base");
+    t.checkout("main");
+    t.git(&["checkout", "-q", "-b", "feat"]);
+    let tip = t.commit("b.txt", "1", "f1");
+    let repo = open(t.path()).unwrap();
+    assert_eq!(
+        unique_commit_count(&repo, oid(&tip), Some("refs/heads/feat")).unwrap(),
+        1
+    );
+}
+
+#[test]
+fn overlapping_remote_names_use_the_longest_and_unknown_prefix_falls_back() {
+    let src = TestRepo::new();
+    src.commit("a.txt", "a", "first");
+    src.branch("x");
+    let t = TestRepo::new();
+    t.commit("b.txt", "b", "local");
+    let url = src.path().to_string_lossy().into_owned();
+    t.git(&["remote", "add", "origin", &url]);
+    // `git remote add` refuses overlapping names, so write the config directly.
+    t.git(&["config", "remote.origin/sub.url", &url]);
+    t.git(&[
+        "config",
+        "remote.origin/sub.fetch",
+        "+refs/heads/*:refs/remotes/origin/sub/*",
+    ]);
+    t.git(&["fetch", "-q", "--all"]);
+    // A tracking ref whose remote is not configured.
+    let id = t.git(&["rev-parse", "HEAD"]);
+    t.git(&["update-ref", "refs/remotes/ghost/deep/y", &id]);
+    let refs = open(t.path()).unwrap().refs().unwrap();
+    let group = |n: &str| refs.remotes.iter().find(|g| g.remote == n);
+    let sub = group("origin/sub").expect("origin/sub group");
+    assert!(sub.branches.iter().any(|b| b.name == "x"));
+    let origin = group("origin").unwrap();
+    assert!(origin
+        .branches
+        .iter()
+        .all(|b| !b.full_name.starts_with("origin/sub/")));
+    let ghost = group("ghost").expect("fallback group");
+    assert_eq!(ghost.branches[0].name, "deep/y");
+}

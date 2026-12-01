@@ -112,10 +112,18 @@ pub fn unique_commit_count(
             }
         }
     }
-    // An unborn HEAD has no id and hides nothing.
-    if let Ok(head) = repo.head_id() {
-        if head.detach() != tip {
-            hidden.insert(head.detach());
+    // HEAD protects commits, except when it is the branch being measured (a symref to
+    // `exclude_ref`) or is the tip being measured with no branch given. A detached HEAD
+    // on a branch's tip still protects it. An unborn HEAD has no id and hides nothing.
+    let head_is_excluded = match (repo.head_name().ok().flatten(), exclude_ref) {
+        (Some(name), Some(ex)) => name.as_bstr() == ex,
+        _ => false,
+    };
+    if !head_is_excluded {
+        if let Ok(head) = repo.head_id() {
+            if exclude_ref.is_some() || head.detach() != tip {
+                hidden.insert(head.detach());
+            }
         }
     }
     count_exclusive(&repo, tip, hidden)

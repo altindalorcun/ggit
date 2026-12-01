@@ -23,8 +23,7 @@ pub struct RefsSnapshot {
     pub conflicted_count: u32,
 }
 
-/// What the repository is in the middle of. `git am` has no counterpart and reads as
-/// `none`.
+/// What the repository is in the middle of.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -35,6 +34,7 @@ pub enum RepoOperation {
     CherryPicking,
     Reverting,
     Bisecting,
+    ApplyingMailbox,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
@@ -143,8 +143,14 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
         if limited && !branch.is_head {
             continue;
         }
-        branch.ahead = Some(count_exclusive(repo, target, [upstream_id])?);
-        branch.behind = Some(count_exclusive(repo, upstream_id, [target])?);
+        // Decoration only: a walk error (e.g. a missing upstream object) leaves both `None`.
+        if let (Ok(ahead), Ok(behind)) = (
+            count_exclusive(repo, target, [upstream_id]),
+            count_exclusive(repo, upstream_id, [target]),
+        ) {
+            branch.ahead = Some(ahead);
+            branch.behind = Some(behind);
+        }
     }
     local.sort_by(|a, b| a.name.cmp(&b.name));
 
@@ -222,9 +228,10 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
 fn operation(repo: &gix::Repository) -> RepoOperation {
     use gix::state::InProgress as P;
     match repo.state() {
-        None | Some(P::ApplyMailbox) => RepoOperation::None,
+        None => RepoOperation::None,
+        Some(P::ApplyMailbox | P::ApplyMailboxRebase) => RepoOperation::ApplyingMailbox,
         Some(P::Merge) => RepoOperation::Merging,
-        Some(P::Rebase | P::RebaseInteractive | P::ApplyMailboxRebase) => RepoOperation::Rebasing,
+        Some(P::Rebase | P::RebaseInteractive) => RepoOperation::Rebasing,
         Some(P::CherryPick | P::CherryPickSequence) => RepoOperation::CherryPicking,
         Some(P::Revert | P::RevertSequence) => RepoOperation::Reverting,
         Some(P::Bisect) => RepoOperation::Bisecting,
