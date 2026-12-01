@@ -340,4 +340,25 @@
 - [ ] **Step 6:** Commit `feat(ui): command palette and keyboard shortcuts`.
 
 ## Dependency order
-3.1 → 3.2 → 3.3 → 3.4 → 3.5 → 3.6 → 3.7 → 3.8 (strictly sequential).
+3.1 → 3.2 → 3.3 → 3.4 → 3.5 → 3.6 → 3.7 → 3.7b → 3.8 (strictly sequential).
+
+### Task 3.7b: Watcher sees repository operation state (shell)
+
+This task was added during Task 3.7. A merge, rebase, cherry-pick, revert, bisect or `git am` started or finished in a terminal changes only git-dir operation files, so `classify` ignores it. As a result the MergeBanner and the write guards (`operation != none`) stay stale until some other ref changes.
+
+**Files:** Modify `src-tauri/src/watcher.rs` (`classify`, its table test, and the Linux inotify watch set if needed).
+
+**Interfaces:**
+- `classify` maps the following git-dir entries to `Scope::Refs`, so `operation` and `conflictedCount` are re-read:
+  - depth 1: `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `REBASE_HEAD`, `BISECT_LOG`, `BISECT_START`, `AUTO_MERGE`
+  - the directories `rebase-merge`, `rebase-apply` and `sequencer`, including entries inside them
+- `ORIG_HEAD`, `FETCH_HEAD`, `*.lock` and `logs/` stay ignored.
+- During an in-progress merge, `index` changes already map to `Worktree`. `conflictedCount` comes from the refs read, so an index change while `operation != none` must also count as refs.
+- On Linux the git dir is watched NonRecursive, which already reports top-level creates and deletes. `rebase-merge/` and `rebase-apply/` appearing or disappearing is a top-level event. Entries inside them don't need watching, because the operation state changes only when the directory appears or disappears.
+
+- [ ] **Step 1: Failing tests:**
+  - `classify` table rows for each new path, plus the still-ignored ones.
+  - A watcher integration test on macOS: start the watcher, run a conflicting `git merge` from the CLI, and a `repo-changed` with `refs: true` arrives. `git merge --abort` sends another.
+  - The same test on Linux via `scripts/linux-check.sh`.
+- [ ] **Step 2–4:** FAIL → implement → PASS; clippy.
+- [ ] **Step 5:** Commit `fix(tauri): watcher refreshes refs when a merge or rebase starts or ends`.
