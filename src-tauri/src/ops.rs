@@ -9,11 +9,15 @@
 use crate::session::{blocking, AppError, InvalidateScope, RepoSession, Sessions};
 use ggit_core::cli::{GitCli, GitInvocation};
 use ggit_core::diff::{worktree_diff, DiffSide, FileDiff, Hunk, LineKind};
+use ggit_core::error::ErrorKind;
 use ggit_core::error::GitError;
-use ggit_core::ops::{self, classify_error, CommandView, OpKind, OpPlan, RiskyConsequence};
-use ggit_core::repo::{Repo, RepoError};
+use ggit_core::ops::{
+    self, classify_error, CheckoutTarget, CommandView, OpKind, OpPlan, RiskyConsequence,
+};
+use ggit_core::refs::{check_ref_name, RefKind};
+use ggit_core::repo::{Repo, RepoError, RepoOperation};
 use ggit_core::status::{self, WorkingStatus};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -51,6 +55,54 @@ pub struct ExecResult {
     /// Session generation after the write's invalidation (also sent as `repo-changed`).
     #[ts(type = "number")]
     pub generation: u64,
+}
+
+/// What a checkout switches to; maps 1:1 onto the core [`CheckoutTarget`].
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export)]
+pub enum CheckoutTargetDto {
+    /// An existing local branch.
+    Local { name: String },
+    /// A remote-tracking branch by short name (`origin/feat`).
+    Remote { full_name: String },
+    /// A commit, as a detached HEAD.
+    Detached { oid: String },
+}
+
+impl From<CheckoutTargetDto> for CheckoutTarget {
+    fn from(t: CheckoutTargetDto) -> Self {
+        match t {
+            CheckoutTargetDto::Local { name } => CheckoutTarget::Local { name },
+            CheckoutTargetDto::Remote { full_name } => CheckoutTarget::Remote { full_name },
+            CheckoutTargetDto::Detached { oid } => CheckoutTarget::Detached { oid },
+        }
+    }
+}
+
+/// Which namespace a name is checked for.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RefNameKind {
+    Branch,
+    Tag,
+}
+
+/// Answer of the `check_ref_name` read.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RefNameCheck {
+    /// The name is valid for the kind.
+    pub ok: bool,
+    /// Why not (a stable code such as `leadingDash`).
+    pub reason: Option<String>,
+    /// A branch (or tag) of that name already exists.
+    pub exists: bool,
 }
 
 /// A whole-file index or working-tree operation.
@@ -102,6 +154,24 @@ enum Fingerprint {
         path: String,
         index: usize,
     },
+    /// Each ref (a full name or `"HEAD"`) must still name the expected object id
+    /// (`None`: absent or unborn).
+    Refs(Vec<(String, Option<String>)>),
+    /// The stash at `index` must still be `id`: another push shifts every index.
+    Stash {
+        index: u32,
+        id: String,
+    },
+    /// A merge must still be in progress.
+    Merging,
+}
+
+/// Which stash operation to plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StashOp {
+    Apply,
+    Pop,
+    Drop,
 }
 
 struct StoredPlan {
@@ -324,6 +394,32 @@ fn head_id(repo: &Repo) -> Result<Option<String>, RepoError> {
         .map_err(|e| git(&e))
 }
 
+/// The object id the ref names now: HEAD's commit for `"HEAD"`, else the ref's own
+/// target (a tag object stays unpeeled, so a re-tag is noticed); `None` when absent.
+fn ref_value(repo: &Repo, name: &str) -> Result<Option<String>, RepoError> {
+    if name == "HEAD" {
+        return head_id(repo);
+    }
+    let git = |e: &dyn std::fmt::Display| RepoError::Git(e.to_string());
+    let gix = repo.gix();
+    let found = gix.try_find_reference(name).map_err(|e| git(&e))?;
+    Ok(found.and_then(|r| r.target().try_id().map(|id| id.to_string())))
+}
+
+/// A [`Fingerprint::Refs`] of what `names` name right now.
+fn refs_fingerprint(repo: &Repo, names: &[&str]) -> Result<Fingerprint, RepoError> {
+    let refs = names
+        .iter()
+        .map(|n| Ok((n.to_string(), ref_value(repo, n)?)))
+        .collect::<Result<_, RepoError>>()?;
+    Ok(Fingerprint::Refs(refs))
+}
+
+/// `start` or `target` as the ref it names, or nothing for an (immutable) object id.
+fn ref_of(spec: &str) -> Option<&str> {
+    spec.starts_with("refs/").then_some(spec)
+}
+
 fn build_path_plan(repo: &Repo, op: PathOp, paths: &[String]) -> Result<OpPlan, RepoError> {
     let plan = match op {
         PathOp::Stage => ops::plan_stage(repo, paths)?,
@@ -435,6 +531,61 @@ fn verify(repo: &Repo, fingerprint: &Fingerprint, stored: &OpPlan) -> Result<(),
             Ok(_) => Err(file_changed(path, "the hunk is different now").into()),
             Err(e) => Err(file_changed(path, &e.to_string()).into()),
         },
+        Fingerprint::Refs(expected) => {
+            for (name, id) in expected {
+                match ref_value(repo, name) {
+                    Ok(now) if now == *id => {}
+                    _ if name == "HEAD" => return Err(head_moved()),
+                    _ => return Err(refs_moved(name)),
+                }
+            }
+            Ok(())
+        }
+        Fingerprint::Stash { index, id } => match repo.refs() {
+            Ok(r)
+                if r.stashes
+                    .iter()
+                    .any(|s| s.index == *index && s.target == *id) =>
+            {
+                Ok(())
+            }
+            _ => Err(AppError::PlanExpired(
+                "the stash list changed since the preview; review it again".into(),
+            )),
+        },
+        Fingerprint::Merging => match repo.refs() {
+            Ok(r) if r.operation == RepoOperation::Merging => Ok(()),
+            _ => Err(AppError::PlanExpired(
+                "no merge is in progress any more; review it again".into(),
+            )),
+        },
+    }
+}
+
+fn refs_moved(name: &str) -> AppError {
+    AppError::PlanExpired(format!("{name} changed since the preview; review it again"))
+}
+
+/// What a finished plan invalidates. Success: a branch or tag plan moves only refs; a
+/// checkout, merge, stash or commit refs and the worktree; index plans the worktree.
+/// Failure: the worktree (git may have touched it), plus refs after a conflict, where git
+/// left a merge or stash state behind.
+fn invalidation_for(kind: OpKind, outcome: Result<(), ErrorKind>) -> InvalidateScope {
+    let (refs, worktree) = match outcome {
+        Ok(()) => match kind {
+            OpKind::Paths | OpKind::Apply => (false, true),
+            OpKind::Branch | OpKind::Tag => (true, false),
+            OpKind::Commit | OpKind::Checkout | OpKind::Merge | OpKind::Stash => (true, true),
+        },
+        Err(e) => (
+            matches!(e, ErrorKind::MergeConflict | ErrorKind::StashConflict),
+            true,
+        ),
+    };
+    InvalidateScope {
+        refs,
+        worktree,
+        config: false,
     }
 }
 
@@ -599,6 +750,184 @@ impl Sessions {
         Ok(session.issue(plan, fingerprint))
     }
 
+    /// Builds a plan and its fingerprint from one repository state, off the async
+    /// runtime, and issues it.
+    async fn plan_with<F>(&self, id: &str, build: F) -> Result<OpPlanView, AppError>
+    where
+        F: FnOnce(&Repo) -> Result<(OpPlan, Fingerprint), RepoError> + Send + 'static,
+    {
+        let session = self.get(id)?;
+        let repo = session.repo()?;
+        let (plan, fingerprint) = blocking(move || build(&repo)).await?;
+        Ok(session.issue(plan, fingerprint))
+    }
+
+    /// Plans `git branch` / `git switch -c`; `start` is an object id or a full ref name.
+    pub async fn plan_create_branch(
+        &self,
+        id: &str,
+        name: String,
+        start: String,
+        checkout: bool,
+    ) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            let plan = ops::plan_create_branch(repo, &name, &start, checkout)?;
+            let mut names = vec!["HEAD"];
+            names.extend(ref_of(&start));
+            Ok((plan, refs_fingerprint(repo, &names)?))
+        })
+        .await
+    }
+
+    pub async fn plan_checkout(
+        &self,
+        id: &str,
+        target: CheckoutTargetDto,
+    ) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            let named = match &target {
+                CheckoutTargetDto::Local { name } => Some(format!("refs/heads/{name}")),
+                CheckoutTargetDto::Remote { full_name } => {
+                    Some(format!("refs/remotes/{full_name}"))
+                }
+                CheckoutTargetDto::Detached { .. } => None,
+            };
+            let plan = ops::plan_checkout(repo, target.into())?;
+            let mut names = vec!["HEAD"];
+            names.extend(named.as_deref());
+            Ok((plan, refs_fingerprint(repo, &names)?))
+        })
+        .await
+    }
+
+    pub async fn plan_rename_branch(
+        &self,
+        id: &str,
+        old: String,
+        new: String,
+    ) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            let plan = ops::plan_rename_branch(repo, &old, &new)?;
+            let full = format!("refs/heads/{old}");
+            Ok((plan, refs_fingerprint(repo, &[&full])?))
+        })
+        .await
+    }
+
+    pub async fn plan_delete_branch(&self, id: &str, name: String) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            let plan = ops::plan_delete_branch(repo, &name)?;
+            let full = format!("refs/heads/{name}");
+            Ok((plan, refs_fingerprint(repo, &[&full])?))
+        })
+        .await
+    }
+
+    /// Plans a tag (annotated with a `message`); `target` is an object id or a full ref.
+    pub async fn plan_create_tag(
+        &self,
+        id: &str,
+        name: String,
+        target: String,
+        message: Option<String>,
+    ) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            let plan = ops::plan_create_tag(repo, &name, &target, message.as_deref())?;
+            let names: Vec<&str> = ref_of(&target).into_iter().collect();
+            Ok((plan, refs_fingerprint(repo, &names)?))
+        })
+        .await
+    }
+
+    pub async fn plan_delete_tag(&self, id: &str, name: String) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            let plan = ops::plan_delete_tag(repo, &name)?;
+            let full = format!("refs/tags/{name}");
+            Ok((plan, refs_fingerprint(repo, &[&full])?))
+        })
+        .await
+    }
+
+    pub async fn plan_stash_push(
+        &self,
+        id: &str,
+        message: Option<String>,
+        include_untracked: bool,
+    ) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            let plan = ops::plan_stash_push(repo, message.as_deref(), include_untracked)?;
+            Ok((plan, refs_fingerprint(repo, &["HEAD"])?))
+        })
+        .await
+    }
+
+    /// Plans apply, pop or drop of `stash@{index}`, which must still be `expected_id`.
+    pub async fn plan_stash_op(
+        &self,
+        id: &str,
+        op: StashOp,
+        index: u32,
+        expected_id: String,
+    ) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            let plan = match op {
+                StashOp::Apply => ops::plan_stash_apply(repo, index, &expected_id)?,
+                StashOp::Pop => ops::plan_stash_pop(repo, index, &expected_id)?,
+                StashOp::Drop => ops::plan_stash_drop(repo, index, &expected_id)?,
+            };
+            let id = expected_id.to_ascii_lowercase();
+            Ok((plan, Fingerprint::Stash { index, id }))
+        })
+        .await
+    }
+
+    /// Plans a merge of the branch `source` (a full ref name) into HEAD.
+    pub async fn plan_merge(&self, id: &str, source: String) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            let plan = ops::plan_merge(repo, &source)?;
+            Ok((plan, refs_fingerprint(repo, &["HEAD", &source])?))
+        })
+        .await
+    }
+
+    pub async fn plan_merge_abort(&self, id: &str) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, |repo| {
+            Ok((ops::plan_merge_abort(repo)?, Fingerprint::Merging))
+        })
+        .await
+    }
+
+    /// Whether `name` is a valid branch or tag name, and whether one exists. A read: no
+    /// write lock.
+    pub async fn check_ref_name(
+        &self,
+        id: &str,
+        kind: RefNameKind,
+        name: String,
+    ) -> Result<RefNameCheck, AppError> {
+        let repo = self.get(id)?.repo()?;
+        blocking(move || {
+            let (core, prefix) = match kind {
+                RefNameKind::Branch => (RefKind::Branch, "refs/heads/"),
+                RefNameKind::Tag => (RefKind::Tag, "refs/tags/"),
+            };
+            Ok(match check_ref_name(core, &name) {
+                Ok(()) => RefNameCheck {
+                    ok: true,
+                    reason: None,
+                    exists: ref_value(&repo, &format!("{prefix}{name}"))?.is_some(),
+                },
+                Err(RepoError::InvalidRefName { reason }) => RefNameCheck {
+                    ok: false,
+                    reason: Some(reason),
+                    exists: false,
+                },
+                Err(e) => return Err(e),
+            })
+        })
+        .await
+    }
+
     /// Runs a plan this session issued, once: unknown, used or expired ids fail with
     /// `planExpired` (the age is checked again once the write lock is held). Under the
     /// lock the plan is rebuilt from the current files first: a path plan that would now
@@ -638,15 +967,15 @@ impl Sessions {
                 Ok(checked) => checked?,
                 Err(e) => return Err(AppError::Internal(format!("background task failed: {e}"))),
             }
-            let result = ops::execute(&cli, &session.root, Some(id), &plan).await;
-            let scope = InvalidateScope {
-                refs: result.is_ok() && plan.kind != OpKind::Paths && plan.kind != OpKind::Apply,
-                worktree: true,
-                config: false,
-            };
-            let changed = session.invalidate(scope).await;
+            let result = ops::execute(&cli, &session.root, Some(id), &plan)
+                .await
+                .map_err(|e| exec_error(plan.kind, e));
+            let outcome = result.as_ref().map(|_| ()).map_err(AppError::kind);
+            let changed = session
+                .invalidate(invalidation_for(plan.kind, outcome))
+                .await;
             match (result, changed) {
-                (Err(e), _) => Err(exec_error(plan.kind, e)),
+                (Err(e), _) => Err(e),
                 (Ok(_), Err(e)) => Err(e),
                 (Ok(_), Ok(changed)) => Ok(ExecResult {
                     generation: changed.generation,
@@ -1507,5 +1836,327 @@ mod tests {
         let st = f.s.status(&f.id, None).await.unwrap();
         assert!(!st.needs_index_refresh, "{st:?}");
         assert_eq!(f.log.with("update-index").len(), 1);
+    }
+
+    // --- Branch, tag, stash and merge plans ---
+
+    impl Fixture {
+        fn head_branch(&self) -> String {
+            self.t.git(&["rev-parse", "--abbrev-ref", "HEAD"])
+        }
+
+        fn head(&self) -> String {
+            self.t.git(&["rev-parse", "HEAD"])
+        }
+
+        fn last_change(&self) -> crate::events::RepoChanged {
+            self.rec.changed().last().cloned().unwrap()
+        }
+
+        /// A `feat` branch and the base branch that both rewrite `a.txt`: merging
+        /// `feat` conflicts.
+        fn conflicting_branches(&self) {
+            let base = self.head_branch();
+            self.t.git(&["checkout", "-q", "-b", "feat"]);
+            self.t.commit("a.txt", "feat\n", "feat edit");
+            self.t.git(&["checkout", "-q", &base]);
+            self.t.commit("a.txt", "base\n", "base edit");
+        }
+    }
+
+    #[tokio::test]
+    async fn branch_and_tag_plans_round_trip_with_refs_only_invalidation() {
+        let f = fixture().await;
+        let head = f.head();
+        let plan =
+            f.s.plan_create_branch(&f.id, "topic".into(), head.clone(), false)
+                .await
+                .unwrap();
+        let graph = f.s.graph_page(&f.id, 0, 1).await.unwrap().graph_generation;
+        f.run(&plan).await.unwrap();
+        assert_eq!(f.t.git(&["rev-parse", "topic"]), head);
+        let c = f.last_change();
+        assert!(c.refs && !c.worktree && !c.config, "{c:?}");
+        assert!(c.graph_generation > graph);
+
+        let plan =
+            f.s.plan_rename_branch(&f.id, "topic".into(), "topic2".into())
+                .await
+                .unwrap();
+        f.run(&plan).await.unwrap();
+        assert!(f.t.try_git(&["rev-parse", "--verify", "topic2"]).is_ok());
+        assert!(f.t.try_git(&["rev-parse", "--verify", "topic"]).is_err());
+
+        let plan =
+            f.s.plan_create_tag(
+                &f.id,
+                "v1".into(),
+                "refs/heads/topic2".into(),
+                Some("rel".into()),
+            )
+            .await
+            .unwrap();
+        f.run(&plan).await.unwrap();
+        assert_eq!(f.t.git(&["cat-file", "-t", "v1"]), "tag");
+        let c = f.last_change();
+        assert!(c.refs && !c.worktree, "{c:?}");
+
+        let plan = f.s.plan_delete_tag(&f.id, "v1".into()).await.unwrap();
+        f.run(&plan).await.unwrap();
+        assert!(f.t.git(&["tag", "--list"]).is_empty());
+
+        let plan =
+            f.s.plan_delete_branch(&f.id, "topic2".into())
+                .await
+                .unwrap();
+        f.run(&plan).await.unwrap();
+        assert!(f.t.try_git(&["rev-parse", "--verify", "topic2"]).is_err());
+        let c = f.last_change();
+        assert!(c.refs && !c.worktree, "{c:?}");
+    }
+
+    #[tokio::test]
+    async fn checkout_plans_switch_head_and_invalidate_refs_and_worktree() {
+        let f = fixture().await;
+        let base = f.head_branch();
+        let first = f.head();
+        f.t.branch("other");
+        let plan =
+            f.s.plan_checkout(
+                &f.id,
+                CheckoutTargetDto::Local {
+                    name: "other".into(),
+                },
+            )
+            .await
+            .unwrap();
+        f.run(&plan).await.unwrap();
+        assert_eq!(f.head_branch(), "other");
+        let c = f.last_change();
+        assert!(c.refs && c.worktree && !c.config, "{c:?}");
+
+        let plan =
+            f.s.plan_create_branch(&f.id, "made".into(), "refs/heads/other".into(), true)
+                .await
+                .unwrap();
+        f.run(&plan).await.unwrap();
+        assert_eq!(f.head_branch(), "made");
+
+        let plan =
+            f.s.plan_checkout(&f.id, CheckoutTargetDto::Detached { oid: first.clone() })
+                .await
+                .unwrap();
+        f.run(&plan).await.unwrap();
+        assert_eq!(f.head_branch(), "HEAD");
+        assert_eq!(f.head(), first);
+
+        let plan =
+            f.s.plan_checkout(&f.id, CheckoutTargetDto::Local { name: base.clone() })
+                .await
+                .unwrap();
+        // HEAD moves under the plan.
+        f.t.commit("b.txt", "b\n", "moves HEAD");
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
+        assert_eq!(f.head_branch(), "HEAD");
+    }
+
+    #[test]
+    fn checkout_target_dto_is_tagged_camel_case() {
+        let t: CheckoutTargetDto =
+            serde_json::from_str(r#"{"kind":"remote","fullName":"origin/x"}"#).unwrap();
+        assert_eq!(
+            t,
+            CheckoutTargetDto::Remote {
+                full_name: "origin/x".into()
+            }
+        );
+        let t: CheckoutTargetDto =
+            serde_json::from_str(r#"{"kind":"detached","oid":"ab"}"#).unwrap();
+        assert_eq!(
+            CheckoutTarget::from(t),
+            CheckoutTarget::Detached { oid: "ab".into() }
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_branch_plan_expires_when_the_branch_moves() {
+        let f = fixture().await;
+        f.t.branch("topic");
+        let plan = f.s.plan_delete_branch(&f.id, "topic".into()).await.unwrap();
+        f.t.git(&["checkout", "-q", "topic"]);
+        f.t.commit("b.txt", "b\n", "moves topic");
+        f.t.git(&["checkout", "-q", "-"]);
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
+        assert!(f.t.try_git(&["rev-parse", "--verify", "topic"]).is_ok());
+        assert!(f.log.with("branch").is_empty());
+    }
+
+    #[tokio::test]
+    async fn stash_push_pop_and_shifted_stash_plans() {
+        let f = fixture().await;
+        f.write("a.txt", "changed\n");
+        let plan =
+            f.s.plan_stash_push(&f.id, Some("wip".into()), false)
+                .await
+                .unwrap();
+        f.run(&plan).await.unwrap();
+        assert_eq!(f.t.git(&["stash", "list"]).lines().count(), 1);
+        let c = f.last_change();
+        assert!(c.refs && c.worktree, "{c:?}");
+        let id = f.s.refs(&f.id).await.unwrap().stashes[0].target.clone();
+
+        let pop =
+            f.s.plan_stash_op(&f.id, StashOp::Pop, 0, id.clone())
+                .await
+                .unwrap();
+        f.run(&pop).await.unwrap();
+        assert!(f.t.git(&["stash", "list"]).is_empty());
+        assert_eq!(
+            std::fs::read_to_string(f.t.path().join("a.txt")).unwrap(),
+            "changed\n"
+        );
+
+        // Drop plan for (0, A); a terminal push shifts A to index 1.
+        f.t.git(&["stash", "push", "-q", "-m", "A"]);
+        let a = f.s.refs(&f.id).await.unwrap().stashes[0].target.clone();
+        let drop = f.s.plan_stash_op(&f.id, StashOp::Drop, 0, a).await.unwrap();
+        assert!(drop.risky.is_some());
+        f.write("a.txt", "other\n");
+        f.t.git(&["stash", "push", "-q", "-m", "B"]);
+        assert_eq!(kind(f.run(&drop).await), K::PlanExpired);
+        assert_eq!(f.t.git(&["stash", "list"]).lines().count(), 2);
+    }
+
+    #[tokio::test]
+    async fn merge_plan_runs_and_conflict_invalidates_refs_and_worktree() {
+        let f = fixture().await;
+        let base = f.head_branch();
+        f.t.git(&["checkout", "-q", "-b", "side"]);
+        f.t.commit("s.txt", "s\n", "side");
+        f.t.git(&["checkout", "-q", &base]);
+        f.t.commit("b.txt", "b\n", "base");
+        let plan =
+            f.s.plan_merge(&f.id, "refs/heads/side".into())
+                .await
+                .unwrap();
+        f.run(&plan).await.unwrap();
+        assert!(f.t.path().join("s.txt").exists());
+        let c = f.last_change();
+        assert!(c.refs && c.worktree, "{c:?}");
+
+        // A conflicting merge fails, yet git changed refs-visible state (MERGE_HEAD).
+        f.conflicting_branches();
+        let plan =
+            f.s.plan_merge(&f.id, "refs/heads/feat".into())
+                .await
+                .unwrap();
+        let graph = f.s.graph_page(&f.id, 0, 1).await.unwrap().graph_generation;
+        assert_eq!(kind(f.run(&plan).await), K::MergeConflict);
+        let c = f.last_change();
+        assert!(c.refs && c.worktree && !c.config, "{c:?}");
+        assert!(c.graph_generation > graph);
+        assert_eq!(
+            f.s.refs(&f.id).await.unwrap().operation,
+            ggit_core::repo::RepoOperation::Merging
+        );
+
+        // While merging, other plans are refused; abort is the way out.
+        assert_eq!(
+            kind(
+                f.s.plan_create_branch(&f.id, "x".into(), f.head(), false)
+                    .await
+            ),
+            K::OperationInProgress
+        );
+        let abort = f.s.plan_merge_abort(&f.id).await.unwrap();
+        assert!(abort.risky.is_some());
+        f.run(&abort).await.unwrap();
+        assert!(f.t.git(&["status", "--porcelain"]).is_empty());
+        assert_eq!(kind(f.s.plan_merge_abort(&f.id).await), K::NotMerging);
+    }
+
+    #[tokio::test]
+    async fn merge_abort_plan_expires_once_the_merge_is_gone() {
+        let f = fixture().await;
+        f.conflicting_branches();
+        assert!(f.t.try_git(&["merge", "feat"]).is_err());
+        let abort = f.s.plan_merge_abort(&f.id).await.unwrap();
+        f.t.git(&["merge", "--abort"]);
+        assert_eq!(kind(f.run(&abort).await), K::PlanExpired);
+        assert!(f.log.with("merge").is_empty());
+    }
+
+    #[tokio::test]
+    async fn merge_plan_expires_when_the_source_moves() {
+        let f = fixture().await;
+        f.t.branch("side");
+        let plan =
+            f.s.plan_merge(&f.id, "refs/heads/side".into())
+                .await
+                .unwrap();
+        f.t.git(&["checkout", "-q", "side"]);
+        f.t.commit("s.txt", "s\n", "moves side");
+        f.t.git(&["checkout", "-q", "-"]);
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
+    }
+
+    #[tokio::test]
+    async fn check_ref_name_reports_validity_and_existence() {
+        let f = fixture().await;
+        f.t.branch("topic");
+        f.t.tag("v1", false);
+        let check = |k, n: &str| f.s.check_ref_name(&f.id, k, n.into());
+        let r = check(RefNameKind::Branch, "topic").await.unwrap();
+        assert_eq!((r.ok, r.exists, r.reason), (true, true, None));
+        let r = check(RefNameKind::Branch, "fresh").await.unwrap();
+        assert_eq!((r.ok, r.exists), (true, false));
+        let r = check(RefNameKind::Tag, "v1").await.unwrap();
+        assert_eq!((r.ok, r.exists), (true, true));
+        // A tag is not a branch.
+        assert!(!check(RefNameKind::Branch, "v1").await.unwrap().exists);
+        let r = check(RefNameKind::Branch, "-x").await.unwrap();
+        assert_eq!((r.ok, r.exists), (false, false));
+        assert_eq!(r.reason.as_deref(), Some("leadingDash"));
+        assert_eq!(
+            check(RefNameKind::Tag, "a b")
+                .await
+                .unwrap()
+                .reason
+                .as_deref(),
+            Some("invalidCharacter")
+        );
+        // A read: no write lock, no event.
+        let before = f.rec.changed().len();
+        check(RefNameKind::Branch, "topic").await.unwrap();
+        assert_eq!(f.rec.changed().len(), before);
+    }
+
+    #[test]
+    fn invalidation_scopes_per_kind_and_outcome() {
+        let scope = |refs, worktree| InvalidateScope {
+            refs,
+            worktree,
+            config: false,
+        };
+        for k in [OpKind::Branch, OpKind::Tag] {
+            assert_eq!(invalidation_for(k, Ok(())), scope(true, false));
+        }
+        for k in [
+            OpKind::Checkout,
+            OpKind::Merge,
+            OpKind::Stash,
+            OpKind::Commit,
+        ] {
+            assert_eq!(invalidation_for(k, Ok(())), scope(true, true));
+        }
+        for k in [OpKind::Paths, OpKind::Apply] {
+            assert_eq!(invalidation_for(k, Ok(())), scope(false, true));
+        }
+        for k in [OpKind::Checkout, OpKind::Branch, OpKind::Stash] {
+            assert_eq!(invalidation_for(k, Err(K::PatchFailed)), scope(false, true));
+        }
+        for e in [K::MergeConflict, K::StashConflict] {
+            assert_eq!(invalidation_for(OpKind::Merge, Err(e)), scope(true, true));
+        }
     }
 }

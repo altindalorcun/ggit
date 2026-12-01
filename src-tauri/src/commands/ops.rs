@@ -2,7 +2,9 @@
 //! [`crate::session::Sessions`] (see `crate::ops`). The UI never sends git arguments;
 //! it previews a backend-built plan and runs it by id.
 
-use crate::ops::{ExecResult, HunkOp, OpPlanView, PathOp};
+use crate::ops::{
+    CheckoutTargetDto, ExecResult, HunkOp, OpPlanView, PathOp, RefNameCheck, RefNameKind, StashOp,
+};
 use crate::session::AppError;
 use crate::state::AppState;
 use ggit_core::diff::{DiffSide, FileDiff};
@@ -121,6 +123,151 @@ pub async fn plan_commit(
     amend: bool,
 ) -> Result<OpPlanView, AppError> {
     state.sessions.plan_commit(&id, message, amend).await
+}
+
+#[tauri::command]
+pub async fn plan_create_branch(
+    state: State<'_, AppState>,
+    id: RepoId,
+    name: String,
+    start: String,
+    checkout: bool,
+) -> Result<OpPlanView, AppError> {
+    state
+        .sessions
+        .plan_create_branch(&id, name, start, checkout)
+        .await
+}
+
+#[tauri::command]
+pub async fn plan_checkout(
+    state: State<'_, AppState>,
+    id: RepoId,
+    target: CheckoutTargetDto,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_checkout(&id, target).await
+}
+
+#[tauri::command]
+pub async fn plan_rename_branch(
+    state: State<'_, AppState>,
+    id: RepoId,
+    old: String,
+    new: String,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_rename_branch(&id, old, new).await
+}
+
+#[tauri::command]
+pub async fn plan_delete_branch(
+    state: State<'_, AppState>,
+    id: RepoId,
+    name: String,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_delete_branch(&id, name).await
+}
+
+#[tauri::command]
+pub async fn plan_create_tag(
+    state: State<'_, AppState>,
+    id: RepoId,
+    name: String,
+    target: String,
+    message: Option<String>,
+) -> Result<OpPlanView, AppError> {
+    state
+        .sessions
+        .plan_create_tag(&id, name, target, message)
+        .await
+}
+
+#[tauri::command]
+pub async fn plan_delete_tag(
+    state: State<'_, AppState>,
+    id: RepoId,
+    name: String,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_delete_tag(&id, name).await
+}
+
+#[tauri::command]
+pub async fn plan_stash_push(
+    state: State<'_, AppState>,
+    id: RepoId,
+    message: Option<String>,
+    include_untracked: bool,
+) -> Result<OpPlanView, AppError> {
+    state
+        .sessions
+        .plan_stash_push(&id, message, include_untracked)
+        .await
+}
+
+#[tauri::command]
+pub async fn plan_stash_apply(
+    state: State<'_, AppState>,
+    id: RepoId,
+    index: u32,
+    expected_id: String,
+) -> Result<OpPlanView, AppError> {
+    state
+        .sessions
+        .plan_stash_op(&id, StashOp::Apply, index, expected_id)
+        .await
+}
+
+#[tauri::command]
+pub async fn plan_stash_pop(
+    state: State<'_, AppState>,
+    id: RepoId,
+    index: u32,
+    expected_id: String,
+) -> Result<OpPlanView, AppError> {
+    state
+        .sessions
+        .plan_stash_op(&id, StashOp::Pop, index, expected_id)
+        .await
+}
+
+#[tauri::command]
+pub async fn plan_stash_drop(
+    state: State<'_, AppState>,
+    id: RepoId,
+    index: u32,
+    expected_id: String,
+) -> Result<OpPlanView, AppError> {
+    state
+        .sessions
+        .plan_stash_op(&id, StashOp::Drop, index, expected_id)
+        .await
+}
+
+#[tauri::command]
+pub async fn plan_merge(
+    state: State<'_, AppState>,
+    id: RepoId,
+    source: String,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_merge(&id, source).await
+}
+
+#[tauri::command]
+pub async fn plan_merge_abort(
+    state: State<'_, AppState>,
+    id: RepoId,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_merge_abort(&id).await
+}
+
+/// Validity and existence of a branch or tag name; a cheap read.
+#[tauri::command]
+pub async fn check_ref_name(
+    state: State<'_, AppState>,
+    id: RepoId,
+    kind: RefNameKind,
+    name: String,
+) -> Result<RefNameCheck, AppError> {
+    state.sessions.check_ref_name(&id, kind, name).await
 }
 
 /// The only way to execute a write: runs a plan the backend issued, once.

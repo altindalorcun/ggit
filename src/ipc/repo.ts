@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import type { CheckoutTargetDto } from "./bindings/CheckoutTargetDto";
 import type { CommitDetail } from "./bindings/CommitDetail";
 import type { CommitRow } from "./bindings/CommitRow";
 import type { DiffSide } from "./bindings/DiffSide";
@@ -7,6 +8,7 @@ import type { ExecResult } from "./bindings/ExecResult";
 import type { FileDiff } from "./bindings/FileDiff";
 import type { GraphPage } from "./bindings/GraphPage";
 import type { OpPlanView } from "./bindings/OpPlanView";
+import type { RefNameCheck } from "./bindings/RefNameCheck";
 import type { RefsSnapshot } from "./bindings/RefsSnapshot";
 import type { RepoChanged } from "./bindings/RepoChanged";
 import type { RepoSummary } from "./bindings/RepoSummary";
@@ -115,10 +117,99 @@ export function planCommit(id: string, message: string, amend: boolean): Promise
 }
 
 /**
+ * Plans `git branch <name> <start>` (`git switch -c` with `checkout`). `start` is a commit id
+ * or a full ref name. Fails with `operationInProgress` while a merge or similar is unfinished.
+ */
+export function planCreateBranch(
+  id: string,
+  name: string,
+  start: string,
+  checkout: boolean,
+): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_create_branch", { id, name, start, checkout });
+}
+
+/** Switches HEAD to a local branch, a remote branch or a commit. Risky when commits become unreachable. */
+export function planCheckout(id: string, target: CheckoutTargetDto): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_checkout", { id, target });
+}
+
+export function planRenameBranch(id: string, old: string, newName: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_rename_branch", { id, old, new: newName });
+}
+
+/** Risky: the plan's `risky` says which commits only the branch holds. */
+export function planDeleteBranch(id: string, name: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_delete_branch", { id, name });
+}
+
+/** Lightweight tag, or annotated with a non-blank `message`. `target` is a commit id or a full ref name. */
+export function planCreateTag(
+  id: string,
+  name: string,
+  target: string,
+  message: string | null,
+): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_create_tag", { id, name, target, message });
+}
+
+export function planDeleteTag(id: string, name: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_delete_tag", { id, name });
+}
+
+export function planStashPush(
+  id: string,
+  message: string | null,
+  includeUntracked: boolean,
+): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_stash_push", { id, message, includeUntracked });
+}
+
+/*
+ * Stash plans name the stash by `index` and its commit id (`StashEntry.target`); if the
+ * list shifted since the preview, `runPlan` fails with `planExpired` and touches nothing.
+ */
+
+export function planStashApply(id: string, index: number, expectedId: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_stash_apply", { id, index, expectedId });
+}
+
+export function planStashPop(id: string, index: number, expectedId: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_stash_pop", { id, index, expectedId });
+}
+
+/** Risky: the stash is lost. */
+export function planStashDrop(id: string, index: number, expectedId: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_stash_drop", { id, index, expectedId });
+}
+
+/** Merges the branch `source` (a full ref name under `refs/heads/` or `refs/remotes/`) into HEAD. */
+export function planMerge(id: string, source: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_merge", { id, source });
+}
+
+/** Risky: `git merge --abort`. `notMerging` when no merge is in progress. */
+export function planMergeAbort(id: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_merge_abort", { id });
+}
+
+/**
+ * Validates a branch or tag name and reports whether one exists. A cheap read: the UI calls
+ * it (debounced) on every keystroke. `reason` is a stable code such as `leadingDash`.
+ */
+export function checkRefName(
+  id: string,
+  kind: "branch" | "tag",
+  name: string,
+): Promise<RefNameCheck> {
+  return invoke<RefNameCheck>("check_ref_name", { id, kind, name });
+}
+
+/**
  * Runs a plan from a `plan*` call, once. `repo-changed` follows only when git actually
  * ran, whether it succeeded or failed (e.g. `nothingToCommit`, `patchFailed`). Refusals
  * before git runs emit nothing: `planExpired` (unknown, used, older than five minutes,
- * its files changed since the preview, or HEAD moved under an amend), `gitUnavailable`, `hunkUnavailable` (the
+ * its files changed since the preview, HEAD or a ref the plan names moved, a stash shifted, or the merge ended), `gitUnavailable`, `hunkUnavailable` (the
  * file changed since the hunk was shown), `notARepository` (the repository is gone)
  * and `notOpen`.
  */
