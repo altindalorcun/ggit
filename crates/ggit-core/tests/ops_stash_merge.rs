@@ -358,23 +358,39 @@ async fn merge_uses_the_full_name_when_a_branch_is_named_like_a_full_ref() {
     );
 }
 
-#[test]
-fn merge_uses_the_full_name_for_pseudo_ref_lookalikes() {
+async fn second_parent(t: &TestRepo) -> String {
+    let parents = t.git(&["rev-list", "--parents", "-n1", "HEAD"]);
+    parents.split_whitespace().nth(2).unwrap().to_string()
+}
+
+#[tokio::test]
+async fn merge_uses_the_full_name_for_pseudo_ref_lookalikes() {
     let t = diverged_repo();
+    let feat = t.git(&["rev-parse", "feat"]).trim().to_string();
     t.git(&["branch", "head", "feat"]);
     let repo = open(t.path()).unwrap();
     let plan = plan_merge(&repo, "refs/heads/head").unwrap();
     assert_eq!(args(&plan)[0].last(), Some(&"refs/heads/head"));
+    run(&t, &plan).await.unwrap();
+    assert_eq!(second_parent(&t).await, feat);
 }
 
-#[test]
-fn merge_uses_the_full_name_when_a_local_branch_shadows_a_remote_one() {
+#[tokio::test]
+async fn merge_uses_the_full_name_when_a_local_branch_shadows_a_remote_one() {
     let t = diverged_repo();
-    t.git(&["update-ref", "refs/remotes/origin/feat", "refs/heads/feat"]);
-    t.git(&["branch", "origin/feat", "main"]);
+    // The local branch `origin/feat` is `feat`; the remote-tracking one is another commit.
+    t.git(&["branch", "origin/feat", "feat"]);
+    t.git(&["branch", "tmp", "feat~1"]);
+    t.checkout("tmp");
+    let remote_tip = t.commit("r.txt", "r", "on remote");
+    t.checkout("main");
+    t.git(&["branch", "-D", "tmp"]);
+    t.git(&["update-ref", "refs/remotes/origin/feat", &remote_tip]);
     let repo = open(t.path()).unwrap();
     let plan = plan_merge(&repo, "refs/remotes/origin/feat").unwrap();
     assert_eq!(args(&plan)[0].last(), Some(&"refs/remotes/origin/feat"));
+    run(&t, &plan).await.unwrap();
+    assert_eq!(second_parent(&t).await, remote_tip);
 }
 
 #[tokio::test]

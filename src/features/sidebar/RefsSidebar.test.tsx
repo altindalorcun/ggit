@@ -25,8 +25,22 @@ const sha = (n: number) => `c${n}x`.padEnd(40, "0");
 const REFS: RefsSnapshot = {
   head: { kind: "branch", name: "main", target: sha(0) },
   local: [
-    { name: "main", target: sha(0), upstream: "origin/main", isHead: true, ahead: null, behind: null },
-    { name: "feature/sidebar", target: sha(60_000), upstream: null, isHead: false, ahead: null, behind: null },
+    {
+      name: "main",
+      target: sha(0),
+      upstream: "origin/main",
+      isHead: true,
+      ahead: null,
+      behind: null,
+    },
+    {
+      name: "feature/sidebar",
+      target: sha(60_000),
+      upstream: null,
+      isHead: false,
+      ahead: null,
+      behind: null,
+    },
   ],
   remotes: [
     {
