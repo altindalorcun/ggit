@@ -154,9 +154,16 @@ enum Fingerprint {
         path: String,
         index: usize,
     },
-    /// Each ref (a full name or `"HEAD"`) must still name the expected object id
-    /// (`None`: absent or unborn).
-    Refs(Vec<(String, Option<String>)>),
+    /// Every ref (a full name or `"HEAD"`) must still name the expected object id
+    /// (`None`: absent or unborn), HEAD must still be on the same branch (or detached),
+    /// and rebuilding `action` must give the same commands and risk: git resolves
+    /// names at run time, so a new tag or a changed unique-commit count alters the plan
+    /// even when every pinned id is unchanged.
+    Refs {
+        pins: Vec<(String, Option<String>)>,
+        head: String,
+        action: RefsAction,
+    },
     /// The stash at `index` must still be `id`: another push shifts every index.
     Stash {
         index: u32,
@@ -164,6 +171,57 @@ enum Fingerprint {
     },
     /// A merge must still be in progress.
     Merging,
+}
+
+/// The parameters of an Action whose plan depends on refs; [`build_refs_plan`] builds it.
+#[derive(Clone, Debug)]
+enum RefsAction {
+    CreateBranch {
+        name: String,
+        start: String,
+        checkout: bool,
+    },
+    Checkout(CheckoutTarget),
+    RenameBranch {
+        old: String,
+        new: String,
+    },
+    DeleteBranch(String),
+    CreateTag {
+        name: String,
+        target: String,
+        message: Option<String>,
+    },
+    DeleteTag(String),
+    StashPush {
+        message: Option<String>,
+        include_untracked: bool,
+    },
+    Merge(String),
+}
+
+fn build_refs_plan(repo: &Repo, action: &RefsAction) -> Result<OpPlan, RepoError> {
+    match action {
+        RefsAction::CreateBranch {
+            name,
+            start,
+            checkout,
+        } => ops::plan_create_branch(repo, name, start, *checkout),
+        RefsAction::Checkout(t) => ops::plan_checkout(repo, t.clone()),
+        RefsAction::RenameBranch { old, new } => ops::plan_rename_branch(repo, old, new),
+        RefsAction::DeleteBranch(name) => ops::plan_delete_branch(repo, name),
+        RefsAction::CreateTag {
+            name,
+            target,
+            message,
+        } => ops::plan_create_tag(repo, name, target, message.as_deref()),
+        RefsAction::DeleteTag(name) => ops::plan_delete_tag(repo, name),
+        RefsAction::StashPush {
+            message,
+            include_untracked,
+        } => ops::plan_stash_push(repo, message.as_deref(), *include_untracked),
+        RefsAction::Merge(source) => ops::plan_merge(repo, source),
+    }
 }
 
 /// Which stash operation to plan.
@@ -406,13 +464,29 @@ fn ref_value(repo: &Repo, name: &str) -> Result<Option<String>, RepoError> {
     Ok(found.and_then(|r| r.target().try_id().map(|id| id.to_string())))
 }
 
-/// A [`Fingerprint::Refs`] of what `names` name right now.
-fn refs_fingerprint(repo: &Repo, names: &[&str]) -> Result<Fingerprint, RepoError> {
-    let refs = names
+/// HEAD's branch (full ref name) or `"detached"`.
+fn head_symbolic(repo: &Repo) -> Result<String, RepoError> {
+    let name = repo
+        .gix()
+        .head_name()
+        .map_err(|e| RepoError::Git(e.to_string()))?;
+    Ok(name.map_or_else(|| "detached".to_string(), |n| n.as_bstr().to_string()))
+}
+
+/// Pins what `names` name and where HEAD points right now, then builds the plan: taking
+/// the pins first means anything that changes in between fails `verify`.
+fn refs_plan(
+    repo: &Repo,
+    names: &[&str],
+    action: RefsAction,
+) -> Result<(OpPlan, Fingerprint), RepoError> {
+    let pins = names
         .iter()
         .map(|n| Ok((n.to_string(), ref_value(repo, n)?)))
         .collect::<Result<_, RepoError>>()?;
-    Ok(Fingerprint::Refs(refs))
+    let head = head_symbolic(repo)?;
+    let plan = build_refs_plan(repo, &action)?;
+    Ok((plan, Fingerprint::Refs { pins, head, action }))
 }
 
 /// `start` or `target` as the ref it names, or nothing for an (immutable) object id.
@@ -531,15 +605,21 @@ fn verify(repo: &Repo, fingerprint: &Fingerprint, stored: &OpPlan) -> Result<(),
             Ok(_) => Err(file_changed(path, "the hunk is different now").into()),
             Err(e) => Err(file_changed(path, &e.to_string()).into()),
         },
-        Fingerprint::Refs(expected) => {
-            for (name, id) in expected {
+        Fingerprint::Refs { pins, head, action } => {
+            if head_symbolic(repo).ok().as_ref() != Some(head) {
+                return Err(head_moved());
+            }
+            for (name, id) in pins {
                 match ref_value(repo, name) {
                     Ok(now) if now == *id => {}
                     _ if name == "HEAD" => return Err(head_moved()),
                     _ => return Err(refs_moved(name)),
                 }
             }
-            Ok(())
+            match build_refs_plan(repo, action) {
+                Ok(r) if r.invocations == stored.invocations && r.risky == stored.risky => Ok(()),
+                _ => Err(plan_changed()),
+            }
         }
         Fingerprint::Stash { index, id } => match repo.refs() {
             Ok(r)
@@ -771,10 +851,14 @@ impl Sessions {
         checkout: bool,
     ) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
-            let plan = ops::plan_create_branch(repo, &name, &start, checkout)?;
             let mut names = vec!["HEAD"];
             names.extend(ref_of(&start));
-            Ok((plan, refs_fingerprint(repo, &names)?))
+            let action = RefsAction::CreateBranch {
+                name: name.clone(),
+                start: start.clone(),
+                checkout,
+            };
+            refs_plan(repo, &names, action)
         })
         .await
     }
@@ -792,10 +876,9 @@ impl Sessions {
                 }
                 CheckoutTargetDto::Detached { .. } => None,
             };
-            let plan = ops::plan_checkout(repo, target.into())?;
             let mut names = vec!["HEAD"];
             names.extend(named.as_deref());
-            Ok((plan, refs_fingerprint(repo, &names)?))
+            refs_plan(repo, &names, RefsAction::Checkout(target.into()))
         })
         .await
     }
@@ -807,18 +890,16 @@ impl Sessions {
         new: String,
     ) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
-            let plan = ops::plan_rename_branch(repo, &old, &new)?;
             let full = format!("refs/heads/{old}");
-            Ok((plan, refs_fingerprint(repo, &[&full])?))
+            refs_plan(repo, &[&full], RefsAction::RenameBranch { old, new })
         })
         .await
     }
 
     pub async fn plan_delete_branch(&self, id: &str, name: String) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
-            let plan = ops::plan_delete_branch(repo, &name)?;
             let full = format!("refs/heads/{name}");
-            Ok((plan, refs_fingerprint(repo, &[&full])?))
+            refs_plan(repo, &[&full], RefsAction::DeleteBranch(name))
         })
         .await
     }
@@ -832,18 +913,25 @@ impl Sessions {
         message: Option<String>,
     ) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
-            let plan = ops::plan_create_tag(repo, &name, &target, message.as_deref())?;
-            let names: Vec<&str> = ref_of(&target).into_iter().collect();
-            Ok((plan, refs_fingerprint(repo, &names)?))
+            let names: Vec<String> = ref_of(&target).into_iter().map(String::from).collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            refs_plan(
+                repo,
+                &names,
+                RefsAction::CreateTag {
+                    name,
+                    target,
+                    message,
+                },
+            )
         })
         .await
     }
 
     pub async fn plan_delete_tag(&self, id: &str, name: String) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
-            let plan = ops::plan_delete_tag(repo, &name)?;
             let full = format!("refs/tags/{name}");
-            Ok((plan, refs_fingerprint(repo, &[&full])?))
+            refs_plan(repo, &[&full], RefsAction::DeleteTag(name))
         })
         .await
     }
@@ -855,8 +943,11 @@ impl Sessions {
         include_untracked: bool,
     ) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
-            let plan = ops::plan_stash_push(repo, message.as_deref(), include_untracked)?;
-            Ok((plan, refs_fingerprint(repo, &["HEAD"])?))
+            let action = RefsAction::StashPush {
+                message,
+                include_untracked,
+            };
+            refs_plan(repo, &["HEAD"], action)
         })
         .await
     }
@@ -884,8 +975,8 @@ impl Sessions {
     /// Plans a merge of the branch `source` (a full ref name) into HEAD.
     pub async fn plan_merge(&self, id: &str, source: String) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
-            let plan = ops::plan_merge(repo, &source)?;
-            Ok((plan, refs_fingerprint(repo, &["HEAD", &source])?))
+            let names = ["HEAD", source.as_str()];
+            refs_plan(repo, &names, RefsAction::Merge(source.clone()))
         })
         .await
     }
@@ -2158,5 +2249,119 @@ mod tests {
         for e in [K::MergeConflict, K::StashConflict] {
             assert_eq!(invalidation_for(OpKind::Merge, Err(e)), scope(true, true));
         }
+    }
+
+    #[tokio::test]
+    async fn merge_plan_expires_when_a_tag_shadows_the_short_name() {
+        let f = fixture().await;
+        let base = f.head_branch();
+        f.t.git(&["checkout", "-q", "-b", "side"]);
+        f.t.commit("s.txt", "s\n", "side");
+        f.t.git(&["checkout", "-q", &base]);
+        f.t.commit("b.txt", "b\n", "base");
+        f.t.branch("elsewhere");
+        let plan =
+            f.s.plan_merge(&f.id, "refs/heads/side".into())
+                .await
+                .unwrap();
+        assert!(plan.commands[0].args.contains(&"side".to_string()));
+        // `side` now names a tag first; git would merge that instead.
+        f.t.git(&["tag", "side", "elsewhere"]);
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
+        assert!(f.log.with("merge").is_empty());
+        assert!(!f.t.path().join("s.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn merge_plan_expires_when_head_switches_branch_at_the_same_commit() {
+        let f = fixture().await;
+        let base = f.head_branch();
+        f.t.git(&["checkout", "-q", "-b", "side"]);
+        f.t.commit("s.txt", "s\n", "side");
+        f.t.git(&["checkout", "-q", &base]);
+        f.t.branch("other");
+        let plan =
+            f.s.plan_merge(&f.id, "refs/heads/side".into())
+                .await
+                .unwrap();
+        f.t.git(&["switch", "-q", "other"]);
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
+        assert!(f.log.with("merge").is_empty());
+    }
+
+    #[tokio::test]
+    async fn checkout_plan_expires_when_head_detaches_and_commits_become_unreachable() {
+        let f = fixture().await;
+        let base = f.head_branch();
+        f.t.branch("other");
+        let plan =
+            f.s.plan_checkout(
+                &f.id,
+                CheckoutTargetDto::Local {
+                    name: "other".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(plan.risky, None);
+        // Detach at the same commit, then add a commit only HEAD holds.
+        f.t.git(&["switch", "-q", "--detach"]);
+        f.t.commit("b.txt", "b\n", "unreferenced");
+        let _ = base;
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
+        assert_eq!(f.head_branch(), "HEAD");
+    }
+
+    #[tokio::test]
+    async fn checkout_plan_expires_when_only_the_detach_changes() {
+        let f = fixture().await;
+        f.t.branch("other");
+        let plan =
+            f.s.plan_checkout(
+                &f.id,
+                CheckoutTargetDto::Local {
+                    name: "other".into(),
+                },
+            )
+            .await
+            .unwrap();
+        f.t.git(&["switch", "-q", "--detach"]);
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
+    }
+
+    #[tokio::test]
+    async fn delete_branch_plan_expires_when_unique_commits_change() {
+        let f = fixture().await;
+        f.t.branch("topic");
+        let plan = f.s.plan_delete_branch(&f.id, "topic".into()).await.unwrap();
+        assert_eq!(
+            plan.risky,
+            Some(RiskyConsequence::DeleteBranch {
+                name: "topic".into(),
+                unique_commits: 0
+            })
+        );
+        f.t.git(&["checkout", "-q", "topic"]);
+        f.t.commit("t.txt", "t\n", "only on topic");
+        f.t.git(&["checkout", "-q", "-"]);
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
+        assert!(f.t.try_git(&["rev-parse", "--verify", "topic"]).is_ok());
+    }
+
+    #[tokio::test]
+    async fn conflicting_stash_pop_invalidates_refs_and_worktree() {
+        let f = fixture().await;
+        f.write("a.txt", "stashed\n");
+        f.t.git(&["stash", "push", "-q", "-m", "s"]);
+        f.t.commit("a.txt", "committed\n", "diverge");
+        let st = f.s.refs(&f.id).await.unwrap().stashes[0].target.clone();
+        let plan = f.s.plan_stash_op(&f.id, StashOp::Pop, 0, st).await.unwrap();
+        let graph = f.s.graph_page(&f.id, 0, 1).await.unwrap().graph_generation;
+        assert_eq!(kind(f.run(&plan).await), K::StashConflict);
+        let c = f.last_change();
+        assert!(c.refs && c.worktree && !c.config, "{c:?}");
+        assert!(c.graph_generation > graph);
+        // A conflicted pop keeps the stash.
+        assert_eq!(f.t.git(&["stash", "list"]).lines().count(), 1);
     }
 }
