@@ -111,6 +111,17 @@ impl TestRepo {
         Self::run(self.command(args), args)
     }
 
+    /// Runs git and returns `Ok(stdout)` or `Err(stderr)` (for commands expected to fail,
+    /// such as a conflicting merge).
+    pub fn try_git(&self, args: &[&str]) -> Result<String, String> {
+        let out = self.command(args).output().expect("spawn git");
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    }
+
     /// Like [`TestRepo::git`], but with author and committer dates fixed at
     /// `BASE_TIME + offset_secs` (used to create equal commit dates).
     pub fn git_at(&self, offset_secs: i64, args: &[&str]) -> String {

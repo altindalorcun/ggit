@@ -35,6 +35,26 @@ pub enum ErrorKind {
     NothingToCommit,
     /// `git apply` rejected a hunk patch (the file changed since the plan was built).
     PatchFailed,
+    /// A branch or tag name failed validation; the message carries the stable reason code.
+    InvalidRefName,
+    /// Creating a branch or tag whose name is already taken.
+    RefExists,
+    /// A branch, tag, remote or start point does not exist.
+    RefNotFound,
+    /// A checkout would overwrite local changes.
+    CheckoutConflict,
+    /// The branch is checked out in this or another worktree.
+    BranchCheckedOut,
+    /// A merge stopped on conflicts.
+    MergeConflict,
+    /// `git stash` found no local changes to save.
+    NothingToStash,
+    /// Applying or popping a stash conflicted or would overwrite local changes.
+    StashConflict,
+    /// Another operation (merge, rebase, cherry-pick, ...) is already in progress.
+    OperationInProgress,
+    /// A merge abort or continue was requested but no merge is in progress.
+    NotMerging,
     // GitError
     /// The git executable is missing (not on PATH).
     GitNotFound,

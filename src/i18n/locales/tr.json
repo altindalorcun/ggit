@@ -239,7 +239,28 @@
       "internal": "ggit'in içinde bir şeyler ters gitti.",
       "planExpired": "Bu işlem güncelliğini yitirdi. Lütfen tekrar deneyin.",
       "gitUnavailable": "Git henüz hazır değil. Lütfen birazdan tekrar deneyin.",
+      "invalidRefName": "Bu isim bir branch ya da tag için kullanılamaz.",
+      "refExists": "Bu isimde bir branch ya da tag zaten var.",
+      "refNotFound": "Bu branch, tag ya da commit artık yok.",
+      "checkoutConflict": "Yerel değişiklikleriniz üzerine yazılacak. Önce commit'leyin, stash'leyin ya da atın.",
+      "branchCheckedOut": "Bu branch başka bir worktree'de checkout edilmiş.",
+      "mergeConflict": "Merge çakışmalar yüzünden durdu. Devam etmek için çakışmaları çözün.",
+      "nothingToStash": "Stash'lenecek yerel değişiklik yok.",
+      "stashConflict": "Stash, çakışmalar ya da yerel değişiklikler yüzünden temiz uygulanamadı.",
+      "operationInProgress": "Başka bir işlem hâlâ sürüyor. Önce onu bitirin ya da iptal edin.",
+      "notMerging": "Devam eden bir merge yok.",
       "unknown": "Bir şeyler ters gitti."
+    }
+  },
+  "refName": {
+    "reasons": {
+      "empty": "İsim boş olamaz.",
+      "leadingDash": "İsim tire ile başlayamaz.",
+      "reserved": "Bu isim ayrılmış.",
+      "invalidSequence": "İsim, Git'in izin vermediği bir dizi içeriyor: \"..\", \"@{\" ya da noktayla başlayan bir bölüm gibi.",
+      "invalidCharacter": "İsim boşluk, kontrol karakteri ya da ~ ^ : ? * [ \\ karakterlerinden birini içeriyor.",
+      "trailingSlashOrDot": "İsim eğik çizgi ya da nokta ile bitemez.",
+      "lockSuffix": "İsim \".lock\" ile bitemez."
     }
   },
   "git": {

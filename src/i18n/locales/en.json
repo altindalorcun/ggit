@@ -239,7 +239,28 @@
       "internal": "Something went wrong inside ggit.",
       "planExpired": "This action is out of date. Please try again.",
       "gitUnavailable": "Git isn't ready yet. Please try again in a moment.",
+      "invalidRefName": "This name can't be used for a branch or tag.",
+      "refExists": "A branch or tag with this name already exists.",
+      "refNotFound": "That branch, tag or commit no longer exists.",
+      "checkoutConflict": "Your local changes would be overwritten. Commit, stash or discard them first.",
+      "branchCheckedOut": "This branch is checked out in another worktree.",
+      "mergeConflict": "The merge stopped because of conflicts. Resolve them to continue.",
+      "nothingToStash": "There are no local changes to stash.",
+      "stashConflict": "The stash couldn't be applied cleanly because of conflicts or local changes.",
+      "operationInProgress": "Another operation is still in progress. Finish or abort it first.",
+      "notMerging": "No merge is in progress.",
       "unknown": "Something went wrong."
+    }
+  },
+  "refName": {
+    "reasons": {
+      "empty": "The name can't be empty.",
+      "leadingDash": "The name can't start with a dash.",
+      "reserved": "This name is reserved.",
+      "invalidSequence": "The name contains a sequence Git doesn't allow, such as \"..\", \"@{\" or a segment starting with a dot.",
+      "invalidCharacter": "The name contains a space, control character or one of ~ ^ : ? * [ \\.",
+      "trailingSlashOrDot": "The name can't end with a slash or a dot.",
+      "lockSuffix": "The name can't end with \".lock\"."
     }
   },
   "git": {

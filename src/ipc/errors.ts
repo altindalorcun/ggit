@@ -35,6 +35,16 @@ const ERROR_KINDS: Record<ErrorKind, true> = {
   internal: true,
   planExpired: true,
   gitUnavailable: true,
+  invalidRefName: true,
+  refExists: true,
+  refNotFound: true,
+  checkoutConflict: true,
+  branchCheckedOut: true,
+  mergeConflict: true,
+  nothingToStash: true,
+  stashConflict: true,
+  operationInProgress: true,
+  notMerging: true,
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {

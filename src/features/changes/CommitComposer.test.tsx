@@ -41,7 +41,8 @@ const refs = (head: HeadState): RefsSnapshot => ({
   local: [],
   remotes: [],
   tags: [],
-  stashes: [],
+  stashes: [],  operation: "none",
+  conflictedCount: 0,
 });
 
 const status = (dirty: boolean): WorkingStatus => ({

@@ -4,4 +4,16 @@ export type LocalBranch = { name: string, target: string,
 /**
  * Short name of the upstream remote-tracking branch, e.g. `origin/main`.
  */
-upstream: string | null, isHead: boolean, };
+upstream: string | null, isHead: boolean, 
+/**
+ * Commits on this branch not on its upstream, capped at 10,000 (a capped value
+ * means "at least 10,000"). `None` when there is no upstream, the upstream ref is
+ * missing, or the repository has more than 200 local branches with upstreams and
+ * this is not HEAD's branch (counting every branch on every refs read would be too
+ * slow).
+ */
+ahead: number | null, 
+/**
+ * Commits on the upstream not on this branch; same cap and `None` rules as `ahead`.
+ */
+behind: number | null, };

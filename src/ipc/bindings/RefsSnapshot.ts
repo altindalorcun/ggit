@@ -2,6 +2,7 @@
 import type { HeadState } from "./HeadState";
 import type { LocalBranch } from "./LocalBranch";
 import type { RemoteGroup } from "./RemoteGroup";
+import type { RepoOperation } from "./RepoOperation";
 import type { StashEntry } from "./StashEntry";
 import type { TagRef } from "./TagRef";
 
@@ -9,4 +10,12 @@ export type RefsSnapshot = {
 /**
  * HEAD as of this snapshot, so the UI never derives it from a stale summary.
  */
-head: HeadState, local: Array<LocalBranch>, remotes: Array<RemoteGroup>, tags: Array<TagRef>, stashes: Array<StashEntry>, };
+head: HeadState, local: Array<LocalBranch>, remotes: Array<RemoteGroup>, tags: Array<TagRef>, stashes: Array<StashEntry>, 
+/**
+ * The operation (merge, rebase, ...) in progress, from the git dir's state files.
+ */
+operation: RepoOperation, 
+/**
+ * Distinct paths with unmerged index stages.
+ */
+conflictedCount: number, };

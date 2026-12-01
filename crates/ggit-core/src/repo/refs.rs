@@ -1,9 +1,10 @@
 //! Snapshot of a repository's references, read with gitoxide.
 
 use super::{head_state, HeadState, RepoError};
+use crate::refs::count_exclusive;
 use gix::bstr::ByteSlice;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use ts_rs::TS;
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
@@ -16,6 +17,24 @@ pub struct RefsSnapshot {
     pub remotes: Vec<RemoteGroup>,
     pub tags: Vec<TagRef>,
     pub stashes: Vec<StashEntry>,
+    /// The operation (merge, rebase, ...) in progress, from the git dir's state files.
+    pub operation: RepoOperation,
+    /// Distinct paths with unmerged index stages.
+    pub conflicted_count: u32,
+}
+
+/// What the repository is in the middle of. `git am` has no counterpart and reads as
+/// `none`.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum RepoOperation {
+    None,
+    Merging,
+    Rebasing,
+    CherryPicking,
+    Reverting,
+    Bisecting,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
@@ -27,7 +46,18 @@ pub struct LocalBranch {
     /// Short name of the upstream remote-tracking branch, e.g. `origin/main`.
     pub upstream: Option<String>,
     pub is_head: bool,
+    /// Commits on this branch not on its upstream, capped at 10,000 (a capped value
+    /// means "at least 10,000"). `None` when there is no upstream, the upstream ref is
+    /// missing, or the repository has more than 200 local branches with upstreams and
+    /// this is not HEAD's branch (counting every branch on every refs read would be too
+    /// slow).
+    pub ahead: Option<u32>,
+    /// Commits on the upstream not on this branch; same cap and `None` rules as `ahead`.
+    pub behind: Option<u32>,
 }
+
+/// Above this many local branches with upstreams, ahead/behind is computed only for HEAD's branch.
+const AHEAD_BEHIND_BRANCH_LIMIT: usize = 200;
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
@@ -80,30 +110,62 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
     let platform = repo.references().map_err(git_err)?;
 
     let mut local = Vec::new();
+    let mut upstream_ids = Vec::new();
     for r in platform.local_branches().map_err(git_err)? {
         let Ok(mut r) = r else { continue };
         let full = r.name().as_bstr().to_string();
         let name = r.name().shorten().to_string();
         let Ok(target) = r.peel_to_id() else { continue };
-        let target = target.to_string();
-        let upstream = repo
+        let tracking = repo
             .branch_remote_tracking_ref_name(r.name(), gix::remote::Direction::Fetch)
-            .and_then(Result::ok)
-            .map(|n| n.shorten().to_string());
+            .and_then(Result::ok);
+        let upstream = tracking.as_ref().map(|n| n.shorten().to_string());
+        let upstream_id = tracking
+            .and_then(|n| repo.try_find_reference(n.as_ref()).ok().flatten())
+            .and_then(|mut u| u.peel_to_id().ok())
+            .map(gix::Id::detach);
+        upstream_ids.push((target.detach(), upstream_id));
         local.push(LocalBranch {
             name,
-            target,
+            target: target.to_string(),
             upstream,
             is_head: head_name.as_deref() == Some(full.as_str()),
+            ahead: None,
+            behind: None,
         });
+    }
+    let limited =
+        upstream_ids.iter().filter(|(_, u)| u.is_some()).count() > AHEAD_BEHIND_BRANCH_LIMIT;
+    for (branch, (target, upstream_id)) in local.iter_mut().zip(upstream_ids) {
+        let Some(upstream_id) = upstream_id else {
+            continue;
+        };
+        if limited && !branch.is_head {
+            continue;
+        }
+        branch.ahead = Some(count_exclusive(repo, target, [upstream_id])?);
+        branch.behind = Some(count_exclusive(repo, upstream_id, [target])?);
     }
     local.sort_by(|a, b| a.name.cmp(&b.name));
 
+    // Longest configured remote name first, so `team/alpha` wins over `team`.
+    let mut remote_names: Vec<String> = repo
+        .remote_names()
+        .into_iter()
+        .map(|n| n.to_string())
+        .collect();
+    remote_names.sort_by_key(|n| std::cmp::Reverse(n.len()));
     let mut groups: BTreeMap<String, Vec<RemoteBranch>> = BTreeMap::new();
     for r in platform.remote_branches().map_err(git_err)? {
         let Ok(mut r) = r else { continue };
         let short = r.name().shorten().to_string();
-        let Some((remote, name)) = short.split_once('/') else {
+        let configured = remote_names.iter().find_map(|r| {
+            short
+                .strip_prefix(r.as_str())
+                .and_then(|rest| rest.strip_prefix('/'))
+                .map(|name| (r.as_str(), name))
+        });
+        let Some((remote, name)) = configured.or_else(|| short.split_once('/')) else {
             continue;
         };
         if name == "HEAD" {
@@ -152,7 +214,35 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
         remotes,
         tags,
         stashes: stashes(repo)?,
+        operation: operation(repo),
+        conflicted_count: conflicted_count(repo)?,
     })
+}
+
+fn operation(repo: &gix::Repository) -> RepoOperation {
+    use gix::state::InProgress as P;
+    match repo.state() {
+        None | Some(P::ApplyMailbox) => RepoOperation::None,
+        Some(P::Merge) => RepoOperation::Merging,
+        Some(P::Rebase | P::RebaseInteractive | P::ApplyMailboxRebase) => RepoOperation::Rebasing,
+        Some(P::CherryPick | P::CherryPickSequence) => RepoOperation::CherryPicking,
+        Some(P::Revert | P::RevertSequence) => RepoOperation::Reverting,
+        Some(P::Bisect) => RepoOperation::Bisecting,
+    }
+}
+
+fn conflicted_count(repo: &gix::Repository) -> Result<u32, RepoError> {
+    if repo.is_bare() {
+        return Ok(0);
+    }
+    let index = repo.index_or_empty().map_err(git_err)?;
+    let paths: HashSet<&gix::bstr::BStr> = index
+        .entries()
+        .iter()
+        .filter(|e| e.flags.stage() != gix::index::entry::Stage::Unconflicted)
+        .map(|e| e.path(&index))
+        .collect();
+    u32::try_from(paths.len()).map_err(git_err)
 }
 
 fn stashes(repo: &gix::Repository) -> Result<Vec<StashEntry>, RepoError> {

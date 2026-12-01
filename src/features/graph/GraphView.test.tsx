@@ -69,10 +69,11 @@ function mockRepo(total: number) {
         ? { kind: "branch", name: "main", target: row(0).commit.id }
         : { kind: "unborn", name: "main" },
     local:
-      total > 0 ? [{ name: "main", target: row(0).commit.id, upstream: null, isHead: true }] : [],
+      total > 0 ? [{ name: "main", target: row(0).commit.id, upstream: null, isHead: true, ahead: null, behind: null }] : [],
     remotes: [],
     tags: [],
-    stashes: [],
+    stashes: [],    operation: "none",
+    conflictedCount: 0,
   };
   vi.mocked(getRefs).mockResolvedValue(refs);
   vi.mocked(findCommitRow).mockImplementation(async (_id, commitId) => {
@@ -206,7 +207,8 @@ describe("GraphView", () => {
       local: [],
       remotes: [],
       tags: [],
-      stashes: [],
+      stashes: [],      operation: "none",
+      conflictedCount: 0,
     });
     renderView(<GraphView tab={tab("/r/head")} />);
     await screen.findByText("Commit 0");
@@ -330,7 +332,8 @@ describe("GraphView", () => {
       local: [],
       remotes: [],
       tags: [],
-      stashes: [],
+      stashes: [],      operation: "none",
+      conflictedCount: 0,
     });
     renderView(<GraphView tab={tab("/r/a")} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("disk on fire");
@@ -624,10 +627,11 @@ describe("GraphView", () => {
       mockRepo(total);
       vi.mocked(getRefs).mockResolvedValue({
         head: { kind: "branch", name: "topic", target: row(headRow).commit.id },
-        local: [{ name: "topic", target: row(headRow).commit.id, upstream: null, isHead: true }],
+        local: [{ name: "topic", target: row(headRow).commit.id, upstream: null, isHead: true, ahead: null, behind: null }],
         remotes: [],
         tags: [],
-        stashes: [],
+        stashes: [],        operation: "none",
+        conflictedCount: 0,
       });
     }
 

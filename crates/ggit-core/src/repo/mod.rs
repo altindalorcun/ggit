@@ -2,7 +2,9 @@
 
 mod refs;
 
-pub use refs::{LocalBranch, RefsSnapshot, RemoteBranch, RemoteGroup, StashEntry, TagRef};
+pub use refs::{
+    LocalBranch, RefsSnapshot, RemoteBranch, RemoteGroup, RepoOperation, StashEntry, TagRef,
+};
 
 use crate::error::{serialize_error, ErrorKind};
 use serde::{Serialize, Serializer};
@@ -32,6 +34,9 @@ pub enum RepoError {
     HunkUnavailable(String),
     #[error("{0} is intent-to-add (git add -N); stage or unstage it first")]
     IntentToAdd(String),
+    /// `reason` is a stable code (`empty`, `leadingDash`, ...) the UI translates.
+    #[error("invalid ref name: {reason}")]
+    InvalidRefName { reason: String },
 }
 
 impl RepoError {
@@ -46,6 +51,7 @@ impl RepoError {
             RepoError::EmptyMessage => ErrorKind::EmptyMessage,
             RepoError::HunkUnavailable(_) => ErrorKind::HunkUnavailable,
             RepoError::IntentToAdd(_) => ErrorKind::IntentToAdd,
+            RepoError::InvalidRefName { .. } => ErrorKind::InvalidRefName,
         }
     }
 }

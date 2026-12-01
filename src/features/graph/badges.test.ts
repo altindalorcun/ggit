@@ -5,8 +5,15 @@ import { buildBadgeMap } from "./badges";
 const refs: RefsSnapshot = {
   head: { kind: "branch", name: "main", target: "A" },
   local: [
-    { name: "feature", target: "B", upstream: "origin/feature", isHead: false },
-    { name: "main", target: "A", upstream: "origin/main", isHead: true },
+    {
+      name: "feature",
+      target: "B",
+      upstream: "origin/feature",
+      isHead: false,
+      ahead: null,
+      behind: null,
+    },
+    { name: "main", target: "A", upstream: "origin/main", isHead: true, ahead: null, behind: null },
   ],
   remotes: [
     {
@@ -20,6 +27,8 @@ const refs: RefsSnapshot = {
   ],
   tags: [{ name: "v1.0", target: "A", annotated: true }],
   stashes: [],
+  operation: "none",
+  conflictedCount: 0,
 };
 
 describe("buildBadgeMap", () => {

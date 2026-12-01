@@ -7,6 +7,7 @@ pub mod graph;
 pub mod ignore;
 pub mod ops;
 pub mod paths;
+pub mod refs;
 pub mod repo;
 pub mod status;
 #[cfg(any(test, feature = "testing"))]
