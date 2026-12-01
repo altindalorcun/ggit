@@ -165,6 +165,25 @@ describe("useTargetActions", () => {
     expect(planCheckout).not.toHaveBeenCalled();
   });
 
+  it("escapes hidden characters in ref names in titles and disabled reasons", async () => {
+    const name = "ma‮in";
+    vi.mocked(getRefs).mockResolvedValue(
+      refs({
+        head: { kind: "branch", name, target: MAIN },
+        local: [{ name, target: MAIN, upstream: null, isHead: true, ahead: null, behind: null }],
+      }),
+    );
+    const { result } = await targetActions({ kind: "local", name });
+    const checkout = byId(result.current, "checkout");
+    expect(checkout.disabledReason).toBe("ma\\u202ein is already checked out.");
+    expect(checkout.title).toBe("Check Out ma\\u202ein");
+    for (const action of result.current) {
+      for (const text of [action.title, action.description, action.disabledReason ?? ""]) {
+        expect(text, action.id).not.toContain("‮");
+      }
+    }
+  });
+
   it("checks out, merges and deletes through useGitAction with Action parameters", async () => {
     const local = await targetActions({ kind: "local", name: "feat" });
     await act(async () => byId(local.result.current, "checkout").perform());

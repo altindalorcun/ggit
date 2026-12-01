@@ -1,4 +1,3 @@
-import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { SHORTCUTS } from "../../app/shortcuts";
 import type { RepoTab } from "../../app/store/tabs";
@@ -28,12 +27,26 @@ import { ACTION_SPECS } from "./registry";
 import type { ActionId, RefTarget, RepoAction } from "./registry";
 import { toastGitError, useGitAction } from "./useGitAction";
 
+/** Interpolation values; `build` escapes every one for display before translating. */
+type Params = Record<string, string>;
+
+/** Why an Action is disabled: an `actions.reasons.*` key, translated (and escaped) by `build`. */
+interface Reason {
+  key: string;
+  params?: Params;
+}
+
+const reason = (key: string, params?: Params): Reason => ({
+  key: `actions.reasons.${key}`,
+  params,
+});
+
 interface BuildOptions {
   perform(): void;
-  /** Interpolation values for the title and description (escaped for display). */
-  params?: Record<string, string>;
+  /** Interpolation values for the title and description. */
+  params?: Params;
   /** Why this Action can't run here, beyond the shared write guards. */
-  blocked?: string;
+  blocked?: Reason;
   /** Overrides the registry's command (e.g. a remote checkout). */
   command?: WriteCommandKind;
   /** Skips the "operation in progress" guard: only Abort Merge. */
@@ -67,17 +80,16 @@ function headLabel(refs: RefsSnapshot | undefined): string {
 
 /** Why no git Action can start now, or `undefined` when they can. */
 function writeBlock(
-  t: TFunction,
   state: { repoId: string | null; ready: boolean; busy: boolean },
   refs: RefsSnapshot | undefined,
   duringOperation: boolean,
-): string | undefined {
-  if (state.repoId === null) return t("actions.reasons.opening");
-  if (!state.ready) return t("actions.reasons.gitUnavailable");
-  if (state.busy) return t("actions.reasons.busy");
-  if (refs === undefined) return t("actions.reasons.loading");
+): Reason | undefined {
+  if (state.repoId === null) return reason("opening");
+  if (!state.ready) return reason("gitUnavailable");
+  if (state.busy) return reason("busy");
+  if (refs === undefined) return reason("loading");
   if (!duringOperation && refs.operation !== "none") {
-    return t(`actions.reasons.operation.${refs.operation}`);
+    return reason(`operation.${refs.operation}`);
   }
   return undefined;
 }
@@ -95,27 +107,32 @@ function useActionContext(tab: RepoTab) {
   const openDialog = useActionDialogs((s) => s.open);
   const id = repoId ?? "";
 
+  /**
+   * The one place Action copy is translated: every interpolated value (ref names, stash
+   * messages) has its hidden and bidi characters spelled out first.
+   */
+  const localize = (key: string, params: Params = {}): string =>
+    t(key, Object.fromEntries(Object.entries(params).map(([k, v]) => [k, escapeHidden(v)])));
+
   function build(actionId: ActionId, opts: BuildOptions): RepoAction {
     const spec = ACTION_SPECS[actionId];
-    const params = Object.fromEntries(
-      Object.entries(opts.params ?? {}).map(([k, v]) => [k, escapeHidden(v)]),
-    );
     const guard = spec.git
-      ? writeBlock(t, { repoId, ready, busy }, refs, opts.duringOperation ?? false)
+      ? writeBlock({ repoId, ready, busy }, refs, opts.duringOperation ?? false)
       : undefined;
-    const reason = guard ?? opts.blocked;
+    const blocked = guard ?? opts.blocked;
+    const why = blocked && localize(blocked.key, blocked.params);
     const command = opts.command ?? spec.command;
     return {
       id: actionId,
-      title: t(`actions.${actionId}.title`, params),
-      description: t(`actions.${actionId}.description`, params),
+      title: localize(`actions.${actionId}.title`, opts.params),
+      description: localize(`actions.${actionId}.description`, opts.params),
       command: command === null ? "" : describeCommand(command),
       shortcut: spec.shortcut && !opts.noShortcut ? SHORTCUTS[spec.shortcut] : undefined,
       destructive: spec.destructive ?? false,
-      disabled: reason !== undefined,
-      disabledReason: reason,
+      disabled: why !== undefined,
+      disabledReason: why,
       perform: () => {
-        if (reason === undefined) opts.perform();
+        if (why === undefined) opts.perform();
       },
     };
   }
@@ -125,8 +142,9 @@ function useActionContext(tab: RepoTab) {
     void run(() => makePlan(id));
   };
   const dialog = (d: ActionDialog) => () => openDialog(d, tab.id);
+  const toastError = (e: unknown) => toastGitError(e, t);
 
-  return { t, refs, repoId, build, write, dialog };
+  return { refs, repoId, build, write, dialog, toastError };
 }
 
 /**
@@ -134,7 +152,7 @@ function useActionContext(tab: RepoTab) {
  * and the shortcuts run. Abort Merge is listed only while a merge is in progress.
  */
 export function useRepoActions(tab: RepoTab): RepoAction[] {
-  const { t, refs, repoId, build, write, dialog } = useActionContext(tab);
+  const { refs, repoId, build, write, dialog, toastError } = useActionContext(tab);
   const toggleCommandLog = useCommandLog((s) => s.toggle);
   const showPalette = usePalette((s) => s.show);
   const head = refs ? headTarget(refs) : null;
@@ -143,12 +161,12 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
   const actions = [
     build("newBranch", {
       perform: head ? dialog({ kind: "createBranch", from: head }) : () => {},
-      blocked: head ? undefined : t("actions.reasons.noCommits"),
+      blocked: head ? undefined : reason("noCommits"),
     }),
     build("stash", { perform: dialog({ kind: "stash" }) }),
     build("popStash", {
       perform: newest ? write((id) => planStashPop(id, 0, newest.target)) : () => {},
-      blocked: newest ? undefined : t("actions.reasons.noStashes"),
+      blocked: newest ? undefined : reason("noStashes"),
     }),
     build("mergeInto", {
       params: { current: headLabel(refs) },
@@ -161,10 +179,10 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
         if (repoId === null) return;
         refreshRepository(repoId).then(
           (changed) => invalidateRepo(changed.repoId, changed),
-          (e: unknown) => toastGitError(e, t),
+          toastError,
         );
       },
-      blocked: repoId === null ? t("actions.reasons.opening") : undefined,
+      blocked: repoId === null ? reason("opening") : undefined,
     }),
   ];
   if (refs?.operation === "merging") {
@@ -182,7 +200,7 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
  * and More menu list.
  */
 export function useTargetActions(tab: RepoTab, target: RefTarget): RepoAction[] {
-  const { t, refs, build, write, dialog } = useActionContext(tab);
+  const { refs, build, write, dialog } = useActionContext(tab);
   const current = headBranch(refs);
   const into = headLabel(refs);
   const newBranchHere = build("newBranchHere", {
@@ -198,12 +216,12 @@ export function useTargetActions(tab: RepoTab, target: RefTarget): RepoAction[] 
         build("checkout", {
           params: { name },
           perform: write((id) => planCheckout(id, { kind: "local", name })),
-          blocked: isCurrent ? t("actions.reasons.checkedOut", { name }) : undefined,
+          blocked: isCurrent ? reason("checkedOut", { name }) : undefined,
         }),
         build("merge", {
           params: { source: name, current: into },
           perform: write((id) => planMerge(id, `refs/heads/${name}`)),
-          blocked: isCurrent ? t("actions.reasons.mergeSelf") : undefined,
+          blocked: isCurrent ? reason("mergeSelf") : undefined,
         }),
         newBranchHere,
         newTagHere,
@@ -214,7 +232,7 @@ export function useTargetActions(tab: RepoTab, target: RefTarget): RepoAction[] 
         build("deleteBranch", {
           params: { name },
           perform: write((id) => planDeleteBranch(id, name)),
-          blocked: isCurrent ? t("actions.reasons.deleteCurrent") : undefined,
+          blocked: isCurrent ? reason("deleteCurrent") : undefined,
         }),
       ];
     }
@@ -251,7 +269,7 @@ export function useTargetActions(tab: RepoTab, target: RefTarget): RepoAction[] 
         build("checkoutDetached", {
           params: { name: short },
           perform: write((id) => planCheckout(id, { kind: "detached", oid: target.id })),
-          blocked: atHead ? t("actions.reasons.atHead") : undefined,
+          blocked: atHead ? reason("atHead") : undefined,
         }),
         newBranchHere,
         newTagHere,

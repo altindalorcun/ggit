@@ -61,6 +61,18 @@ describe("ContextMenu", () => {
     expect(await screen.findByRole("menu")).toBeInTheDocument();
   });
 
+  it("returns focus to the trigger when Esc closes a keyboard-opened menu", async () => {
+    const user = userEvent.setup();
+    const row = renderContextMenu();
+    row.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    const menu = await screen.findByRole("menu");
+    expect(menu.contains(document.activeElement)).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(row).toHaveFocus();
+  });
+
   it("runs the highlighted item with the arrow keys and Enter, skipping disabled ones", async () => {
     const user = userEvent.setup();
     const onCheckout = vi.fn();
@@ -89,5 +101,21 @@ describe("DropdownMenu", () => {
     await user.click(screen.getByRole("button", { name: "More actions for feat" }));
     await user.click(await screen.findByRole("menuitem", { name: "Rename…" }));
     expect(onRename).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns focus to its More button when Esc closes it", async () => {
+    const user = userEvent.setup();
+    render(
+      <DropdownMenu label="More actions for feat">
+        <MenuItem onSelect={vi.fn()}>Rename…</MenuItem>
+      </DropdownMenu>,
+    );
+    const more = screen.getByRole("button", { name: "More actions for feat" });
+    more.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("menuitem", { name: "Rename…" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(more).toHaveFocus();
   });
 });
