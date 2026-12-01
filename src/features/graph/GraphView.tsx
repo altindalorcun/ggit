@@ -230,16 +230,18 @@ interface GraphGridProps {
   wip: WorkingStatus | null;
   badges: Map<string, Badge[]>;
   headId: string | null;
+  /** Extra space above the rows, under the toolbar (the merge banner). */
+  topInset: number;
   onScrolledChange?(scrolled: boolean): void;
 }
 
-function GraphGrid({ tab, rows, badges, headId, wip, onScrolledChange }: GraphGridProps) {
+function GraphGrid({ tab, rows, badges, headId, wip, topInset, onScrolledChange }: GraphGridProps) {
   const { t, i18n } = useTranslation();
   const { total, maxLanes, getRow, findIndex, setVisibleRange, generation } = rows;
   const repoId = tab.repoId;
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const inset = useToolbarInset(scrollRef);
+  const inset = useToolbarInset(scrollRef) + topInset;
   const selectedId = useSelectedCommit(tab.id);
   const select = useSelection((s) => s.select);
   /** A keyboard/pointer move onto a row whose page hasn't arrived: selected once it does. */
@@ -642,6 +644,11 @@ function LoadingRows() {
 
 export interface GraphViewProps {
   tab: RepoTab;
+  /**
+   * Space a band under the toolbar takes (the merge banner), in px: the first rows start
+   * below it, and keyboard scrolling keeps rows out from under it.
+   */
+  topInset?: number;
   /** Rows sit under the floating toolbar: lets the shell show its scroll-edge hairline. */
   onScrolledChange?(scrolled: boolean): void;
 }
@@ -650,7 +657,7 @@ export interface GraphViewProps {
  * The commit graph of one Repository Tab: a virtualized grid of commit rows with
  * the lane graph drawn on a single canvas beside them. Render with `key={tab.id}`.
  */
-export function GraphView({ tab, onScrolledChange }: GraphViewProps) {
+export function GraphView({ tab, topInset = 0, onScrolledChange }: GraphViewProps) {
   const { t } = useTranslation();
   const rows = useGraphRows(tab.repoId);
   const refs = useRefs(tab.repoId);
@@ -710,6 +717,7 @@ export function GraphView({ tab, onScrolledChange }: GraphViewProps) {
         badges={badges}
         headId={headId}
         wip={wip}
+        topInset={topInset}
         onScrolledChange={onScrolledChange}
       />
     );

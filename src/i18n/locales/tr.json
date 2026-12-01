@@ -410,7 +410,8 @@
       "checkedOut": "{{name}} zaten checkout edilmiş.",
       "mergeSelf": "Bir branch kendi içine merge edilemez.",
       "deleteCurrent": "Checkout edilmiş branch silinemez. Önce başka bir branch'e geç.",
-      "atHead": "HEAD zaten bu commit'te."
+      "atHead": "HEAD zaten bu commit'te.",
+      "clean": "Stash'lenecek yerel değişiklik yok."
     }
   },
   "branches": {
@@ -451,6 +452,41 @@
       "noFiles": "Yerel değişiklikleriniz üzerine yazılacak.",
       "hint": "Değişikliklerinizi commit'leyin ya da stash'leyin, sonra tekrar deneyin.",
       "stash": "Değişiklikleri stash'le"
+    }
+  },
+  "stash": {
+    "title": "Değişiklikleri Stash'le",
+    "description": "Commit edilmemiş değişikliklerinizi kenara koyun ve çalışma dizinini temizleyin. İstediğiniz zaman pop ederek geri getirebilirsiniz.",
+    "message": "Mesaj (isteğe bağlı)",
+    "placeholder": "WIP on {{head}}",
+    "noBranch": "(no branch)",
+    "untracked": "Untracked dosyaları da dahil et",
+    "submit": "Stash'le",
+    "hint": "Değişiklikleri kenara koyar ve çalışma dizinini temizler.",
+    "header": "Stash · {{message}}",
+    "actions": "Stash eylemleri",
+    "conflicts": "Stash korundu. Değişiklikleri dosyalarınızla çakışıyor; çakışmalar çalışma dizininde işaretlendi.",
+    "refused": "Yerel değişiklikleriniz üzerine yazılacağı için stash uygulanmadı. Stash listede duruyor."
+  },
+  "merge": {
+    "fastForwarded": "{{short}} commit'ine fast-forward yapıldı",
+    "merged": "{{source}} merge edildi",
+    "upToDate": "Zaten güncel",
+    "conflicts_one": "Merge, {{count}} dosyadaki çakışmalar yüzünden durdu.",
+    "conflicts_other": "Merge, {{count}} dosyadaki çakışmalar yüzünden durdu.",
+    "conflictsNoCount": "Merge çakışmalar yüzünden durdu.",
+    "banner": {
+      "merging_zero": "Merge sürüyor · çakışmalı dosya kalmadı",
+      "merging_one": "Merge sürüyor · {{count}} çakışmalı dosya",
+      "merging_other": "Merge sürüyor · {{count}} çakışmalı dosya",
+      "mergingHint": "Çakışmaları ggit içinde çözmek sonraki bir sürümde geliyor. Şimdilik onları düzenleyicinizde ya da terminalde çözün (git status hepsini listeler), sonra commit'leyin ya da merge'ü iptal edin.",
+      "mergingResolvedHint": "Merge'ü bitirmek için commit'leyin ya da iptal edin.",
+      "rebasing": "Rebase sürüyor",
+      "cherryPicking": "Cherry-pick sürüyor",
+      "reverting": "Revert sürüyor",
+      "bisecting": "Bisect sürüyor",
+      "applyingMailbox": "Patch'ler uygulanıyor (git am)",
+      "otherHint": "ggit bunu henüz sürdüremiyor ya da durduramıyor. Terminalde bitirin (git status nerede kaldığını gösterir)."
     }
   }
 }

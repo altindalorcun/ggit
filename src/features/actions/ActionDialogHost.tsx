@@ -5,6 +5,7 @@ import type { RepoTab } from "../../app/store/tabs";
 import { CreateBranchDialog } from "../branches/CreateBranchDialog";
 import { CreateTagDialog } from "../branches/CreateTagDialog";
 import { RenameBranchDialog } from "../branches/RenameBranchDialog";
+import { StashDialog } from "../stash/StashDialog";
 import { useActionDialogs } from "./dialogs";
 import type { ActionDialog, ActionDialogKind, OpenActionDialog } from "./dialogs";
 
@@ -21,11 +22,12 @@ export type ActionDialogComponents = {
   [K in ActionDialogKind]?: ComponentType<ActionDialogProps<K>>;
 };
 
-/** The dialog component for each kind. The stash dialog registers here too. */
+/** The dialog component for each kind. */
 const DIALOGS: ActionDialogComponents = {
   createBranch: CreateBranchDialog,
   renameBranch: RenameBranchDialog,
   createTag: CreateTagDialog,
+  stash: StashDialog,
 };
 
 function Shown({

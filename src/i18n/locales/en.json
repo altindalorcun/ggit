@@ -410,7 +410,8 @@
       "checkedOut": "{{name}} is already checked out.",
       "mergeSelf": "A branch can't be merged into itself.",
       "deleteCurrent": "The checked-out branch can't be deleted. Check out another branch first.",
-      "atHead": "HEAD is already at this commit."
+      "atHead": "HEAD is already at this commit.",
+      "clean": "There are no local changes to stash."
     }
   },
   "branches": {
@@ -451,6 +452,41 @@
       "noFiles": "Your local changes would be overwritten.",
       "hint": "Commit or stash your changes, then try again.",
       "stash": "Stash changes"
+    }
+  },
+  "stash": {
+    "title": "Stash Changes",
+    "description": "Set your uncommitted changes aside and clean the working tree. Pop them back whenever you need them.",
+    "message": "Message (optional)",
+    "placeholder": "WIP on {{head}}",
+    "noBranch": "(no branch)",
+    "untracked": "Include untracked files",
+    "submit": "Stash",
+    "hint": "Set the changes aside and clean the working tree.",
+    "header": "Stash · {{message}}",
+    "actions": "Stash actions",
+    "conflicts": "The stash was kept. Its changes conflict with your files; the conflicts are marked in the working tree.",
+    "refused": "Your local changes would be overwritten, so the stash wasn't applied. It's still in the list."
+  },
+  "merge": {
+    "fastForwarded": "Fast-forwarded to {{short}}",
+    "merged": "Merged {{source}}",
+    "upToDate": "Already up to date",
+    "conflicts_one": "Merge stopped with conflicts in {{count}} file.",
+    "conflicts_other": "Merge stopped with conflicts in {{count}} files.",
+    "conflictsNoCount": "Merge stopped with conflicts.",
+    "banner": {
+      "merging_zero": "Merge in progress · no conflicted files left",
+      "merging_one": "Merge in progress · {{count}} conflicted file",
+      "merging_other": "Merge in progress · {{count}} conflicted files",
+      "mergingHint": "Resolving conflicts in ggit comes in a later version. For now, resolve them in your editor or terminal (git status lists them), then commit, or abort the merge.",
+      "mergingResolvedHint": "Commit to finish the merge, or abort it.",
+      "rebasing": "Rebase in progress",
+      "cherryPicking": "Cherry-pick in progress",
+      "reverting": "Revert in progress",
+      "bisecting": "Bisect in progress",
+      "applyingMailbox": "Applying patches (git am) in progress",
+      "otherHint": "ggit can't continue or stop it yet. Finish it in the terminal (git status shows where it stands)."
     }
   }
 }

@@ -14,6 +14,7 @@ import {
   planStashPop,
   refreshRepository,
 } from "../../ipc/repo";
+import { useStatus } from "../changes/useStatus";
 import { useCommandLog } from "../command-log/store";
 import { useGitReady } from "../git/useGitReady";
 import { usePalette } from "../palette/store";
@@ -40,6 +41,9 @@ interface Reason {
 
 /** Checkouts: the graph selection follows HEAD (see `useTabWrite`). */
 const MOVES_HEAD: TabWriteOptions = { movesHead: true };
+
+/** A merge of `source` (its display name): HEAD's branch moves, and the outcome is told. */
+const mergeOf = (source: string): TabWriteOptions => ({ movesHead: true, mergeSource: source });
 
 const reason = (key: string, params?: Params): Reason => ({
   key: `actions.reasons.${key}`,
@@ -160,6 +164,8 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
   const { refs, repoId, build, write, dialog, toastError } = useActionContext(tab);
   const toggleCommandLog = useCommandLog((s) => s.toggle);
   const showPalette = usePalette((s) => s.show);
+  // Unknown (still loading, or unreadable) is not "clean": git has the last word then.
+  const clean = useStatus(repoId).data?.isClean === true;
   const head = refs ? headTarget(refs) : null;
   const newest = refs?.stashes[0];
 
@@ -168,7 +174,10 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
       perform: head ? dialog({ kind: "createBranch", from: head }) : () => {},
       blocked: head ? undefined : reason("noCommits"),
     }),
-    build("stash", { perform: dialog({ kind: "stash" }) }),
+    build("stash", {
+      perform: dialog({ kind: "stash" }),
+      blocked: clean ? reason("clean") : undefined,
+    }),
     build("popStash", {
       perform: newest ? write((id) => planStashPop(id, 0, newest.target)) : () => {},
       blocked: newest ? undefined : reason("noStashes"),
@@ -251,7 +260,7 @@ function targetActions(
         }),
         build("merge", {
           params: { source: name, current: into },
-          perform: write((id) => planMerge(id, `refs/heads/${name}`)),
+          perform: write((id) => planMerge(id, `refs/heads/${name}`), mergeOf(name)),
           blocked: isCurrent ? reason("mergeSelf") : undefined,
         }),
         newBranchHere,
@@ -277,7 +286,7 @@ function targetActions(
         }),
         build("merge", {
           params: { source: fullName, current: into },
-          perform: write((id) => planMerge(id, `refs/remotes/${fullName}`)),
+          perform: write((id) => planMerge(id, `refs/remotes/${fullName}`), mergeOf(fullName)),
         }),
         newBranchHere,
       ];

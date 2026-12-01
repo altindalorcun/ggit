@@ -136,6 +136,7 @@ export type WriteCommandKind =
   | "createAnnotatedTag"
   | "deleteTag"
   | "stash"
+  | "stashTracked"
   | "stashApply"
   | "stashPop"
   | "stashDrop"
@@ -162,6 +163,7 @@ const COMMANDS: Record<WriteCommandKind, string> = {
   createAnnotatedTag: "git tag -a <name> -F - <commit>",
   deleteTag: "git tag -d <tag>",
   stash: "git stash push -u -m <message>",
+  stashTracked: "git stash push -m <message>",
   stashApply: "git stash apply stash@{<n>}",
   stashPop: "git stash pop stash@{<n>}",
   stashDrop: "git stash drop stash@{<n>}",

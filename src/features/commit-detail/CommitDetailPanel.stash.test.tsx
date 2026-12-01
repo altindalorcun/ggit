@@ -1,0 +1,202 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createQueryClient } from "../../app/queryClient";
+import type { RepoTab } from "../../app/store/tabs";
+import { toast, Toaster, TooltipProvider } from "../../design/primitives";
+import { initI18n } from "../../i18n";
+import type { CommitDetail } from "../../ipc/bindings/CommitDetail";
+import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
+import { appInfo } from "../../ipc/commands";
+import {
+  findCommitRow,
+  getCommitDetail,
+  getRefs,
+  planStashApply,
+  planStashDrop,
+  planStashPop,
+  runPlan,
+} from "../../ipc/repo";
+import { GitActionHost } from "../actions/GitActionHost";
+import { useGitActionStore } from "../actions/useGitAction";
+import { resetGitReadiness } from "../git/useGitReady";
+import { useSelection } from "../graph/selection";
+import { useSettings } from "../settings/store";
+import { RefsSidebar } from "../sidebar/RefsSidebar";
+import { useSidebar } from "../sidebar/store";
+import { CommitDetailPanel } from "./CommitDetailPanel";
+
+vi.mock("../../ipc/repo", () => ({
+  findCommitRow: vi.fn(),
+  getCommitDetail: vi.fn(),
+  getRefs: vi.fn(),
+  planStashApply: vi.fn(),
+  planStashDrop: vi.fn(),
+  planStashPop: vi.fn(),
+  runPlan: vi.fn(),
+}));
+vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
+
+const TAB: RepoTab = { id: "tab:/r/a", repoId: "/r/a", path: "/r/a", name: "a" };
+const MAIN = "a".repeat(40);
+const STASH0 = "5".repeat(40);
+const STASH1 = "6".repeat(40);
+
+const REFS: RefsSnapshot = {
+  head: { kind: "branch", name: "main", target: MAIN },
+  local: [{ name: "main", target: MAIN, upstream: null, isHead: true, ahead: null, behind: null }],
+  remotes: [],
+  tags: [],
+  stashes: [
+    { index: 0, message: "On main: try the sidebar", target: STASH0 },
+    { index: 1, message: "On main: spi‮ke", target: STASH1 },
+  ],
+  operation: "none",
+  conflictedCount: 0,
+};
+
+function detail(id: string, message: string): CommitDetail {
+  return {
+    id,
+    parents: [MAIN, "7".repeat(40)],
+    message,
+    authorName: "Ada",
+    authorEmail: "ada@example.com",
+    authorTime: 0,
+    committerName: "Ada",
+    committerEmail: "ada@example.com",
+    committerTime: 0,
+    files: [
+      {
+        path: "src/a.ts",
+        oldPath: null,
+        status: "modified",
+        additions: 1,
+        deletions: 1,
+        binary: false,
+        tooLarge: false,
+      },
+    ],
+  };
+}
+
+function renderPanels() {
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <TooltipProvider>
+        <RefsSidebar tab={TAB} />
+        <aside id="detail-region">
+          <CommitDetailPanel tab={TAB} />
+        </aside>
+        <GitActionHost />
+        <Toaster dismissLabel="Dismiss" />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+}
+
+async function stashRow(name: RegExp) {
+  const stashes = await screen.findByRole("group", { name: /Stashes/ });
+  return within(stashes).findByRole("button", { name });
+}
+
+describe("stash detail", () => {
+  beforeAll(async () => {
+    await initI18n("en-US");
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    resetGitReadiness();
+    act(() => toast.dismiss());
+    useSidebar.setState({ collapsed: {}, filterByTab: {} });
+    useSelection.setState({ selectedByTab: {} });
+    useGitActionStore.setState({ pending: null, busy: false });
+    useSettings.setState({ showCommandPreview: false });
+    vi.mocked(appInfo).mockResolvedValue({
+      appVersion: "0.1.0",
+      gitStatus: "ready",
+      gitVersion: "2.47.0",
+      platform: "macos",
+    });
+    vi.mocked(getRefs).mockReset();
+    vi.mocked(getRefs).mockResolvedValue(REFS);
+    // Stash commits are not in the graph.
+    vi.mocked(findCommitRow).mockReset();
+    vi.mocked(findCommitRow).mockResolvedValue({ row: null, graphGeneration: 1 });
+    vi.mocked(getCommitDetail).mockReset();
+    vi.mocked(getCommitDetail).mockImplementation(async (_repo, id) =>
+      detail(id, id === MAIN ? "Initial commit" : "On main: try the sidebar"),
+    );
+    for (const fn of [planStashApply, planStashPop]) {
+      vi.mocked(fn).mockReset();
+      vi.mocked(fn).mockResolvedValue({ planId: "p", commands: [], risky: null });
+    }
+    vi.mocked(planStashDrop).mockReset();
+    vi.mocked(planStashDrop).mockResolvedValue({
+      planId: "drop",
+      commands: [{ args: ["stash", "drop", "stash@{0}"], stdinPreview: null }],
+      risky: { kind: "dropStash", index: 0, message: "On main: try the sidebar", files: 3 },
+    });
+    vi.mocked(runPlan).mockReset();
+    vi.mocked(runPlan).mockResolvedValue({ generation: 2 });
+  });
+
+  it("selecting a stash shows its commit with a stash header and Apply, Pop and Drop", async () => {
+    const user = userEvent.setup();
+    renderPanels();
+    await user.click(await stashRow(/^try the sidebar/));
+    expect(useSelection.getState().selectedByTab[TAB.id]).toBe(STASH0);
+
+    const header = await screen.findByRole("region", { name: "Stash · try the sidebar" });
+    await waitFor(() => expect(getCommitDetail).toHaveBeenCalledWith("/r/a", STASH0));
+    const apply = within(header).getByRole("button", { name: "Apply Stash" });
+    const pop = within(header).getByRole("button", { name: "Pop Stash" });
+    expect(within(header).getByRole("button", { name: "Drop Stash…" })).toBeInTheDocument();
+    // The stash's own commit and files load by id, without a graph row.
+    expect(await screen.findByRole("button", { name: /a\.ts/ })).toBeInTheDocument();
+
+    await waitFor(() => expect(apply).not.toHaveAttribute("aria-disabled"));
+    await user.click(apply);
+    await waitFor(() => expect(planStashApply).toHaveBeenCalledWith("/r/a", 0, STASH0));
+    await waitFor(() => expect(runPlan).toHaveBeenCalledTimes(1));
+    await user.click(pop);
+    await waitFor(() => expect(planStashPop).toHaveBeenCalledWith("/r/a", 0, STASH0));
+  });
+
+  it("asks before dropping, naming the stash and how many files it holds", async () => {
+    const user = userEvent.setup();
+    renderPanels();
+    await user.click(await stashRow(/^try the sidebar/));
+    const header = await screen.findByRole("region", { name: "Stash · try the sidebar" });
+    const drop = within(header).getByRole("button", { name: "Drop Stash…" });
+    await waitFor(() => expect(drop).not.toHaveAttribute("aria-disabled"));
+    await user.click(drop);
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveAccessibleName("Drop stash?");
+    expect(dialog).toHaveTextContent(
+      "The stash “On main: try the sidebar” with 3 changed files will be deleted.",
+    );
+    expect(planStashDrop).toHaveBeenCalledWith("/r/a", 0, STASH0);
+    expect(runPlan).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Drop stash" }));
+    await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "drop"));
+  });
+
+  it("escapes the stash message in the header", async () => {
+    const user = userEvent.setup();
+    renderPanels();
+    await user.click(await stashRow(/^spi/));
+    expect(await screen.findByRole("region", { name: "Stash · spi\\u202eke" })).toBeInTheDocument();
+  });
+
+  it("shows no stash header for an ordinary commit", async () => {
+    renderPanels();
+    act(() => useSelection.getState().select(TAB.id, MAIN));
+    expect(await screen.findByText("Initial commit")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /^Stash/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Apply Stash" })).not.toBeInTheDocument();
+  });
+});

@@ -1,0 +1,129 @@
+import { GitMerge, Info } from "lucide-react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import type { Variants } from "motion/react";
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { RepoTab } from "../../app/store/tabs";
+import { spring, useReducedMotionSafe } from "../../design/motion";
+import type { RepoOperation } from "../../ipc/bindings/RepoOperation";
+import { ActionButton } from "../actions/ActionButton";
+import type { RepoAction } from "../actions/registry";
+import { useRepoActions } from "../actions/useRepoActions";
+import { useStatus } from "../changes/useStatus";
+import { useRefs } from "../repo/useRefs";
+import styles from "./MergeBanner.module.css";
+
+/**
+ * The banner unfolds downward out of the toolbar's edge and folds back into it: the same
+ * path both ways, critically damped. Reduced motion keeps only the cross-fade.
+ */
+const fold: Variants = {
+  closed: { height: 0, opacity: 0, transition: spring.default },
+  open: { height: "auto", opacity: 1, transition: spring.default },
+};
+
+type Operation = Exclude<RepoOperation, "none">;
+
+/** Reports `el`'s height whenever it changes (every frame while it animates), 0 once gone. */
+function useHeightReport(el: HTMLElement | null, onHeightChange?: (height: number) => void) {
+  useEffect(() => {
+    if (!el || !onHeightChange) return;
+    const report = () => onHeightChange(Math.round(el.getBoundingClientRect().height));
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      onHeightChange(0);
+    };
+  }, [el, onHeightChange]);
+}
+
+/**
+ * Merging: the conflicted count, where to resolve them, and Abort Merge. While it folds
+ * away it keeps what it last showed, inert.
+ */
+function MergingContent({ conflicted, abort }: { conflicted: number; abort?: RepoAction }) {
+  const { t } = useTranslation();
+  const present = useIsPresent();
+  return (
+    <div className={styles.banner} data-tone="warning" inert={!present}>
+      <GitMerge aria-hidden="true" size={16} strokeWidth={1.75} className={styles.icon} />
+      <div className={styles.text}>
+        <p className={styles.title}>{t("merge.banner.merging", { count: conflicted })}</p>
+        <p className={styles.hint}>
+          {t(conflicted > 0 ? "merge.banner.mergingHint" : "merge.banner.mergingResolvedHint")}
+        </p>
+      </div>
+      {abort && <ActionButton action={abort} className={styles.action} />}
+    </div>
+  );
+}
+
+/** Any other operation: named, with no Actions yet (continuing them comes later). */
+function OtherContent({ operation }: { operation: Operation }) {
+  const { t } = useTranslation();
+  return (
+    <div className={styles.banner} data-tone="neutral">
+      <Info aria-hidden="true" size={16} strokeWidth={1.75} className={styles.icon} />
+      <div className={styles.text}>
+        <p className={styles.title}>{t(`merge.banner.${operation}`)}</p>
+        <p className={styles.hint}>{t("merge.banner.otherHint")}</p>
+      </div>
+    </div>
+  );
+}
+
+export interface MergeBannerProps {
+  tab: RepoTab;
+  /**
+   * The banner's height as it unfolds and folds (0 when gone): the graph insets its rows
+   * by it, so the banner never covers the newest commits.
+   */
+  onHeightChange?(height: number): void;
+}
+
+/**
+ * "Merge in progress · N conflicted files" under the toolbar while a merge is unfinished,
+ * with Abort Merge; a neutral note naming any other operation in progress (rebase,
+ * cherry-pick, …). Follows `refs.operation`, so it appears and goes with the refs refresh
+ * that follows a write or a change on disk. The count follows the working-copy status,
+ * which refreshes when the index changes (files resolved in a terminal).
+ *
+ * The live region stays mounted, so the banner's arrival is announced.
+ */
+export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
+  const refs = useRefs(tab.repoId).data;
+  const status = useStatus(tab.repoId).data;
+  const abort = useRepoActions(tab).find((a) => a.id === "abortMerge");
+  const variants = useReducedMotionSafe(fold);
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  useHeightReport(el, onHeightChange);
+
+  const operation = refs?.operation ?? "none";
+  const conflicted = status?.conflicted.length ?? refs?.conflictedCount ?? 0;
+
+  return (
+    <div className={styles.anchor} role="status" aria-live="polite">
+      <AnimatePresence initial={false}>
+        {operation !== "none" && (
+          <motion.div
+            key="banner"
+            ref={setEl}
+            className={styles.fold}
+            variants={variants}
+            initial="closed"
+            animate="open"
+            exit="closed"
+          >
+            {operation === "merging" ? (
+              <MergingContent conflicted={conflicted} abort={abort} />
+            ) : (
+              <OtherContent operation={operation} />
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

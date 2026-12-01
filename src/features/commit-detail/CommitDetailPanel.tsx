@@ -1,13 +1,19 @@
-import { Copy, GitCommitHorizontal } from "lucide-react";
-import { useState } from "react";
+import { Archive, Copy, GitCommitHorizontal } from "lucide-react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DETAIL_REGION_ID } from "../../app/regions";
 import type { RepoTab } from "../../app/store/tabs";
 import { Button, IconButton, toast } from "../../design/primitives";
 import type { CommitDetail } from "../../ipc/bindings/CommitDetail";
+import type { StashEntry } from "../../ipc/bindings/StashEntry";
 import { toIpcError } from "../../ipc/errors";
+import { ActionButton } from "../actions/ActionButton";
+import { escapeHidden } from "../actions/commandText";
+import { useTargetActions } from "../actions/useRepoActions";
 import { formatAbsoluteDate } from "../graph/formatDate";
 import { useSelectedCommit, useSelection, WIP } from "../graph/selection";
+import { useRefs } from "../repo/useRefs";
+import { parseStashMessage } from "../sidebar/stash";
 import { useDiffView } from "./diffStore";
 import { CommitFiles } from "./FileList";
 import { avatarColorIndex, initials, splitMessage } from "./format";
@@ -148,16 +154,56 @@ function CommitBody({ tab, detail }: { tab: RepoTab; detail: CommitDetail }) {
   );
 }
 
+/**
+ * "Stash · <message>" over a stash's commit, with its Apply, Pop and Drop Actions (the same
+ * ones as the sidebar row's menu).
+ */
+function StashHeader({ tab, stash }: { tab: RepoTab; stash: StashEntry }) {
+  const { t } = useTranslation();
+  const titleId = useId();
+  const actions = useTargetActions(tab, { kind: "stash", index: stash.index, id: stash.target });
+  const { message } = parseStashMessage(stash.message);
+  return (
+    <section className={styles.stash} aria-labelledby={titleId}>
+      <p id={titleId} className={styles.stashTitle}>
+        <Archive aria-hidden="true" size={14} strokeWidth={1.75} className={styles.stashIcon} />
+        <span className={styles.stashText}>
+          {t("stash.header", { message: escapeHidden(message) })}
+        </span>
+      </p>
+      <div role="group" aria-label={t("stash.actions")} className={styles.stashActions}>
+        {actions.map((action) => (
+          <ActionButton key={action.id} action={action} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export interface CommitDetailPanelProps {
   tab: RepoTab;
 }
 
-/** The selected commit of a Repository Tab: message, author, SHA, parents and files. */
+/**
+ * The selected commit of a Repository Tab: message, author, SHA, parents and files. A
+ * stash's commit (selected from the sidebar; usually not in the graph) gets a stash header
+ * with its Actions.
+ */
 export function CommitDetailPanel({ tab }: CommitDetailPanelProps) {
-  const { t } = useTranslation();
   const selected = useSelectedCommit(tab.id);
   // The WIP row's selection belongs to the Changes panel, not to a commit.
   const selectedId = selected === WIP ? null : selected;
+  const stash = useRefs(tab.repoId).data?.stashes.find((s) => s.target === selectedId);
+  return (
+    <>
+      {stash && <StashHeader tab={tab} stash={stash} />}
+      <SelectedCommit tab={tab} selectedId={selectedId} />
+    </>
+  );
+}
+
+function SelectedCommit({ tab, selectedId }: { tab: RepoTab; selectedId: string | null }) {
+  const { t } = useTranslation();
   const query = useCommitDetail(tab.repoId, selectedId, { debounce: true });
 
   if (selectedId === null) {

@@ -14,6 +14,7 @@ import { useDiffView } from "../features/commit-detail/diffStore";
 import { DiffView } from "../features/commit-detail/DiffView";
 import { GraphView } from "../features/graph/GraphView";
 import { useSelectedCommit, WIP } from "../features/graph/selection";
+import { MergeBanner } from "../features/merge/MergeBanner";
 import { useCommandLog } from "../features/command-log/store";
 import { RefsSidebar } from "../features/sidebar/RefsSidebar";
 import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
@@ -101,13 +102,15 @@ interface RepoMainProps {
  * The main region of a Repository Tab: the commit graph, with a file diff laid over it.
  * The graph stays mounted (hidden and inert) under the diff, so returning to it keeps
  * its scroll position and selection. A diff belongs to one tab and commit: switching
- * tabs or selecting another commit closes it.
+ * tabs or selecting another commit closes it. While a merge (or another operation) is in
+ * progress, a banner hangs under the toolbar and the graph's rows start below it.
  */
 function RepoMain({ tab, onScrolledChange }: RepoMainProps) {
   const open = useDiffView((s) => s.open);
   const close = useDiffView((s) => s.close);
   const selectedId = useSelectedCommit(tab.id);
   const diff = open && open.tabId === tab.id && open.commitId === selectedId ? open : null;
+  const [bannerHeight, setBannerHeight] = useState(0);
 
   useEffect(() => {
     if (open && !diff) close();
@@ -116,7 +119,8 @@ function RepoMain({ tab, onScrolledChange }: RepoMainProps) {
   return (
     <>
       <div className={styles.graphLayer} inert={diff !== null} data-hidden={diff ? "" : undefined}>
-        <GraphView tab={tab} onScrolledChange={onScrolledChange} />
+        <MergeBanner tab={tab} onHeightChange={setBannerHeight} />
+        <GraphView tab={tab} topInset={bannerHeight} onScrolledChange={onScrolledChange} />
       </div>
       <GitStatusBanner />
       {diff && (

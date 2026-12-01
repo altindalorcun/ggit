@@ -26,7 +26,7 @@ export function overwrittenFiles(stderr: string): string[] {
 }
 
 /** git's output for Details: hidden characters spelled out, line breaks and tabs kept. */
-function displayOutput(text: string): string {
+export function displayOutput(text: string): string {
   return text
     .split(/\r?\n/)
     .map((line) => line.split("\t").map(escapeHidden).join("\t"))

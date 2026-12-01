@@ -13,7 +13,7 @@ import { useSelection } from "../graph/selection";
 import { CommitDetailPanel } from "./CommitDetailPanel";
 import { useDiffView } from "./diffStore";
 
-vi.mock("../../ipc/repo", () => ({ getCommitDetail: vi.fn() }));
+vi.mock("../../ipc/repo", () => ({ getCommitDetail: vi.fn(), getRefs: vi.fn() }));
 vi.mock("../../design/primitives", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../design/primitives")>();
   return { ...actual, toast: vi.fn() };

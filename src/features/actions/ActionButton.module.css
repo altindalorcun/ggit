@@ -1,0 +1,23 @@
+/*
+ * Unavailable, but still focusable so its tooltip can say why: dimmed, with no hover or
+ * press feedback (the Button variants key theirs off `:disabled`, which this is not).
+ */
+.button[aria-disabled="true"] {
+  opacity: 0.45;
+}
+
+.button[aria-disabled="true"]:is(:hover, :active) {
+  --_overlay: transparent !important;
+
+  transform: none !important;
+}
+
+.destructive:not([aria-disabled="true"]) {
+  color: var(--danger);
+}
+
+/* The tooltip's second line: why the Action is unavailable */
+.reason {
+  display: block;
+  color: var(--text-secondary);
+}

@@ -1,0 +1,192 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createQueryClient } from "../../app/queryClient";
+import type { RepoTab } from "../../app/store/tabs";
+import { toast, Toaster, TooltipProvider } from "../../design/primitives";
+import { initI18n } from "../../i18n";
+import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
+import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
+import type { RepoOperation } from "../../ipc/bindings/RepoOperation";
+import { appInfo } from "../../ipc/commands";
+import { getRefs, getStatus, planMergeAbort, runPlan } from "../../ipc/repo";
+import { GitActionHost } from "../actions/GitActionHost";
+import { useGitActionStore } from "../actions/useGitAction";
+import { resetGitReadiness } from "../git/useGitReady";
+import { invalidateRepo } from "../repo/invalidateRepo";
+import { useSettings } from "../settings/store";
+import { MergeBanner } from "./MergeBanner";
+
+vi.mock("../../ipc/repo", () => ({
+  getRefs: vi.fn(),
+  getStatus: vi.fn(),
+  planMergeAbort: vi.fn(),
+  runPlan: vi.fn(),
+}));
+vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
+
+const TAB: RepoTab = { id: "tab:/r/a", repoId: "/r/a", path: "/r/a", name: "a" };
+const MAIN = "a".repeat(40);
+
+function refs(operation: RepoOperation, conflictedCount = 0): RefsSnapshot {
+  return {
+    head: { kind: "branch", name: "main", target: MAIN },
+    local: [
+      { name: "main", target: MAIN, upstream: null, isHead: true, ahead: null, behind: null },
+    ],
+    remotes: [],
+    tags: [],
+    stashes: [],
+    operation,
+    conflictedCount,
+  };
+}
+
+let current: RefsSnapshot;
+
+function conflictedStatus(paths: string[]): WorkingStatus {
+  return {
+    head: { kind: "branch", name: "main", target: MAIN },
+    upstream: null,
+    ahead: 0,
+    behind: 0,
+    staged: [],
+    unstaged: [],
+    untracked: [],
+    conflicted: paths.map((path) => ({ path, oldPath: null, kind: "conflicted" })),
+    needsIndexRefresh: false,
+    isClean: paths.length === 0,
+  };
+}
+
+function renderBanner() {
+  const client = createQueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <MergeBanner tab={TAB} />
+        <GitActionHost />
+        <Toaster dismissLabel="Dismiss" />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
+describe("MergeBanner", () => {
+  beforeAll(async () => {
+    await initI18n("en-US");
+  });
+
+  beforeEach(() => {
+    resetGitReadiness();
+    act(() => toast.dismiss());
+    useGitActionStore.setState({ pending: null, busy: false });
+    useSettings.setState({ showCommandPreview: true });
+    vi.mocked(appInfo).mockResolvedValue({
+      appVersion: "0.1.0",
+      gitStatus: "ready",
+      gitVersion: "2.47.0",
+      platform: "macos",
+    });
+    current = refs("merging", 2);
+    vi.mocked(getRefs).mockReset();
+    vi.mocked(getRefs).mockImplementation(async () => current);
+    // Until a test says otherwise the status is unreadable: the count comes from the refs.
+    vi.mocked(getStatus).mockReset();
+    vi.mocked(getStatus).mockRejectedValue({ kind: "io", message: "unreadable" });
+    vi.mocked(planMergeAbort).mockReset();
+    vi.mocked(planMergeAbort).mockResolvedValue({
+      planId: "abort",
+      commands: [{ args: ["merge", "--abort"], stdinPreview: null }],
+      risky: { kind: "abortMerge", conflicted: 2 },
+    });
+    vi.mocked(runPlan).mockReset();
+  });
+
+  it("says a merge is in progress with the conflicted count, and where to resolve it", async () => {
+    renderBanner();
+    expect(await screen.findByText("Merge in progress · 2 conflicted files")).toBeInTheDocument();
+    const banner = screen.getByRole("status");
+    expect(banner).toHaveAttribute("aria-live", "polite");
+    expect(banner).toHaveTextContent(/later version/);
+    expect(banner).toHaveTextContent("git status");
+    expect(within(banner).getByRole("button", { name: "Abort Merge" })).toBeInTheDocument();
+  });
+
+  it("aborts through the Risky Action dialog, then hides when the merge is over", async () => {
+    const user = userEvent.setup();
+    const client = renderBanner();
+    await screen.findByText(/Merge in progress/);
+    const banner = screen.getByRole("status");
+    const abort = within(banner).getByRole("button", { name: "Abort Merge" });
+    await waitFor(() => expect(abort).not.toHaveAttribute("aria-disabled"));
+    vi.mocked(runPlan).mockImplementation(async () => {
+      current = refs("none");
+      return { generation: 2 };
+    });
+
+    await user.click(abort);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveAccessibleName("Abort merge?");
+    expect(dialog).toHaveTextContent(
+      "The merge will be stopped and 2 conflicted files reset to their pre-merge state.",
+    );
+    expect(dialog).toHaveTextContent("git merge --abort");
+    expect(planMergeAbort).toHaveBeenCalledWith("/r/a");
+    expect(runPlan).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Abort merge" }));
+    await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "abort"));
+    // `repo-changed` follows the write.
+    act(() => invalidateRepo("/r/a", { refs: true, worktree: true, config: false }, client));
+    await waitFor(() => expect(screen.getByRole("status")).toBeEmptyDOMElement());
+  });
+
+  it("counts conflicts from the working-copy status, which follows files resolved elsewhere", async () => {
+    vi.mocked(getStatus).mockResolvedValue(conflictedStatus(["a.txt"]));
+    const client = renderBanner();
+    expect(await screen.findByText("Merge in progress · 1 conflicted file")).toBeInTheDocument();
+
+    vi.mocked(getStatus).mockResolvedValue(conflictedStatus([]));
+    act(() => invalidateRepo("/r/a", { worktree: true }, client));
+    expect(
+      await screen.findByText("Merge in progress · no conflicted files left"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Commit to finish the merge, or abort it.",
+    );
+  });
+
+  it("names any other operation in a neutral banner with no actions", async () => {
+    const cases: [RepoOperation, string][] = [
+      ["rebasing", "Rebase in progress"],
+      ["cherryPicking", "Cherry-pick in progress"],
+      ["reverting", "Revert in progress"],
+      ["bisecting", "Bisect in progress"],
+      ["applyingMailbox", "Applying patches (git am) in progress"],
+    ];
+    for (const [operation, text] of cases) {
+      current = refs(operation);
+      const { unmount } = render(
+        <QueryClientProvider client={createQueryClient()}>
+          <MergeBanner tab={TAB} />
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      const banner = screen.getByRole("status");
+      expect(within(banner).queryByRole("button"), operation).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("shows nothing while no operation is in progress", async () => {
+    current = refs("none");
+    renderBanner();
+    await waitFor(() => expect(getRefs).toHaveBeenCalled());
+    await act(async () => {});
+    // The live region is there (so an arriving banner is announced), but empty.
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+});

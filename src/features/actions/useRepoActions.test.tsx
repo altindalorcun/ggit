@@ -7,9 +7,11 @@ import type { RepoTab } from "../../app/store/tabs";
 import { initI18n } from "../../i18n";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
+import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { appInfo } from "../../ipc/commands";
 import {
   getRefs,
+  getStatus,
   planCheckout,
   planDeleteBranch,
   planMerge,
@@ -25,6 +27,7 @@ import { useRepoActions, useTargetActions } from "./useRepoActions";
 
 vi.mock("../../ipc/repo", () => ({
   getRefs: vi.fn(),
+  getStatus: vi.fn(),
   planCheckout: vi.fn(),
   planDeleteBranch: vi.fn(),
   planDeleteTag: vi.fn(),
@@ -66,6 +69,22 @@ function refs(over: Partial<RefsSnapshot> = {}): RefsSnapshot {
 }
 
 const plan: OpPlanView = { planId: "p", commands: [], risky: null };
+
+function status(isClean: boolean): WorkingStatus {
+  const entry = { path: "a.txt", oldPath: null, kind: "modified" } as const;
+  return {
+    head: { kind: "branch", name: "main", target: MAIN },
+    upstream: null,
+    ahead: 0,
+    behind: 0,
+    staged: [],
+    unstaged: isClean ? [] : [entry],
+    untracked: [],
+    conflicted: [],
+    needsIndexRefresh: false,
+    isClean,
+  };
+}
 
 function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={createQueryClient()}>{children}</QueryClientProvider>;
@@ -256,6 +275,21 @@ describe("useRepoActions", () => {
     vi.mocked(getRefs).mockResolvedValue(refs());
     vi.mocked(planStashPop).mockReset();
     vi.mocked(planStashPop).mockResolvedValue(plan);
+    vi.mocked(getStatus).mockReset();
+    vi.mocked(getStatus).mockResolvedValue(status(false));
+  });
+
+  it("disables Stash on a clean working tree, saying why", async () => {
+    vi.mocked(getStatus).mockResolvedValue(status(true));
+    const { result } = renderHook(() => useRepoActions(TAB), { wrapper });
+    await waitFor(() => expect(byId(result.current, "stash").disabled).toBe(true));
+    await waitFor(() =>
+      expect(byId(result.current, "stash").disabledReason).toBe(
+        "There are no local changes to stash.",
+      ),
+    );
+    act(() => byId(result.current, "stash").perform());
+    expect(useActionDialogs.getState().current).toBeNull();
   });
 
   it("lists the global Actions with their shortcuts from the shortcut table", async () => {
