@@ -50,6 +50,9 @@ pub enum Scope {
 /// Classifies a path relative to the working-tree root (git-dir paths are given as
 /// `.git/...`, also for a linked worktree or submodule whose git dir lives elsewhere):
 /// - `.git/HEAD`, `.git/refs/**`, `.git/packed-refs` → refs;
+/// - the operation state (`MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `REBASE_HEAD`,
+///   `BISECT_LOG`, `BISECT_START`, `AUTO_MERGE`, `rebase-merge/`, `rebase-apply/`,
+///   `sequencer/`) → refs (it decides `operation`);
 /// - `.git/index` → worktree; `.git/config` → config;
 /// - any `*.lock`, `.git/objects/**`, `.git/logs/**` and everything else under `.git`
 ///   → nothing;
@@ -66,6 +69,12 @@ pub fn classify(rel: &Path) -> Option<Scope> {
     let top = rest[0].to_str()?;
     match (top, rest.len()) {
         ("refs", _) | ("HEAD", 1) | ("packed-refs", 1) => Some(Scope::Refs),
+        (
+            "MERGE_HEAD" | "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "REBASE_HEAD" | "BISECT_LOG"
+            | "BISECT_START" | "AUTO_MERGE",
+            1,
+        )
+        | ("rebase-merge" | "rebase-apply" | "sequencer", _) => Some(Scope::Refs),
         ("index", 1) => Some(Scope::Worktree),
         ("config", 1) => Some(Scope::Config),
         _ => None,
@@ -417,6 +426,8 @@ struct Window {
     /// Per-directory strategy: what to recompute of the watched set when the window
     /// ends.
     resync: Resync,
+    /// The git dir's `index` changed in this window.
+    git_index: bool,
 }
 
 impl Window {
@@ -543,6 +554,9 @@ impl Classifier {
             if changes_ignore_rules(&rel) {
                 self.dirty = true;
             }
+            if rel == Path::new(".git/index") {
+                w.git_index = true;
+            }
             match classify(&rel) {
                 Some(Scope::Refs) => w.scope.refs = true,
                 Some(Scope::Config) => w.scope.config = true,
@@ -556,6 +570,31 @@ impl Classifier {
                 None => {}
             }
         }
+    }
+
+    /// Ends a window: while an operation is in progress an index change also counts as
+    /// refs, since `conflictedCount` is read with them. One `exists` sweep per window.
+    fn finish(&self, w: &mut Window) {
+        if w.git_index && !w.scope.refs && self.operation_in_progress() {
+            w.scope.refs = true;
+        }
+    }
+
+    fn operation_in_progress(&self) -> bool {
+        let Some(dir) = self.targets.git_dirs.first() else {
+            return false;
+        };
+        [
+            "MERGE_HEAD",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "REBASE_HEAD",
+            "rebase-merge",
+            "rebase-apply",
+            "sequencer",
+        ]
+        .iter()
+        .any(|n| dir.join(n).exists())
     }
 
     /// The current ignore matcher, rebuilt first when its inputs changed. `None` when
@@ -863,6 +902,7 @@ impl<B: WatchBackend> Pipeline<B> {
         if w.resync != Resync::No && self.resync(w.resync) {
             w.error = Some(WATCH_LIMIT_MESSAGE.to_string());
         }
+        self.classifier.finish(&mut w);
         self.publish();
         if let Some(e) = w.error {
             on_error(e);
@@ -1330,6 +1370,36 @@ mod tests {
     }
 
     #[test]
+    fn index_change_counts_as_refs_only_during_an_operation() {
+        let t = TestRepo::new();
+        t.commit("a.txt", "a", "init");
+        let mut c = classifier(&t);
+        let git_dir = std::fs::canonicalize(t.path()).unwrap().join(".git");
+        let finished = |c: &mut Classifier| {
+            let mut w = absorbed(c, vec![modify(git_dir.join("index"))]);
+            assert!(w.scope.worktree, "{w:?}");
+            c.finish(&mut w);
+            w.scope
+        };
+        assert_eq!(finished(&mut c), scope(false, true));
+        std::fs::write(git_dir.join("MERGE_HEAD"), "0".repeat(40)).unwrap();
+        assert_eq!(finished(&mut c), scope(true, true));
+        std::fs::remove_file(git_dir.join("MERGE_HEAD")).unwrap();
+        std::fs::create_dir(git_dir.join("rebase-merge")).unwrap();
+        assert_eq!(finished(&mut c), scope(true, true));
+        std::fs::remove_dir(git_dir.join("rebase-merge")).unwrap();
+        assert_eq!(finished(&mut c), scope(false, true));
+        // A worktree edit alone never triggers the check.
+        std::fs::write(git_dir.join("CHERRY_PICK_HEAD"), "0").unwrap();
+        let mut w = absorbed(
+            &mut c,
+            vec![modify(git_dir.parent().unwrap().join("a.txt"))],
+        );
+        c.finish(&mut w);
+        assert_eq!(w.scope, scope(false, true));
+    }
+
+    #[test]
     fn classify_table() {
         let cases: &[(&str, Option<Scope>)] = &[
             (".git/HEAD", Some(Scope::Refs)),
@@ -1349,6 +1419,22 @@ mod tests {
             (".git/config.lock", None),
             (".git/packed-refs.lock", None),
             (".git/refs/heads/main.lock", None),
+            (".git/MERGE_HEAD", Some(Scope::Refs)),
+            (".git/CHERRY_PICK_HEAD", Some(Scope::Refs)),
+            (".git/REVERT_HEAD", Some(Scope::Refs)),
+            (".git/REBASE_HEAD", Some(Scope::Refs)),
+            (".git/BISECT_LOG", Some(Scope::Refs)),
+            (".git/BISECT_START", Some(Scope::Refs)),
+            (".git/AUTO_MERGE", Some(Scope::Refs)),
+            (".git/rebase-merge", Some(Scope::Refs)),
+            (".git/rebase-merge/git-rebase-todo", Some(Scope::Refs)),
+            (".git/rebase-apply", Some(Scope::Refs)),
+            (".git/rebase-apply/next", Some(Scope::Refs)),
+            (".git/sequencer", Some(Scope::Refs)),
+            (".git/sequencer/todo", Some(Scope::Refs)),
+            (".git/MERGE_HEAD.lock", None),
+            (".git/MERGE_MSG", None),
+            (".git/MERGE_HEAD/x", None),
             (".git/ORIG_HEAD", None),
             (".git/FETCH_HEAD", None),
             (".git/COMMIT_EDITMSG", None),
@@ -1550,6 +1636,24 @@ mod tests {
     fn cli_commit_invalidates_refs() {
         let w = watched();
         w.repo.commit("b.txt", "b\n", "second");
+        w.wait_for(|s| s.refs);
+    }
+
+    #[test]
+    fn cli_merge_start_and_abort_invalidate_refs() {
+        let w = watched_with(|r| {
+            r.git(&["checkout", "-b", "other"]);
+            r.commit("a.txt", "theirs\n", "theirs");
+            r.git(&["checkout", "-"]);
+            r.commit("a.txt", "ours\n", "ours");
+        });
+        assert!(
+            w.repo.try_git(&["merge", "other"]).is_err(),
+            "must conflict"
+        );
+        w.wait_for(|s| s.refs);
+        w.settle();
+        w.repo.git(&["merge", "--abort"]);
         w.wait_for(|s| s.refs);
     }
 
