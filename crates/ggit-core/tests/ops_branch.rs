@@ -707,4 +707,46 @@ fn classify_error_rules_per_kind() {
         None
     );
     assert_eq!(classify_error(OpKind::Stash, "already exists"), None);
+
+    // Hook output that mentions the words mid-line is not git's refusal.
+    let hook =
+        "hook: the file already exists, merge conflict ahead\nhook: tag 'x' already exists\n";
+    for k in [
+        OpKind::Checkout,
+        OpKind::Branch,
+        OpKind::Tag,
+        OpKind::Merge,
+        OpKind::Stash,
+    ] {
+        assert_eq!(classify_error(k, hook), None, "{k:?}");
+    }
+}
+
+#[test]
+fn leave_commits_ignores_commits_the_target_keeps() {
+    let t = test_repo();
+    let base = t.commit("a.txt", "a", "base");
+    t.git(&["checkout", "-q", "--detach", &base]);
+    let mid = t.commit("b.txt", "b", "orphan 1");
+    let tip = t.commit("c.txt", "c", "orphan 2");
+    let repo = open(t.path()).unwrap();
+    // Detached HEAD is `tip`; an unreferenced ancestor-or-descendant target keeps it.
+    t.git(&["checkout", "-q", "--detach", &mid]);
+    let plan = plan_checkout(&repo, CheckoutTarget::Detached { oid: tip.clone() }).unwrap();
+    assert_eq!(plan.risky, None);
+    let plan = plan_create_branch(&repo, "up", &tip, true).unwrap();
+    assert_eq!(plan.risky, None);
+    // A target that does not contain the HEAD commits still warns (HEAD `mid`, whose
+    // commit is reachable from `tip`, so use a side commit instead).
+    t.git(&["checkout", "-q", "--detach", &base]);
+    let side = t.commit("d.txt", "d", "side");
+    t.git(&["checkout", "-q", "--detach", &tip]);
+    let plan = plan_checkout(&repo, CheckoutTarget::Detached { oid: side }).unwrap();
+    assert_eq!(
+        plan.risky,
+        Some(RiskyConsequence::LeaveCommits {
+            count: 2,
+            head: short(&tip)
+        })
+    );
 }

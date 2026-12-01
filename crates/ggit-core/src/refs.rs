@@ -93,8 +93,20 @@ pub fn unique_commit_count(
     tip: ObjectId,
     exclude_ref: Option<&str>,
 ) -> Result<u32, RepoError> {
+    unique_commit_count_keeping(repo, tip, exclude_ref, None)
+}
+
+/// Like [`unique_commit_count`], but commits reachable from `keep` (a commit HEAD is
+/// about to move to) are not counted either.
+pub(crate) fn unique_commit_count_keeping(
+    repo: &Repo,
+    tip: ObjectId,
+    exclude_ref: Option<&str>,
+    keep: Option<ObjectId>,
+) -> Result<u32, RepoError> {
     let repo = repo.gix();
     let mut hidden: HashSet<ObjectId> = HashSet::new();
+    hidden.extend(keep);
     let platform = repo.references().map_err(git_err)?;
     let iters = [
         platform.local_branches().map_err(git_err)?,

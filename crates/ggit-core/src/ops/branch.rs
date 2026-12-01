@@ -5,7 +5,7 @@
 //! id here, so nothing user-supplied that could parse as an option reaches git.
 
 use super::{invocation, OpKind, OpPlan, RiskyConsequence};
-use crate::refs::{check_ref_name, unique_commit_count, RefKind};
+use crate::refs::{check_ref_name, unique_commit_count, unique_commit_count_keeping, RefKind};
 use crate::repo::{
     operation, remote_names_longest_first, split_remote_branch, Repo, RepoError, RepoOperation,
 };
@@ -28,21 +28,16 @@ pub(super) fn git_err(e: impl std::fmt::Display) -> RepoError {
 
 /// Refuses while a merge, rebase, cherry-pick, ... is unfinished.
 pub(super) fn ensure_idle(repo: &gix::Repository) -> Result<(), RepoError> {
-    match operation(repo) {
-        RepoOperation::None => Ok(()),
-        other => {
-            let name = match other {
-                RepoOperation::None => "none",
-                RepoOperation::Merging => "merging",
-                RepoOperation::Rebasing => "rebasing",
-                RepoOperation::CherryPicking => "cherryPicking",
-                RepoOperation::Reverting => "reverting",
-                RepoOperation::Bisecting => "bisecting",
-                RepoOperation::ApplyingMailbox => "applyingMailbox",
-            };
-            Err(RepoError::OperationInProgress(name.to_string()))
-        }
-    }
+    let name = match operation(repo) {
+        RepoOperation::None => return Ok(()),
+        RepoOperation::Merging => "merging",
+        RepoOperation::Rebasing => "rebasing",
+        RepoOperation::CherryPicking => "cherryPicking",
+        RepoOperation::Reverting => "reverting",
+        RepoOperation::Bisecting => "bisecting",
+        RepoOperation::ApplyingMailbox => "applyingMailbox",
+    };
+    Err(RepoError::OperationInProgress(name.to_string()))
 }
 
 /// Resolves a full object id or a full ref name (`refs/...`) to the commit it names;
@@ -114,7 +109,7 @@ fn leave_commits_risk(
     if keep == Some(head) {
         return Ok(None);
     }
-    let count = unique_commit_count(repo, head, None)?;
+    let count = unique_commit_count_keeping(repo, head, None, keep)?;
     Ok((count > 0).then(|| RiskyConsequence::LeaveCommits {
         count,
         head: head.to_hex_with_len(7).to_string(),

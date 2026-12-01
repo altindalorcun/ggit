@@ -194,6 +194,14 @@ fn failure_text(out: &CommandOutput) -> String {
     }
 }
 
+/// `needle` occurs in `output`; with a leading `^`, at the start of one of its lines.
+fn matches_needle(output: &str, needle: &str) -> bool {
+    match needle.strip_prefix('^') {
+        Some(prefix) => output.lines().any(|l| l.starts_with(prefix)),
+        None => output.contains(needle),
+    }
+}
+
 /// Maps git's failure output (see [`execute`]) from a plan of `kind` to an error kind
 /// the UI can act on, or `None` when it is not one of the known cases. Only failures
 /// the plan's own command produces are recognized, so a commit hook that prints
@@ -239,10 +247,15 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
         ],
         ErrorKind::CheckoutConflict,
     );
-    const CHECKOUT: &[(&[&str], ErrorKind)] =
-        &[OVERWRITTEN, (&["already exists"], ErrorKind::RefExists)];
+    // A leading `^` anchors the needle to the start of a line, so a hook's output that
+    // merely mentions the words is not taken for git's own refusal.
+    const BRANCH_EXISTS: (&[&str], ErrorKind) = (
+        &["^fatal: a branch named '", "^fatal: A branch named '"],
+        ErrorKind::RefExists,
+    );
+    const CHECKOUT: &[(&[&str], ErrorKind)] = &[OVERWRITTEN, BRANCH_EXISTS];
     const BRANCH: &[(&[&str], ErrorKind)] = &[
-        (&["already exists"], ErrorKind::RefExists),
+        BRANCH_EXISTS,
         (
             &[
                 "Cannot delete branch",
@@ -253,15 +266,14 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
             ErrorKind::BranchCheckedOut,
         ),
     ];
-    const TAG: &[(&[&str], ErrorKind)] = &[(&["already exists"], ErrorKind::RefExists)];
+    const TAG: &[(&[&str], ErrorKind)] = &[(&["^fatal: tag '"], ErrorKind::RefExists)];
     const MERGE: &[(&[&str], ErrorKind)] =
-        &[OVERWRITTEN, (&["CONFLICT"], ErrorKind::MergeConflict)];
+        &[OVERWRITTEN, (&["^CONFLICT ("], ErrorKind::MergeConflict)];
     const STASH: &[(&[&str], ErrorKind)] = &[
         (&["No local changes to save"], ErrorKind::NothingToStash),
         (
             &[
-                "CONFLICT",
-                "conflict",
+                "^CONFLICT (",
                 "would be overwritten by merge",
                 "would be overwritten by checkout",
             ],
@@ -280,7 +292,7 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
     };
     table
         .iter()
-        .find(|(needles, _)| needles.iter().any(|n| output.contains(n)))
+        .find(|(needles, _)| needles.iter().any(|n| matches_needle(output, n)))
         .map(|(_, kind)| *kind)
 }
 
