@@ -43,6 +43,7 @@ const ERROR_KINDS: Record<ErrorKind, true> = {
   mergeConflict: true,
   nothingToStash: true,
   stashConflict: true,
+  stashBlocked: true,
   operationInProgress: true,
   notMerging: true,
 };

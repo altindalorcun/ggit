@@ -25,6 +25,18 @@ export function overwrittenFiles(stderr: string): string[] {
   return files;
 }
 
+/**
+ * The files git refused to overwrite, for a message: `a, b, c` (hidden characters spelled
+ * out), the first few and "and N more files" for a long list, `null` when git named none.
+ */
+export function overwrittenList(stderr: string, t: TFunction): string | null {
+  const files = overwrittenFiles(stderr);
+  if (files.length === 0) return null;
+  const named = files.slice(0, MAX_NAMED_FILES).map(escapeHidden).join(", ");
+  const rest = files.length - MAX_NAMED_FILES;
+  return rest > 0 ? t("gitAction.andMoreFiles", { files: named, count: rest }) : named;
+}
+
 /** git's output for Details: hidden characters spelled out, line breaks and tabs kept. */
 export function displayOutput(text: string): string {
   return text
@@ -39,12 +51,9 @@ export function displayOutput(text: string): string {
  * Details, and a "Stash changes" action.
  */
 export function toastCheckoutConflict(error: IpcError, t: TFunction, openStash: () => void): void {
-  const files = overwrittenFiles(error.message);
-  const named = files.slice(0, MAX_NAMED_FILES).map(escapeHidden).join(", ");
-  const rest = files.length - MAX_NAMED_FILES;
-  const list = rest > 0 ? t("gitAction.andMoreFiles", { files: named, count: rest }) : named;
+  const list = overwrittenList(error.message, t);
   const what =
-    files.length > 0
+    list !== null
       ? t("branches.checkoutConflict.files", { files: list })
       : t("branches.checkoutConflict.noFiles");
   toast(`${what} ${t("branches.checkoutConflict.hint")}`, {

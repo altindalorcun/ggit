@@ -49,8 +49,11 @@ pub enum ErrorKind {
     MergeConflict,
     /// `git stash` found no local changes to save.
     NothingToStash,
-    /// Applying or popping a stash conflicted or would overwrite local changes.
+    /// Applying or popping a stash left conflicts in the working tree (the stash is kept).
     StashConflict,
+    /// Applying or popping a stash was refused because it would overwrite local changes:
+    /// nothing was applied, and the stash is kept.
+    StashBlocked,
     /// Another operation (merge, rebase, cherry-pick, ...) is already in progress.
     OperationInProgress,
     /// A merge abort or continue was requested but no merge is in progress.

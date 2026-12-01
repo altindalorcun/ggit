@@ -139,6 +139,7 @@ fn new_error_kinds_use_camel_case_on_the_wire() {
         (ErrorKind::MergeConflict, "mergeConflict"),
         (ErrorKind::NothingToStash, "nothingToStash"),
         (ErrorKind::StashConflict, "stashConflict"),
+        (ErrorKind::StashBlocked, "stashBlocked"),
         (ErrorKind::OperationInProgress, "operationInProgress"),
         (ErrorKind::NotMerging, "notMerging"),
     ] {

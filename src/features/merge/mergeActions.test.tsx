@@ -158,6 +158,20 @@ describe("merge and stash outcomes", () => {
     expect(getCommitDetail).not.toHaveBeenCalled();
   });
 
+  it("judges against HEAD read fresh, not the cached refs (HEAD moved outside ggit)", async () => {
+    const hook = renderHook(() => useTargetActions(TAB, { kind: "local", name: "feat" }), {
+      wrapper,
+    });
+    await waitFor(() => expect(byId(hook.result.current, "merge").disabled).toBe(false));
+    // A terminal fast-forwards main to feat; no refresh has reached the cache yet.
+    current = refs({ head: { kind: "branch", name: "main", target: FEAT } });
+    vi.mocked(runPlan).mockResolvedValue({ generation: 2 });
+    vi.mocked(getCommitDetail).mockResolvedValue(detail(FEAT, [MAIN]));
+    await act(async () => byId(hook.result.current, "merge").perform());
+    expect(await screen.findByText("Already up to date")).toBeInTheDocument();
+    expect(screen.queryByText(/Fast-forwarded/)).not.toBeInTheDocument();
+  });
+
   it("escapes the source name in the toast", async () => {
     const name = "fe‮at";
     current = refs({
@@ -197,10 +211,12 @@ describe("merge and stash outcomes", () => {
   });
 
   it("says a conflicting stash was kept and its conflicts are in the working tree", async () => {
+    // A modify/delete pop: git reports it on stdout only, so the message the backend
+    // sends starts with its own prefix, not with the CONFLICT line. The kind decides.
     vi.mocked(runPlan).mockRejectedValue({
       kind: "stashConflict",
       message:
-        "CONFLICT (content): Merge conflict in a.txt\nThe stash entry is kept in case you need it again.",
+        "git exited with code 1: CONFLICT (modify/delete): a.txt deleted in Updated upstream and modified in Stashed changes.\nThe stash entry is kept in case you need it again.",
     });
     await perform({ kind: "stash", index: 0, id: STASH0 }, "popStash");
     expect(planStashPop).toHaveBeenCalledWith("/r/a", 0, STASH0);
@@ -212,16 +228,26 @@ describe("merge and stash outcomes", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("says a stash git refused to apply over local changes was kept", async () => {
+  it("says a stash git refused to apply over local changes wasn't applied, naming the files", async () => {
     vi.mocked(runPlan).mockRejectedValue({
-      kind: "stashConflict",
+      kind: "stashBlocked",
       message:
-        "error: Your local changes to the following files would be overwritten by merge:\n\ta.txt\nPlease commit your changes or stash them before you merge.\nAborting",
+        "git exited with code 1: error: Your local changes to the following files would be overwritten by merge:\n\ta.txt\n\tb‮c.txt\nPlease commit your changes or stash them before you merge.\nAborting",
     });
     await perform({ kind: "stash", index: 0, id: STASH0 }, "applyStash");
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
-      "Your local changes would be overwritten, so the stash wasn't applied. It's still in the list.",
+      "The stash wasn't applied: local changes to a.txt, b\\u202ec.txt would be overwritten. The stash is still in the list.",
+    );
+    expect(screen.queryByText(/conflicts are marked/)).not.toBeInTheDocument();
+  });
+
+  it("says a blocked stash wasn't applied even when git named no files", async () => {
+    vi.mocked(runPlan).mockRejectedValue({ kind: "stashBlocked", message: "" });
+    await perform({ kind: "stash", index: 0, id: STASH0 }, "popStash");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "The stash wasn't applied: local changes to these files would be overwritten. The stash is still in the list.",
     );
   });
 });

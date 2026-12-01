@@ -2249,6 +2249,11 @@ mod tests {
         for e in [K::MergeConflict, K::StashConflict] {
             assert_eq!(invalidation_for(OpKind::Merge, Err(e)), scope(true, true));
         }
+        // A refused stash apply/pop touched nothing git tracks: no refs refresh.
+        assert_eq!(
+            invalidation_for(OpKind::Stash, Err(K::StashBlocked)),
+            scope(false, true)
+        );
     }
 
     #[tokio::test]
@@ -2362,6 +2367,20 @@ mod tests {
         assert!(c.refs && c.worktree && !c.config, "{c:?}");
         assert!(c.graph_generation > graph);
         // A conflicted pop keeps the stash.
+        assert_eq!(f.t.git(&["stash", "list"]).lines().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn blocked_stash_pop_refreshes_only_the_worktree() {
+        let f = fixture().await;
+        f.write("a.txt", "stashed\n");
+        f.t.git(&["stash", "push", "-q", "-m", "s"]);
+        f.write("a.txt", "local edit\n");
+        let st = f.s.refs(&f.id).await.unwrap().stashes[0].target.clone();
+        let plan = f.s.plan_stash_op(&f.id, StashOp::Pop, 0, st).await.unwrap();
+        assert_eq!(kind(f.run(&plan).await), K::StashBlocked);
+        let c = f.last_change();
+        assert!(!c.refs && c.worktree && !c.config, "{c:?}");
         assert_eq!(f.t.git(&["stash", "list"]).lines().count(), 1);
     }
 }

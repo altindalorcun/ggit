@@ -273,15 +273,18 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
     const TAG: &[(&[&str], ErrorKind)] = &[(&["^fatal: tag '"], ErrorKind::RefExists)];
     const MERGE: &[(&[&str], ErrorKind)] =
         &[OVERWRITTEN, (&["^CONFLICT ("], ErrorKind::MergeConflict)];
+    // A `CONFLICT (` line means git applied the stash and left conflicts: checked before
+    // the refusal, which git prints only when it applied nothing (and then never prints a
+    // `CONFLICT (` line), so neither can stand in for the other.
     const STASH: &[(&[&str], ErrorKind)] = &[
         (&["No local changes to save"], ErrorKind::NothingToStash),
+        (&["^CONFLICT ("], ErrorKind::StashConflict),
         (
             &[
-                "^CONFLICT (",
                 "would be overwritten by merge",
                 "would be overwritten by checkout",
             ],
-            ErrorKind::StashConflict,
+            ErrorKind::StashBlocked,
         ),
     ];
     let table: &[(&[&str], ErrorKind)] = match kind {

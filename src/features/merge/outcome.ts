@@ -4,13 +4,10 @@ import { toast } from "../../design/primitives";
 import type { IpcError } from "../../ipc/errors";
 import { getRefs } from "../../ipc/repo";
 import { escapeHidden } from "../actions/commandText";
-import { displayOutput } from "../branches/checkoutConflict";
+import { displayOutput, overwrittenList } from "../branches/checkoutConflict";
 import { fetchCommitDetail } from "../commit-detail/queries";
 
 const SHORT_SHA = 7;
-
-/** git's mark of a path it left conflicted (`CONFLICT (content): Merge conflict in a.txt`). */
-const CONFLICT_LINE = /^CONFLICT \(/m;
 
 export interface MergeResult {
   repoId: string;
@@ -66,16 +63,20 @@ export async function toastMergeConflict(repoId: string, t: TFunction): Promise<
 }
 
 /**
- * A stash that didn't apply cleanly is never lost: either its changes are in the working
- * tree with conflicts marked (a calm note), or git refused to overwrite local changes and
- * applied nothing (an error, with git's words under Details). Both say the stash is kept.
+ * A stash that applied with conflicts (`stashConflict`) is kept, and its conflicts are
+ * marked in the working tree: a calm note, not an error.
  */
-export function toastStashConflict(error: IpcError, t: TFunction): void {
-  if (CONFLICT_LINE.test(error.message)) {
-    toast(t("stash.conflicts"), { kind: "info" });
-    return;
-  }
-  toast(t("stash.refused"), {
+export function toastStashConflict(t: TFunction): void {
+  toast(t("stash.conflicts"), { kind: "info" });
+}
+
+/**
+ * A stash git refused to apply over local changes (`stashBlocked`): nothing was applied
+ * and the stash is kept. Names the files git named, with git's words under Details.
+ */
+export function toastStashBlocked(error: IpcError, t: TFunction): void {
+  const files = overwrittenList(error.message, t);
+  toast(files === null ? t("gitAction.errors.stashBlocked") : t("stash.blocked", { files }), {
     kind: "error",
     details:
       error.message.trim() === ""

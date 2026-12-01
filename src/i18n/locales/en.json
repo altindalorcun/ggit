@@ -294,7 +294,8 @@
       "branchCheckedOut": "This branch is checked out in another worktree.",
       "mergeConflict": "The merge stopped because of conflicts. Resolve them to continue.",
       "nothingToStash": "There are no local changes to stash.",
-      "stashConflict": "The stash couldn't be applied cleanly because of conflicts or local changes.",
+      "stashConflict": "The stash applied with conflicts and was kept. Resolve the conflicts in the working tree.",
+      "stashBlocked": "The stash wasn't applied: local changes to these files would be overwritten. The stash is still in the list.",
       "operationInProgress": "Another operation is still in progress. Finish or abort it first.",
       "notMerging": "No merge is in progress.",
       "unknown": "Something went wrong."
@@ -466,7 +467,7 @@
     "header": "Stash · {{message}}",
     "actions": "Stash actions",
     "conflicts": "The stash was kept. Its changes conflict with your files; the conflicts are marked in the working tree.",
-    "refused": "Your local changes would be overwritten, so the stash wasn't applied. It's still in the list."
+    "blocked": "The stash wasn't applied: local changes to {{files}} would be overwritten. The stash is still in the list."
   },
   "merge": {
     "fastForwarded": "Fast-forwarded to {{short}}",

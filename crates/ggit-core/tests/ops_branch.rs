@@ -692,6 +692,15 @@ fn classify_error_rules_per_kind() {
             OpKind::Stash,
             "error: Your local changes to the following files would be overwritten by merge:\n\ta.txt\n"
         ),
+        Some(E::StashBlocked)
+    );
+    // `git stash pop` of a modify/delete conflict: git reports it on stdout only, and the
+    // failure text starts with that line.
+    assert_eq!(
+        classify_error(
+            OpKind::Stash,
+            "CONFLICT (modify/delete): a.txt deleted in Updated upstream and modified in Stashed changes.\nThe stash entry is kept in case you need it again.\n"
+        ),
         Some(E::StashConflict)
     );
 

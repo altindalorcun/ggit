@@ -294,7 +294,8 @@
       "branchCheckedOut": "Bu branch başka bir worktree'de checkout edilmiş.",
       "mergeConflict": "Merge çakışmalar yüzünden durdu. Devam etmek için çakışmaları çözün.",
       "nothingToStash": "Stash'lenecek yerel değişiklik yok.",
-      "stashConflict": "Stash, çakışmalar ya da yerel değişiklikler yüzünden temiz uygulanamadı.",
+      "stashConflict": "Stash çakışmalarla uygulandı ve korundu. Çakışmaları çalışma dizininde çözün.",
+      "stashBlocked": "Stash uygulanmadı: bu dosyalardaki yerel değişiklikler üzerine yazılacaktı. Stash listede duruyor.",
       "operationInProgress": "Başka bir işlem hâlâ sürüyor. Önce onu bitirin ya da iptal edin.",
       "notMerging": "Devam eden bir merge yok.",
       "unknown": "Bir şeyler ters gitti."
@@ -466,7 +467,7 @@
     "header": "Stash · {{message}}",
     "actions": "Stash eylemleri",
     "conflicts": "Stash korundu. Değişiklikleri dosyalarınızla çakışıyor; çakışmalar çalışma dizininde işaretlendi.",
-    "refused": "Yerel değişiklikleriniz üzerine yazılacağı için stash uygulanmadı. Stash listede duruyor."
+    "blocked": "Stash uygulanmadı: {{files}} dosyalarındaki yerel değişiklikler üzerine yazılacaktı. Stash listede duruyor."
   },
   "merge": {
     "fastForwarded": "{{short}} commit'ine fast-forward yapıldı",

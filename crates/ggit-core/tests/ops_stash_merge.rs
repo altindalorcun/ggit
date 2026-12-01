@@ -247,6 +247,55 @@ async fn pop_conflict_is_classified_from_real_git_and_keeps_the_stash() {
     assert_eq!(open(t.path()).unwrap().refs().unwrap().stashes.len(), 1);
 }
 
+#[tokio::test]
+async fn modify_delete_pop_is_a_conflict_even_with_only_stdout() {
+    let t = test_repo();
+    t.commit("a.txt", "base\n", "first");
+    t.stash("a.txt", "stashed\n", "s");
+    t.git(&["rm", "-q", "a.txt"]);
+    t.git(&["commit", "-q", "-m", "delete a"]);
+    let id = stash_id(&t, 0);
+    let repo = open(t.path()).unwrap();
+    let plan = plan_stash_pop(&repo, 0, &id).unwrap();
+    let text = run_failing(&t, &plan).await;
+    // git reports this conflict on stdout, so the failure text starts with it.
+    assert!(text.starts_with("CONFLICT (modify/delete)"), "{text}");
+    assert_eq!(
+        classify_error(OpKind::Stash, &text),
+        Some(ErrorKind::StashConflict),
+        "{text}"
+    );
+    // Applied: the stashed version is in the working tree, and the stash is kept.
+    assert_eq!(
+        std::fs::read_to_string(t.path().join("a.txt")).unwrap(),
+        "stashed\n"
+    );
+    assert_eq!(open(t.path()).unwrap().refs().unwrap().stashes.len(), 1);
+}
+
+#[tokio::test]
+async fn pop_over_a_local_edit_is_blocked_and_applies_nothing() {
+    let t = test_repo();
+    t.commit("a.txt", "base\n", "first");
+    t.stash("a.txt", "stashed\n", "s");
+    t.write("a.txt", "local edit\n");
+    let id = stash_id(&t, 0);
+    let repo = open(t.path()).unwrap();
+    let plan = plan_stash_pop(&repo, 0, &id).unwrap();
+    let text = run_failing(&t, &plan).await;
+    assert_eq!(
+        classify_error(OpKind::Stash, &text),
+        Some(ErrorKind::StashBlocked),
+        "{text}"
+    );
+    // Nothing applied: the local edit is untouched, and the stash is kept.
+    assert_eq!(
+        std::fs::read_to_string(t.path().join("a.txt")).unwrap(),
+        "local edit\n"
+    );
+    assert_eq!(open(t.path()).unwrap().refs().unwrap().stashes.len(), 1);
+}
+
 // ---- merge ---------------------------------------------------------------------------
 
 fn diverged_repo() -> TestRepo {

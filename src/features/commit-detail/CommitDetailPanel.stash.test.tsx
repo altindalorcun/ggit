@@ -20,6 +20,7 @@ import {
 } from "../../ipc/repo";
 import { GitActionHost } from "../actions/GitActionHost";
 import { useGitActionStore } from "../actions/useGitAction";
+import { useTargetActions } from "../actions/useRepoActions";
 import { resetGitReadiness } from "../git/useGitReady";
 import { useSelection } from "../graph/selection";
 import { useSettings } from "../settings/store";
@@ -81,6 +82,32 @@ function detail(id: string, message: string): CommitDetail {
   };
 }
 
+/** What `get_refs` answers; a run that removes a stash drops it from here. */
+let current: RefsSnapshot;
+
+/** Removes stash `id` from the refs once git runs, as a drop or a clean pop would. */
+function runRemovesStash(id: string) {
+  vi.mocked(runPlan).mockImplementation(async () => {
+    current = {
+      ...current,
+      stashes: current.stashes.filter((s) => s.target !== id).map((s, index) => ({ ...s, index })),
+    };
+    return { generation: 2 };
+  });
+}
+
+/** Pops the newest stash from elsewhere (the toolbar's Pop, say). */
+function PopNewest() {
+  const pop = useTargetActions(TAB, { kind: "stash", index: 0, id: STASH0 }).find(
+    (a) => a.id === "popStash",
+  );
+  return (
+    <button type="button" aria-disabled={pop?.disabled || undefined} onClick={pop?.perform}>
+      pop newest
+    </button>
+  );
+}
+
 function renderPanels() {
   render(
     <QueryClientProvider client={createQueryClient()}>
@@ -89,6 +116,7 @@ function renderPanels() {
         <aside id="detail-region">
           <CommitDetailPanel tab={TAB} />
         </aside>
+        <PopNewest />
         <GitActionHost />
         <Toaster dismissLabel="Dismiss" />
       </TooltipProvider>
@@ -121,7 +149,8 @@ describe("stash detail", () => {
       platform: "macos",
     });
     vi.mocked(getRefs).mockReset();
-    vi.mocked(getRefs).mockResolvedValue(REFS);
+    current = REFS;
+    vi.mocked(getRefs).mockImplementation(async () => current);
     // Stash commits are not in the graph.
     vi.mocked(findCommitRow).mockReset();
     vi.mocked(findCommitRow).mockResolvedValue({ row: null, graphGeneration: 1 });
@@ -190,6 +219,55 @@ describe("stash detail", () => {
     renderPanels();
     await user.click(await stashRow(/^spi/));
     expect(await screen.findByRole("region", { name: "Stash · spi\\u202eke" })).toBeInTheDocument();
+  });
+
+  it("clears the selection when the selected stash is dropped", async () => {
+    const user = userEvent.setup();
+    runRemovesStash(STASH0);
+    renderPanels();
+    await user.click(await stashRow(/^try the sidebar/));
+    const header = await screen.findByRole("region", { name: "Stash · try the sidebar" });
+    const drop = within(header).getByRole("button", { name: "Drop Stash…" });
+    await waitFor(() => expect(drop).not.toHaveAttribute("aria-disabled"));
+    await user.click(drop);
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Drop stash" }));
+
+    await waitFor(() => expect(useSelection.getState().selectedByTab[TAB.id]).toBeNull());
+    expect(await screen.findByText("No commit selected")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /^Stash/ })).not.toBeInTheDocument();
+  });
+
+  it("clears the selection when the selected stash is popped", async () => {
+    const user = userEvent.setup();
+    runRemovesStash(STASH0);
+    renderPanels();
+    await user.click(await stashRow(/^try the sidebar/));
+    const header = await screen.findByRole("region", { name: "Stash · try the sidebar" });
+    const pop = within(header).getByRole("button", { name: "Pop Stash" });
+    await waitFor(() => expect(pop).not.toHaveAttribute("aria-disabled"));
+    await user.click(pop);
+
+    await waitFor(() => expect(useSelection.getState().selectedByTab[TAB.id]).toBeNull());
+    expect(await screen.findByText("No commit selected")).toBeInTheDocument();
+  });
+
+  it("keeps an unrelated selection when another stash is popped", async () => {
+    const user = userEvent.setup();
+    runRemovesStash(STASH0);
+    renderPanels();
+    await user.click(await stashRow(/^spi/));
+    expect(useSelection.getState().selectedByTab[TAB.id]).toBe(STASH1);
+    const pop = screen.getByRole("button", { name: "pop newest" });
+    await waitFor(() => expect(pop).not.toHaveAttribute("aria-disabled"));
+    await user.click(pop);
+
+    await waitFor(() => expect(planStashPop).toHaveBeenCalledWith("/r/a", 0, STASH0));
+    await waitFor(() => expect(runPlan).toHaveBeenCalledTimes(1));
+    // The refreshed refs were read (the selection was a stash) and still hold it.
+    await waitFor(() => expect(getRefs).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(useSelection.getState().selectedByTab[TAB.id]).toBe(STASH1);
   });
 
   it("shows no stash header for an ordinary commit", async () => {
