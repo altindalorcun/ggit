@@ -94,9 +94,6 @@ pub struct StashEntry {
     pub index: u32,
     pub message: String,
     pub target: String,
-    /// Distinct paths the stash changes (against its first parent), plus the untracked
-    /// files it holds.
-    pub files: u32,
 }
 
 fn git_err(e: impl std::fmt::Display) -> RepoError {
@@ -302,8 +299,6 @@ fn stashes(repo: &gix::Repository) -> Result<Vec<StashEntry>, RepoError> {
             index,
             message,
             target: id.to_string(),
-            // Decoration only: an unreadable stash commit counts as 0 files.
-            files: crate::diff::stash_file_count(repo, id).unwrap_or(0),
         })
         .collect())
 }

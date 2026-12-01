@@ -25,22 +25,8 @@ const sha = (n: number) => `c${n}x`.padEnd(40, "0");
 const REFS: RefsSnapshot = {
   head: { kind: "branch", name: "main", target: sha(0) },
   local: [
-    {
-      name: "main",
-      target: sha(0),
-      upstream: "origin/main",
-      isHead: true,
-      ahead: null,
-      behind: null,
-    },
-    {
-      name: "feature/sidebar",
-      target: sha(60_000),
-      upstream: null,
-      isHead: false,
-      ahead: null,
-      behind: null,
-    },
+    { name: "main", target: sha(0), upstream: "origin/main", isHead: true, ahead: null, behind: null },
+    { name: "feature/sidebar", target: sha(60_000), upstream: null, isHead: false, ahead: null, behind: null },
   ],
   remotes: [
     {
@@ -53,7 +39,7 @@ const REFS: RefsSnapshot = {
     },
   ],
   tags: [{ name: "v0.1.0", target: sha(5), annotated: true }],
-  stashes: [{ index: 0, message: "On main: try the sidebar", target: sha(90), files: 2 }],
+  stashes: [{ index: 0, message: "On main: try the sidebar", target: sha(90) }],
   operation: "none",
   conflictedCount: 0,
 };

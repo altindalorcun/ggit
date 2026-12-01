@@ -201,7 +201,6 @@ async fn drop_is_risky_with_the_changed_path_count() {
     assert_eq!(index, 0);
     assert!(message.ends_with("three files"), "{message}");
     assert_eq!(files, 3);
-    assert_eq!(repo.refs().unwrap().stashes[0].files, 3);
     run(&t, &plan).await.unwrap();
     assert!(open(t.path()).unwrap().refs().unwrap().stashes.is_empty());
 }
@@ -332,6 +331,50 @@ async fn merge_keeps_the_full_name_when_the_short_one_is_ambiguous() {
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn merge_uses_the_full_name_when_a_branch_is_named_like_a_full_ref() {
+    let t = diverged_repo();
+    // A branch literally named `refs/heads/feat`, on its own commit.
+    t.git(&["branch", "other", "feat~1"]);
+    t.checkout("other");
+    let odd_tip = t.commit("d.txt", "d", "on odd");
+    t.git(&["branch", "refs/heads/feat"]);
+    t.checkout("main");
+    t.git(&["branch", "-D", "other"]);
+    let repo = open(t.path()).unwrap();
+    // `feat` itself is still safe to pass short...
+    let plan = plan_merge(&repo, "refs/heads/feat").unwrap();
+    assert_eq!(args(&plan)[0].last(), Some(&"feat"));
+    // ... but the odd branch's short name is a full ref name, so the full one is used.
+    let plan = plan_merge(&repo, "refs/heads/refs/heads/feat").unwrap();
+    assert_eq!(args(&plan)[0].last(), Some(&"refs/heads/refs/heads/feat"));
+    run(&t, &plan).await.unwrap();
+    let parents = t.git(&["rev-list", "--parents", "-n1", "HEAD"]);
+    assert!(
+        parents.split_whitespace().any(|p| p == odd_tip),
+        "{parents}"
+    );
+}
+
+#[test]
+fn merge_uses_the_full_name_for_pseudo_ref_lookalikes() {
+    let t = diverged_repo();
+    t.git(&["branch", "head", "feat"]);
+    let repo = open(t.path()).unwrap();
+    let plan = plan_merge(&repo, "refs/heads/head").unwrap();
+    assert_eq!(args(&plan)[0].last(), Some(&"refs/heads/head"));
+}
+
+#[test]
+fn merge_uses_the_full_name_when_a_local_branch_shadows_a_remote_one() {
+    let t = diverged_repo();
+    t.git(&["update-ref", "refs/remotes/origin/feat", "refs/heads/feat"]);
+    t.git(&["branch", "origin/feat", "main"]);
+    let repo = open(t.path()).unwrap();
+    let plan = plan_merge(&repo, "refs/remotes/origin/feat").unwrap();
+    assert_eq!(args(&plan)[0].last(), Some(&"refs/remotes/origin/feat"));
 }
 
 #[tokio::test]

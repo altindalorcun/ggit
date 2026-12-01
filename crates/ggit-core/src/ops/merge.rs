@@ -56,12 +56,27 @@ fn merge_arg(git: &gix::Repository, full: &str) -> Result<String, RepoError> {
     if short.starts_with('-') || id_like {
         return Ok(full.to_string());
     }
-    // The places `git rev-parse` looks, in order (gitrevisions(7)).
-    // A bare `short` is not looked up: gix would expand it to this very ref. Only
-    // pseudo-refs like `HEAD` or `FETCH_HEAD` live at the top of the git dir.
-    if short.bytes().all(|b| b.is_ascii_uppercase() || b == b'_') {
+    // `$GIT_DIR/<short>` is git's first rev-parse rule: pseudo-refs (any case, as the
+    // filesystem may be case-insensitive) and any file at that path win over branches.
+    const PSEUDO_REFS: [&str; 9] = [
+        "HEAD",
+        "FETCH_HEAD",
+        "ORIG_HEAD",
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "REBASE_HEAD",
+        "AUTO_MERGE",
+        "BISECT_HEAD",
+    ];
+    if short.starts_with("refs/")
+        || PSEUDO_REFS.iter().any(|p| p.eq_ignore_ascii_case(short))
+        || git.git_dir().join(short).symlink_metadata().is_ok()
+    {
         return Ok(full.to_string());
     }
+    // The remaining places `git rev-parse` looks, in order (gitrevisions(7)). A bare
+    // `short` is not looked up: gix would expand it to this very ref.
     let candidates = [
         format!("refs/{short}"),
         format!("refs/tags/{short}"),
