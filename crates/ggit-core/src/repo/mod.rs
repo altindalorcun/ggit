@@ -2,6 +2,7 @@
 
 mod refs;
 
+pub(crate) use refs::{operation, remote_names_longest_first, split_remote_branch};
 pub use refs::{
     LocalBranch, RefsSnapshot, RemoteBranch, RemoteGroup, RepoOperation, StashEntry, TagRef,
 };
@@ -37,6 +38,15 @@ pub enum RepoError {
     /// `reason` is a stable code (`empty`, `leadingDash`, ...) the UI translates.
     #[error("invalid ref name: {reason}")]
     InvalidRefName { reason: String },
+    #[error("{0} already exists")]
+    RefExists(String),
+    #[error("{0} not found")]
+    RefNotFound(String),
+    #[error("branch {0} is checked out")]
+    BranchCheckedOut(String),
+    /// The operation (`merging`, `rebasing`, ...) that must finish first.
+    #[error("another operation is in progress: {0}")]
+    OperationInProgress(String),
 }
 
 impl RepoError {
@@ -52,6 +62,10 @@ impl RepoError {
             RepoError::HunkUnavailable(_) => ErrorKind::HunkUnavailable,
             RepoError::IntentToAdd(_) => ErrorKind::IntentToAdd,
             RepoError::InvalidRefName { .. } => ErrorKind::InvalidRefName,
+            RepoError::RefExists(_) => ErrorKind::RefExists,
+            RepoError::RefNotFound(_) => ErrorKind::RefNotFound,
+            RepoError::BranchCheckedOut(_) => ErrorKind::BranchCheckedOut,
+            RepoError::OperationInProgress(_) => ErrorKind::OperationInProgress,
         }
     }
 }

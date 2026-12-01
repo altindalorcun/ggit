@@ -254,11 +254,14 @@ pub enum IndexRefresh {
     Failed,
 }
 
-/// The runner a plan executes with: commits get [`COMMIT_TIMEOUT`].
+/// The runner a plan executes with: commands that run hooks (commit, switch, merge) get
+/// [`COMMIT_TIMEOUT`].
 fn runner_for(plan: &OpPlan, cli: &GitCli) -> GitCli {
     match plan.kind {
-        OpKind::Commit => cli.clone().with_timeout(COMMIT_TIMEOUT),
-        OpKind::Paths | OpKind::Apply => cli.clone(),
+        OpKind::Commit | OpKind::Checkout | OpKind::Merge => {
+            cli.clone().with_timeout(COMMIT_TIMEOUT)
+        }
+        OpKind::Paths | OpKind::Apply | OpKind::Branch | OpKind::Tag | OpKind::Stash => cli.clone(),
     }
 }
 
@@ -637,7 +640,7 @@ impl Sessions {
             }
             let result = ops::execute(&cli, &session.root, Some(id), &plan).await;
             let scope = InvalidateScope {
-                refs: result.is_ok() && plan.kind == OpKind::Commit,
+                refs: result.is_ok() && plan.kind != OpKind::Paths && plan.kind != OpKind::Apply,
                 worktree: true,
                 config: false,
             };

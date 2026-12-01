@@ -154,24 +154,13 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
     }
     local.sort_by(|a, b| a.name.cmp(&b.name));
 
-    // Longest configured remote name first, so `team/alpha` wins over `team`.
-    let mut remote_names: Vec<String> = repo
-        .remote_names()
-        .into_iter()
-        .map(|n| n.to_string())
-        .collect();
-    remote_names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    let remote_names = remote_names_longest_first(repo);
     let mut groups: BTreeMap<String, Vec<RemoteBranch>> = BTreeMap::new();
     for r in platform.remote_branches().map_err(git_err)? {
         let Ok(mut r) = r else { continue };
         let short = r.name().shorten().to_string();
-        let configured = remote_names.iter().find_map(|r| {
-            short
-                .strip_prefix(r.as_str())
-                .and_then(|rest| rest.strip_prefix('/'))
-                .map(|name| (r.as_str(), name))
-        });
-        let Some((remote, name)) = configured.or_else(|| short.split_once('/')) else {
+        let configured = split_remote_branch(&remote_names, &short);
+        let Some((remote, name)) = configured else {
             continue;
         };
         if name == "HEAD" {
@@ -225,7 +214,35 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
     })
 }
 
-fn operation(repo: &gix::Repository) -> RepoOperation {
+/// Configured remote names, longest first, so `team/alpha` wins over `team`.
+pub(crate) fn remote_names_longest_first(repo: &gix::Repository) -> Vec<String> {
+    let mut names: Vec<String> = repo
+        .remote_names()
+        .into_iter()
+        .map(|n| n.to_string())
+        .collect();
+    names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    names
+}
+
+/// Splits a short remote-tracking name (`origin/feature/x`) into the remote and the
+/// branch name: the longest configured remote prefix, else the text before the first `/`.
+pub(crate) fn split_remote_branch<'a>(
+    remote_names: &'a [String],
+    short: &'a str,
+) -> Option<(&'a str, &'a str)> {
+    remote_names
+        .iter()
+        .find_map(|r| {
+            short
+                .strip_prefix(r.as_str())
+                .and_then(|rest| rest.strip_prefix('/'))
+                .map(|name| (r.as_str(), name))
+        })
+        .or_else(|| short.split_once('/'))
+}
+
+pub(crate) fn operation(repo: &gix::Repository) -> RepoOperation {
     use gix::state::InProgress as P;
     match repo.state() {
         None => RepoOperation::None,

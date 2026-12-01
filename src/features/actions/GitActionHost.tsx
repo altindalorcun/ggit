@@ -21,8 +21,19 @@ function fileList(files: readonly string[], t: TFunction): string {
 
 /** Exactly what a Risky Action loses, in plain language. */
 export function describeConsequence(risky: RiskyConsequence, t: TFunction): string {
-  if (risky.kind === "discardHunk") {
-    return t("gitAction.discardHunk", { count: risky.lines, path: risky.path });
+  switch (risky.kind) {
+    case "discardHunk":
+      return t("gitAction.discardHunk", { count: risky.lines, path: risky.path });
+    case "deleteBranch":
+      return t("gitAction.deleteBranch", { count: risky.uniqueCommits, name: risky.name });
+    case "leaveCommits":
+      return t("gitAction.leaveCommits", { count: risky.count, head: risky.head });
+    case "dropStash":
+      return t("gitAction.dropStash", { count: risky.files, message: risky.message });
+    case "abortMerge":
+      return t("gitAction.abortMerge", { count: risky.conflicted });
+    case "discardChanges":
+      break;
   }
   const parts: string[] = [];
   if (risky.delete.length > 0) {

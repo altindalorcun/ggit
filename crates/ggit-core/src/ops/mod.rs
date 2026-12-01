@@ -5,9 +5,16 @@
 //! Risky Action dialog needs. Nothing touches the repository until [`execute`] runs
 //! the plan, so the UI can preview the commands first.
 
+mod branch;
 mod commit;
 mod index;
 mod patch;
+mod tag;
+
+pub use branch::{
+    plan_checkout, plan_create_branch, plan_delete_branch, plan_rename_branch, CheckoutTarget,
+};
+pub use tag::{plan_create_tag, plan_delete_tag};
 
 pub use commit::plan_commit;
 pub use index::{
@@ -32,7 +39,11 @@ const PREVIEW_BYTES: usize = 4096;
 
 /// What a destructive plan loses, for the Risky Action dialog.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 #[ts(export)]
 pub enum RiskyConsequence {
     /// Files whose working-tree changes are reverted (`revert`) and untracked files
@@ -44,6 +55,20 @@ pub enum RiskyConsequence {
     /// One hunk of the working-tree changes of `path`; `lines` counts its added and
     /// deleted lines.
     DiscardHunk { path: String, lines: u32 },
+    /// Deleting branch `name`; `unique_commits` commits are on no other ref (0 when it
+    /// is fully merged).
+    DeleteBranch { name: String, unique_commits: u32 },
+    /// Leaving a detached HEAD (`head`, a short id) whose `count` commits no branch,
+    /// tag or remote-tracking branch reaches.
+    LeaveCommits { count: u32, head: String },
+    /// Dropping stash `index` (`message`), which holds changes to `files` files.
+    DropStash {
+        index: u32,
+        message: String,
+        files: u32,
+    },
+    /// Aborting a merge: `conflicted` files go back to their pre-merge state.
+    AbortMerge { conflicted: u32 },
 }
 
 /// One git invocation as the Command Preview shows it.
@@ -67,6 +92,16 @@ pub enum OpKind {
     Apply,
     /// `commit`.
     Commit,
+    /// `branch` (create without switching, rename, delete).
+    Branch,
+    /// `switch` (hooks run, so it gets the long timeout).
+    Checkout,
+    /// `tag`.
+    Tag,
+    /// `stash`.
+    Stash,
+    /// `merge` (hooks run, so it gets the long timeout).
+    Merge,
 }
 
 /// A validated write operation, ready to preview and run.
@@ -197,10 +232,51 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
         ],
         ErrorKind::PatchFailed,
     )];
+    const OVERWRITTEN: (&[&str], ErrorKind) = (
+        &[
+            "would be overwritten by checkout",
+            "would be overwritten by merge",
+        ],
+        ErrorKind::CheckoutConflict,
+    );
+    const CHECKOUT: &[(&[&str], ErrorKind)] =
+        &[OVERWRITTEN, (&["already exists"], ErrorKind::RefExists)];
+    const BRANCH: &[(&[&str], ErrorKind)] = &[
+        (&["already exists"], ErrorKind::RefExists),
+        (
+            &[
+                "Cannot delete branch",
+                "cannot delete branch",
+                "used by worktree at",
+                "checked out at",
+            ],
+            ErrorKind::BranchCheckedOut,
+        ),
+    ];
+    const TAG: &[(&[&str], ErrorKind)] = &[(&["already exists"], ErrorKind::RefExists)];
+    const MERGE: &[(&[&str], ErrorKind)] =
+        &[OVERWRITTEN, (&["CONFLICT"], ErrorKind::MergeConflict)];
+    const STASH: &[(&[&str], ErrorKind)] = &[
+        (&["No local changes to save"], ErrorKind::NothingToStash),
+        (
+            &[
+                "CONFLICT",
+                "conflict",
+                "would be overwritten by merge",
+                "would be overwritten by checkout",
+            ],
+            ErrorKind::StashConflict,
+        ),
+    ];
     let table: &[(&[&str], ErrorKind)] = match kind {
         OpKind::Commit => COMMIT,
         OpKind::Apply => APPLY,
         OpKind::Paths => &[],
+        OpKind::Checkout => CHECKOUT,
+        OpKind::Branch => BRANCH,
+        OpKind::Tag => TAG,
+        OpKind::Merge => MERGE,
+        OpKind::Stash => STASH,
     };
     table
         .iter()
