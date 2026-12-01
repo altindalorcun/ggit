@@ -3,7 +3,7 @@ import * as RadixDropdownMenu from "@radix-ui/react-dropdown-menu";
 import clsx from "clsx";
 import { Ellipsis } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { createContext, useContext, useRef } from "react";
+import { createContext, useContext } from "react";
 import type { KeyboardEvent, MouseEvent, ReactElement, ReactNode } from "react";
 import { IconButton } from "../IconButton";
 import { Kbd } from "../Kbd";
@@ -14,6 +14,48 @@ const MenuKind = createContext<"context" | "dropdown">("dropdown");
 
 /** How long a platform `contextmenu` after a keyboard open is taken as its echo. */
 const KEYBOARD_ECHO_MS = 500;
+
+/** When a context menu was last opened from the keyboard (one menu opens at a time). */
+let keyboardAt: number | null = null;
+
+/** Shift+F10 or the Menu key: the keyboard's right-click. */
+export function isContextMenuKey(e: KeyboardEvent<HTMLElement>): boolean {
+  return (
+    e.key === "ContextMenu" ||
+    (e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey)
+  );
+}
+
+/**
+ * Opens the `ContextMenu` whose trigger is `el` from the keyboard: a synthetic
+ * `contextmenu` under the start of its bottom edge, so the menu hangs from the element.
+ * The platform's own `contextmenu` for the same key press is then ignored (see
+ * `isKeyboardEcho`).
+ */
+export function openContextMenuFrom(el: HTMLElement): void {
+  const rect = el.getBoundingClientRect();
+  keyboardAt = performance.now();
+  el.dispatchEvent(
+    new window.MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.left + 8,
+      clientY: rect.bottom,
+    }),
+  );
+}
+
+/**
+ * True for the platform's own `contextmenu` that follows a keyboard open: the menu is
+ * already open, so the caller should `preventDefault` it.
+ */
+export function isKeyboardEcho(e: MouseEvent<HTMLElement>): boolean {
+  return (
+    e.nativeEvent.isTrusted &&
+    keyboardAt !== null &&
+    performance.now() - keyboardAt < KEYBOARD_ECHO_MS
+  );
+}
 
 export interface MenuItemProps {
   children: ReactNode;
@@ -73,41 +115,22 @@ export interface ContextMenuProps {
  * point. Arrow keys move through the items, Enter runs one, Esc closes.
  */
 export function ContextMenu({ items, children }: ContextMenuProps) {
-  /** When the last keyboard open happened, so the platform's own echo is ignored. */
-  const keyboardAt = useRef<number | null>(null);
-
   function onKeyDown(e: KeyboardEvent<HTMLElement>) {
-    const menuKey =
-      e.key === "ContextMenu" ||
-      (e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey);
-    if (!menuKey) return;
+    if (!isContextMenuKey(e)) return;
     e.preventDefault();
-    const el = e.currentTarget;
-    const rect = el.getBoundingClientRect();
-    keyboardAt.current = performance.now();
-    el.dispatchEvent(
-      new window.MouseEvent("contextmenu", {
-        bubbles: true,
-        cancelable: true,
-        clientX: rect.left + 8,
-        clientY: rect.bottom,
-      }),
-    );
+    openContextMenuFrom(e.currentTarget);
   }
 
   function onContextMenu(e: MouseEvent<HTMLElement>) {
     // Some platforms fire their own `contextmenu` for the same key: already open.
-    const at = keyboardAt.current;
-    if (e.nativeEvent.isTrusted && at !== null && performance.now() - at < KEYBOARD_ECHO_MS) {
-      e.preventDefault();
-    }
+    if (isKeyboardEcho(e)) e.preventDefault();
   }
 
   return (
     <MenuKind.Provider value="context">
       <RadixContextMenu.Root
         onOpenChange={(open) => {
-          if (!open) keyboardAt.current = null;
+          if (!open) keyboardAt = null;
         }}
       >
         <RadixContextMenu.Trigger asChild onKeyDown={onKeyDown} onContextMenu={onContextMenu}>

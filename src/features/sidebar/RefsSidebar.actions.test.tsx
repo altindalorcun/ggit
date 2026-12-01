@@ -334,6 +334,22 @@ describe("RefsSidebar actions", () => {
       expect(feat).not.toHaveTextContent("↑");
     });
 
+    it("stays with a focused row, and with its More menu open", async () => {
+      const user = userEvent.setup();
+      vi.mocked(getRefs).mockResolvedValue(withCounts(2, 1));
+      renderSidebar();
+      const main = await localRow(/^main/);
+      const label = "main, current branch, 2 commits ahead, 1 behind origin/main";
+      main.focus();
+      expect(main).toHaveAccessibleName(label);
+      expect(main).toHaveTextContent("↑2↓1");
+
+      await user.click(screen.getByRole("button", { name: "More actions for main" }));
+      expect(await screen.findByRole("menu")).toBeInTheDocument();
+      expect(main).toHaveAccessibleName(label);
+      expect(main).toHaveTextContent("↑2↓1");
+    });
+
     it("hides when in sync or not known", async () => {
       vi.mocked(getRefs).mockResolvedValue(withCounts(0, 0));
       renderSidebar();

@@ -111,10 +111,11 @@
 }
 
 /* Rows: icon column lines up under the header title */
+/* The trailing 30px is the More button's slot: badges never sit under it */
 .row {
   gap: 6px;
   height: 24px;
-  padding: 0 var(--space-2) 0 20px;
+  padding: 0 30px 0 20px;
   font-size: var(--text-md);
   letter-spacing: var(--tracking-md);
   line-height: 1;
@@ -179,7 +180,7 @@
   background: var(--accent);
 }
 
-/* The row's menus anchor here: the More button floats over its trailing edge */
+/* The row's menus anchor here: the More button sits in the row's trailing slot */
 .item {
   position: relative;
 }
@@ -191,7 +192,6 @@
   align-items: center;
   margin-left: auto;
   padding-left: var(--space-2);
-  transition: opacity var(--duration-fade) ease;
 }
 
 /* ↑2 ↓1: quiet, fixed-width digits so counts line up down the list */
@@ -215,22 +215,6 @@
   right: var(--space-1);
 }
 
-/* Where the More button appears on hover or focus, it takes the trailing text's place */
-@media (hover: hover) and (not (prefers-contrast: more)) {
-  [data-menu-row]:hover :is(.trailing, .secondary),
-  [data-menu-row]:focus-within :is(.trailing, .secondary),
-  [data-menu-row]:has(.more[data-state="open"]) :is(.trailing, .secondary) {
-    opacity: 0;
-  }
-}
-
-/* Where it always shows, the row keeps room for it */
-@media (hover: none) {
-  .row {
-    padding-right: 28px;
-  }
-}
-
 /* Gives way to the name first: it shrinks faster (weighted by its width) when tight */
 .secondary {
   flex: 0 3 auto;
@@ -240,7 +224,6 @@
   overflow: hidden;
   padding-left: var(--space-2);
   color: var(--text-tertiary);
-  transition: opacity var(--duration-fade) ease;
   font-size: var(--text-sm);
   letter-spacing: var(--tracking-sm);
   text-overflow: ellipsis;
@@ -310,10 +293,6 @@
 }
 
 @media (prefers-contrast: more) {
-  .row {
-    padding-right: 28px;
-  }
-
   .skeleton {
     background: var(--separator);
   }

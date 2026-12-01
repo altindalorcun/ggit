@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../app/queryClient";
@@ -15,7 +15,7 @@ import { resetGitReadiness } from "../git/useGitReady";
 import { resetRepoGenerations } from "../repo/generation";
 import { useSettings } from "../settings/store";
 import { GraphView } from "./GraphView";
-import { useSelection } from "./selection";
+import { useSelection, WIP } from "./selection";
 
 vi.mock("../../ipc/repo", () => ({
   findCommitRow: vi.fn(),
@@ -171,6 +171,20 @@ describe("GraphView menus", () => {
     expect(main).toHaveLength(6);
   });
 
+  it("never selects a row when one of its label's menu items is chosen", async () => {
+    const user = userEvent.setup();
+    renderGraph();
+    await screen.findByText("Commit 2");
+    const tag = within(rowOf("Commit 2") ?? document.body).getByText("v1");
+    await user.pointer({ keys: "[MouseRight]", target: tag });
+    await user.click(await screen.findByRole("menuitem", { name: "Create Branch Here…" }));
+    expect(useActionDialogs.getState().current?.dialog).toEqual({
+      kind: "createBranch",
+      from: { kind: "tag", name: "v1" },
+    });
+    expect(useSelection.getState().selectedByTab[TAB.id] ?? null).toBeNull();
+  });
+
   it("runs a commit Action from the row menu", async () => {
     const user = userEvent.setup();
     vi.mocked(planCheckout).mockResolvedValue({ planId: "p", commands: [], risky: null });
@@ -184,5 +198,90 @@ describe("GraphView menus", () => {
     await waitFor(() =>
       expect(planCheckout).toHaveBeenCalledWith("/r/a", { kind: "detached", oid: sha(4) }),
     );
+  });
+
+  describe("from the keyboard", () => {
+    const COMMIT_ITEMS = [
+      "Check Out c3x0000 (Detached)",
+      "Create Branch Here…",
+      "Create Tag Here…",
+    ];
+
+    /** Selects commit 3 by pointer, which leaves focus on the grid. */
+    async function focusCommit3() {
+      const user = userEvent.setup();
+      renderGraph();
+      await user.click(await screen.findByText("Commit 3"));
+      const grid = screen.getByRole("grid");
+      expect(grid).toHaveFocus();
+      const active = grid.getAttribute("aria-activedescendant");
+      expect(document.getElementById(active ?? "")).toHaveTextContent("Commit 3");
+      return { user, grid, active };
+    }
+
+    it("opens the active commit's menu with Shift+F10 and runs an item with the arrows and Enter", async () => {
+      const { user } = await focusCommit3();
+      await user.keyboard("{Shift>}{F10}{/Shift}");
+      const menu = await screen.findByRole("menu");
+      const items = () => within(menu).getAllByRole("menuitem");
+      expect(items().map((i) => i.textContent)).toEqual(COMMIT_ITEMS);
+      await waitFor(() => expect(items()[0]).not.toHaveAttribute("aria-disabled"));
+
+      await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+      expect(useActionDialogs.getState().current).toEqual({
+        tabId: TAB.id,
+        dialog: { kind: "createBranch", from: { kind: "commit", id: sha(3) } },
+      });
+      // Keys meant for the menu never move the graph's selection.
+      expect(useSelection.getState().selectedByTab[TAB.id]).toBe(sha(3));
+    });
+
+    it("opens it with the Menu key too, and Esc gives focus back to the grid on the same row", async () => {
+      const { user, grid, active } = await focusCommit3();
+      fireEvent.keyDown(grid, { key: "ContextMenu" });
+      const menu = await screen.findByRole("menu");
+      expect(
+        within(menu)
+          .getAllByRole("menuitem")
+          .map((i) => i.textContent),
+      ).toEqual(COMMIT_ITEMS);
+      expect(menu.contains(document.activeElement)).toBe(true);
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+      expect(grid).toHaveFocus();
+      expect(grid).toHaveAttribute("aria-activedescendant", active);
+    });
+
+    it("opens nothing on the WIP row", async () => {
+      const user = userEvent.setup();
+      vi.mocked(getStatus).mockResolvedValue({
+        head: { kind: "branch", name: "main", target: sha(0) },
+        upstream: null,
+        ahead: 0,
+        behind: 0,
+        staged: [],
+        unstaged: [{ path: "a.ts", oldPath: null, kind: "modified" }],
+        untracked: [],
+        conflicted: [],
+        needsIndexRefresh: false,
+        isClean: false,
+      });
+      useSelection.getState().select(TAB.id, WIP);
+      renderGraph();
+      await screen.findByText("Commit 3");
+      const grid = screen.getByRole("grid");
+      await waitFor(() =>
+        expect(
+          document.getElementById(grid.getAttribute("aria-activedescendant") ?? ""),
+        ).toHaveAttribute("aria-rowindex", "1"),
+      );
+      grid.focus();
+      await user.keyboard("{Shift>}{F10}{/Shift}");
+      fireEvent.keyDown(grid, { key: "ContextMenu" });
+      await act(async () => {});
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+      expect(grid).toHaveFocus();
+    });
   });
 });

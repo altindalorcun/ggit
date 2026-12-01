@@ -3,11 +3,19 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import clsx from "clsx";
 import { GitCommitHorizontal } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent, PointerEvent, ReactNode, RefObject } from "react";
+import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { DETAIL_REGION_ID } from "../../app/regions";
 import type { RepoTab } from "../../app/store/tabs";
-import { Button, ContextMenu, toast, Tooltip } from "../../design/primitives";
+import {
+  Button,
+  ContextMenu,
+  isContextMenuKey,
+  isKeyboardEcho,
+  openContextMenuFrom,
+  toast,
+  Tooltip,
+} from "../../design/primitives";
 import type { GraphPageRow } from "../../ipc/bindings/GraphPageRow";
 import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { toIpcError } from "../../ipc/errors";
@@ -94,6 +102,8 @@ const CommitRow = memo(function CommitRow({
   menu,
 }: CommitRowProps) {
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
+    // A label's menu is portaled out of the row, but React still bubbles its events here.
+    if (!e.currentTarget.contains(e.target as Node)) return;
     // Respond on press, not release.
     if (e.button === 0) onSelect(index);
   }
@@ -446,8 +456,35 @@ function GraphGrid({ tab, rows, badges, headId, wip, onScrolledChange }: GraphGr
       wipActive || activeIndex === null ? wipElementId(tab.id) : rowElementId(tab.id, activeIndex);
   }
 
+  /**
+   * Shift+F10 / the Menu key: the active commit row's menu, hanging from that row (the
+   * WIP row has none). Radix returns focus to the grid when it closes.
+   */
+  function openActiveRowMenu() {
+    if (wipActive || activeIndex === null) return;
+    const id = rowElementId(tab.id, activeIndex);
+    const el = document.getElementById(id);
+    if (el) {
+      openContextMenuFrom(el);
+      return;
+    }
+    // Scrolled out of view: bring it back, then open once it is rendered.
+    virtualizer.scrollToIndex(map.toDisplay(activeIndex), { align: "auto" });
+    requestAnimationFrame(() => {
+      const shown = document.getElementById(id);
+      if (shown) openContextMenuFrom(shown);
+    });
+  }
+
   /** Keys move through display rows; the WIP row is selected as WIP, never as an index. */
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    // Keys in a row's (portaled) menu bubble here through React: they're the menu's.
+    if (!e.currentTarget.contains(e.target as Node)) return;
+    if (isContextMenuKey(e)) {
+      e.preventDefault();
+      openActiveRowMenu();
+      return;
+    }
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const last = map.count - 1;
     const current = activeDisplay;
@@ -525,6 +562,10 @@ function GraphGrid({ tab, rows, badges, headId, wip, onScrolledChange }: GraphGr
         data-active-rendered={activeRendered || undefined}
         tabIndex={0}
         onKeyDown={onKeyDown}
+        onContextMenu={(e: MouseEvent<HTMLDivElement>) => {
+          // The platform's own event for a Menu key that already opened a row's menu.
+          if (isKeyboardEcho(e)) e.preventDefault();
+        }}
         onScroll={onScroll}
       >
         <div className={styles.content} style={{ height: virtualizer.getTotalSize() }}>
