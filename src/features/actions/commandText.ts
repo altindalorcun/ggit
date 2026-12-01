@@ -30,12 +30,31 @@ function ansiCQuote(arg: string): string {
     const cp = ch.codePointAt(0) ?? 0;
     if (ch === "\\") out += "\\\\";
     else if (ch === "'") out += "\\'";
-    else if (ch in NAMED_ESCAPES) out += NAMED_ESCAPES[ch];
-    else if (isHidden(cp) && cp <= 0xff) out += `\\x${cp.toString(16).padStart(2, "0")}`;
-    else if (isHidden(cp)) out += `\\u${cp.toString(16).padStart(4, "0")}`;
+    else if (isHidden(cp)) out += escapeCodePoint(ch, cp);
     else out += ch;
   }
   return `$'${out}'`;
+}
+
+/** `\x1b` / `\u202e` / `\n`: how a hidden code point is spelled out on screen. */
+function escapeCodePoint(ch: string, cp: number): string {
+  if (ch in NAMED_ESCAPES) return NAMED_ESCAPES[ch] ?? ch;
+  if (cp <= 0xff) return `\\x${cp.toString(16).padStart(2, "0")}`;
+  return `\\u${cp.toString(16).padStart(4, "0")}`;
+}
+
+/**
+ * Display-safe text: every control, invisible or bidi character spelled out as an escape
+ * (`a\u202eb.txt`), everything else unchanged. Use it wherever a name from the repository
+ * (a file, a branch, a stash message) is shown in a warning, so nothing is hidden or reordered.
+ */
+export function escapeHidden(text: string): string {
+  let out = "";
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    out += isHidden(cp) ? escapeCodePoint(ch, cp) : ch;
+  }
+  return out;
 }
 
 /**
@@ -96,7 +115,7 @@ export function formatCommands(commands: readonly { args: readonly string[] }[])
   return commands.map((c) => formatCommand(c.args)).join("\n");
 }
 
-/** Write controls, for their tooltips (`Tooltip command`). */
+/** Write controls and Actions, for their tooltips (`Tooltip command`). */
 export type WriteCommandKind =
   | "stage"
   | "unstage"
@@ -105,7 +124,23 @@ export type WriteCommandKind =
   | "unstageHunk"
   | "discardHunk"
   | "commit"
-  | "amend";
+  | "amend"
+  | "createBranch"
+  | "createBranchCheckout"
+  | "checkout"
+  | "checkoutRemote"
+  | "checkoutDetached"
+  | "renameBranch"
+  | "deleteBranch"
+  | "createTag"
+  | "createAnnotatedTag"
+  | "deleteTag"
+  | "stash"
+  | "stashApply"
+  | "stashPop"
+  | "stashDrop"
+  | "merge"
+  | "mergeAbort";
 
 const COMMANDS: Record<WriteCommandKind, string> = {
   stage: "git add -- <file>",
@@ -116,6 +151,22 @@ const COMMANDS: Record<WriteCommandKind, string> = {
   discardHunk: "git apply --reverse -",
   commit: "git commit --file=-",
   amend: "git commit --amend --file=-",
+  createBranch: "git branch <name> <start>",
+  createBranchCheckout: "git switch -c <name> <start>",
+  checkout: "git switch <branch>",
+  checkoutRemote: "git switch --track <remote>/<branch>",
+  checkoutDetached: "git switch --detach <commit>",
+  renameBranch: "git branch -m <old> <new>",
+  deleteBranch: "git branch -D <branch>",
+  createTag: "git tag <name> <commit>",
+  createAnnotatedTag: "git tag -a <name> -F - <commit>",
+  deleteTag: "git tag -d <tag>",
+  stash: "git stash push -u -m <message>",
+  stashApply: "git stash apply stash@{<n>}",
+  stashPop: "git stash pop stash@{<n>}",
+  stashDrop: "git stash drop stash@{<n>}",
+  merge: "git merge --no-edit <branch>",
+  mergeAbort: "git merge --abort",
 };
 
 /**

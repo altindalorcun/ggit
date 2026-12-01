@@ -5,6 +5,7 @@ import type { UIEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { spring, useReducedMotionSafe } from "../design/motion";
 import { isMac } from "../design/platform";
+import { ActionDialogHost } from "../features/actions/ActionDialogHost";
 import { ChangesPanel } from "../features/changes/ChangesPanel";
 import { CommandLogPanel } from "../features/command-log/CommandLogPanel";
 import { CommitDetailPanel } from "../features/commit-detail/CommitDetailPanel";
@@ -213,6 +214,7 @@ export function AppShell() {
         )}
       </div>
       <CommandLogDock />
+      <ActionDialogHost />
     </div>
   );
 }

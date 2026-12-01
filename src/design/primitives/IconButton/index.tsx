@@ -11,6 +11,10 @@ export interface IconButtonProps extends Omit<
   icon: LucideIcon;
   /** Accessible name and tooltip text. */
   label: string;
+  /** Tooltip explanation; defaults to `label`. */
+  description?: string;
+  /** The git command it runs, shown in the tooltip (see `Tooltip`). */
+  command?: string;
   /** Shortcut shown in the tooltip, e.g. `"Mod+J"` (see `Kbd`). */
   shortcut?: string;
   size?: "sm" | "md";
@@ -19,6 +23,8 @@ export interface IconButtonProps extends Omit<
 export function IconButton({
   icon: Icon,
   label,
+  description,
+  command,
   shortcut,
   size = "md",
   type = "button",
@@ -26,7 +32,7 @@ export function IconButton({
   ...rest
 }: IconButtonProps) {
   return (
-    <Tooltip content={label} shortcut={shortcut}>
+    <Tooltip content={description ?? label} command={command} shortcut={shortcut}>
       <button
         {...rest}
         type={type}

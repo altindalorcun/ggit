@@ -27,7 +27,15 @@ vi.mock("../ipc/commands", () => ({
 }));
 vi.mock("../ipc/repo", () => ({
   getGraphPage: vi.fn(async () => ({ total: 0, maxLanes: 0, rows: [] })),
-  getRefs: vi.fn(async () => ({ local: [], remotes: [], tags: [], stashes: [] })),
+  getRefs: vi.fn(async () => ({
+    head: { kind: "unborn", name: "main" },
+    local: [],
+    remotes: [],
+    tags: [],
+    stashes: [],
+    operation: "none",
+    conflictedCount: 0,
+  })),
   findCommitRow: vi.fn(async () => ({ row: null, graphGeneration: 1 })),
   getCommitDetail: vi.fn(() => new Promise(() => {})),
   getStatus: vi.fn(async () => ({

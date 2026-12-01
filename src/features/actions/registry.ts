@@ -1,0 +1,91 @@
+import type { ShortcutId } from "../../app/shortcuts";
+import type { WriteCommandKind } from "./commandText";
+
+/** What a ref or commit Action acts on (a sidebar row, a graph row or a graph ref label). */
+export type RefTarget =
+  | { kind: "local"; name: string }
+  /** `fullName` is the remote branch's short name, e.g. `origin/main`. */
+  | { kind: "remote"; fullName: string }
+  | { kind: "tag"; name: string }
+  | { kind: "commit"; id: string }
+  /** `id` is the stash commit (`StashEntry.target`): it pins the entry if the list shifts. */
+  | { kind: "stash"; index: number; id: string };
+
+/**
+ * Every Action ggit offers. Its title and one-line description are the i18n keys
+ * `actions.<id>.title` and `actions.<id>.description`.
+ */
+export type ActionId =
+  // Global (toolbar, palette, shortcuts)
+  | "newBranch"
+  | "stash"
+  | "popStash"
+  | "mergeInto"
+  | "abortMerge"
+  | "commandPalette"
+  | "toggleCommandLog"
+  | "refresh"
+  // One ref or commit (context and More menus)
+  | "checkout"
+  | "checkoutDetached"
+  | "merge"
+  | "newBranchHere"
+  | "newTagHere"
+  | "renameBranch"
+  | "deleteBranch"
+  | "deleteTag"
+  | "applyStash"
+  | "dropStash";
+
+export interface ActionSpec {
+  /** Runs (or prepares) a git write: guarded by `useGitAction` and repository operations. */
+  git: boolean;
+  /** The git command its tooltip shows; `null` for Actions that run no git command. */
+  command: WriteCommandKind | null;
+  /** Key in the shortcut table (`src/app/shortcuts.ts`). */
+  shortcut?: ShortcutId;
+  /** Removes something: danger styling in menus. */
+  destructive?: boolean;
+}
+
+/** The registry: one definition per Action, shared by the toolbar, menus and palette. */
+export const ACTION_SPECS: Record<ActionId, ActionSpec> = {
+  newBranch: { git: true, command: "createBranchCheckout", shortcut: "newBranch" },
+  stash: { git: true, command: "stash", shortcut: "stash" },
+  popStash: { git: true, command: "stashPop", shortcut: "popStash" },
+  mergeInto: { git: true, command: "merge" },
+  abortMerge: { git: true, command: "mergeAbort" },
+  commandPalette: { git: false, command: null, shortcut: "commandPalette" },
+  toggleCommandLog: { git: false, command: null, shortcut: "toggleCommandLog" },
+  refresh: { git: false, command: null },
+  checkout: { git: true, command: "checkout" },
+  checkoutDetached: { git: true, command: "checkoutDetached" },
+  merge: { git: true, command: "merge" },
+  newBranchHere: { git: true, command: "createBranchCheckout" },
+  newTagHere: { git: true, command: "createTag" },
+  renameBranch: { git: true, command: "renameBranch" },
+  deleteBranch: { git: true, command: "deleteBranch", destructive: true },
+  deleteTag: { git: true, command: "deleteTag", destructive: true },
+  applyStash: { git: true, command: "stashApply" },
+  dropStash: { git: true, command: "stashDrop", destructive: true },
+};
+
+export const ACTION_IDS = Object.keys(ACTION_SPECS) as ActionId[];
+
+/** One Action, resolved for the current repository state: what menus, toolbar and palette show. */
+export interface RepoAction {
+  id: ActionId;
+  title: string;
+  /** One-line explanation (tooltip, palette). */
+  description: string;
+  /** The git command, for display (from `describeCommand`); empty when it runs none. */
+  command: string;
+  /** `"Mod+Shift+N"` form, as `Kbd` uses. */
+  shortcut?: string;
+  destructive?: boolean;
+  disabled: boolean;
+  /** Why it is disabled, in plain language; set exactly when `disabled`. */
+  disabledReason?: string;
+  /** Runs the Action; does nothing while it is disabled. */
+  perform(): void;
+}

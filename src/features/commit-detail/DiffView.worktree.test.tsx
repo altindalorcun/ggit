@@ -173,6 +173,24 @@ describe("DiffView (working copy)", () => {
     expect(planStageHunk).toHaveBeenCalledWith("/r/a", PATH, "unstaged", 1, "@@ -20,2 +20,2 @@");
   });
 
+  it("hunk buttons show their git command in the tooltip", async () => {
+    renderDiff("unstaged");
+    await screen.findByText("new 20");
+    await ready("Stage hunk");
+    const cases: [string, string][] = [
+      ["Stage hunk", "git apply --cached -"],
+      ["Discard hunk", "git apply --reverse -"],
+    ];
+    for (const [name, command] of cases) {
+      const button = within(hunkGroup(0)).getByRole("button", { name });
+      act(() => button.focus());
+      const tooltip = await screen.findByRole("tooltip");
+      expect(within(tooltip).getByText(command)).toBeInTheDocument();
+      act(() => button.blur());
+      await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+    }
+  });
+
   it("Discard hunk asks first, stating the lines lost", async () => {
     const user = userEvent.setup();
     vi.mocked(planDiscardHunk).mockResolvedValue(

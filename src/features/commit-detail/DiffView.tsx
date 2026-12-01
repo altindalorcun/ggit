@@ -4,7 +4,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import type { CSSProperties, ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { RepoTab } from "../../app/store/tabs";
-import { Button, IconButton } from "../../design/primitives";
+import { Button, IconButton, Tooltip } from "../../design/primitives";
 import type { DiffLine } from "../../ipc/bindings/DiffLine";
 import type { DiffSide } from "../../ipc/bindings/DiffSide";
 import type { FileDiff } from "../../ipc/bindings/FileDiff";
@@ -17,6 +17,7 @@ import {
   planUnstage,
   planUnstageHunk,
 } from "../../ipc/repo";
+import { describeCommand } from "../actions/commandText";
 import { useGitAction } from "../actions/useGitAction";
 import { unstagePaths, useStatus } from "../changes/useStatus";
 import { ChangeCounts, StatusIcon } from "./FileList";
@@ -465,53 +466,63 @@ function WorktreeDiff({ tab, path, side, onClose }: DiffViewProps & { side: Diff
     const header = data?.hunks[h]?.header ?? "";
     if (side === "staged") {
       return (
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={disabled}
-          onClick={() => onHunk(h, () => planUnstageHunk(id, path, h, header))}
-        >
-          {t("diff.unstageHunk")}
-        </Button>
+        <Tooltip content={t("diff.unstageHunkHint")} command={describeCommand("unstageHunk")}>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled}
+            onClick={() => onHunk(h, () => planUnstageHunk(id, path, h, header))}
+          >
+            {t("diff.unstageHunk")}
+          </Button>
+        </Tooltip>
       );
     }
     return (
       <>
         {side === "unstaged" && (
+          <Tooltip content={t("diff.discardHunkHint")} command={describeCommand("discardHunk")}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => onHunk(h, () => planDiscardHunk(id, path, h, header))}
+            >
+              {t("diff.discardHunk")}
+            </Button>
+          </Tooltip>
+        )}
+        <Tooltip content={t("diff.stageHunkHint")} command={describeCommand("stageHunk")}>
           <Button
             size="sm"
             variant="ghost"
             disabled={disabled}
-            onClick={() => onHunk(h, () => planDiscardHunk(id, path, h, header))}
+            onClick={() => onHunk(h, () => planStageHunk(id, path, side, h, header))}
           >
-            {t("diff.discardHunk")}
+            {t("diff.stageHunk")}
           </Button>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={disabled}
-          onClick={() => onHunk(h, () => planStageHunk(id, path, side, h, header))}
-        >
-          {t("diff.stageHunk")}
-        </Button>
+        </Tooltip>
       </>
     );
   };
 
   const fileAction =
     side === "staged" ? (
-      <Button
-        size="sm"
-        disabled={disabled}
-        onClick={() => void run(() => planUnstage(id, entry ? unstagePaths([entry]) : [path]))}
-      >
-        {t("diff.unstageFile")}
-      </Button>
+      <Tooltip content={t("changes.unstageHint")} command={describeCommand("unstage")}>
+        <Button
+          size="sm"
+          disabled={disabled}
+          onClick={() => void run(() => planUnstage(id, entry ? unstagePaths([entry]) : [path]))}
+        >
+          {t("diff.unstageFile")}
+        </Button>
+      </Tooltip>
     ) : (
-      <Button size="sm" disabled={disabled} onClick={() => void run(() => planStage(id, [path]))}>
-        {t("diff.stageFile")}
-      </Button>
+      <Tooltip content={t("changes.stageHint")} command={describeCommand("stage")}>
+        <Button size="sm" disabled={disabled} onClick={() => void run(() => planStage(id, [path]))}>
+          {t("diff.stageFile")}
+        </Button>
+      </Tooltip>
     );
 
   return (

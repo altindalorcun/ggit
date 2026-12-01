@@ -1,0 +1,185 @@
+/* A menu: an elevated surface that grows out of where it was invoked. */
+.content {
+  z-index: 50;
+  min-width: 180px;
+  max-width: 320px;
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: var(--leading-md);
+  user-select: none;
+  will-change: transform, opacity;
+}
+
+.content:focus {
+  outline: none;
+}
+
+/* Scale out of the pointer (context) or the trigger (dropdown), not the menu's centre */
+.context {
+  transform-origin: var(--radix-context-menu-content-transform-origin);
+}
+
+.dropdown {
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin);
+}
+
+.content[data-state="open"] {
+  animation: menu-in var(--duration-popover) var(--ease-spring);
+}
+
+/* Leave along the path it came in on, quicker than it arrived */
+.content[data-state="closed"] {
+  animation: menu-out var(--duration-fade) var(--ease-out) forwards;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 24px;
+  padding: 3px var(--space-2);
+  border-radius: var(--radius-sm);
+  outline: none;
+  cursor: default;
+}
+
+.label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.label > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hint {
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+.shortcut {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.item[data-highlighted] {
+  background-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+/* Feedback on pointer-down, before the item runs on release */
+.item[data-highlighted]:active {
+  background-color: var(--accent-pressed);
+}
+
+.item[data-highlighted] .hint,
+.item[data-highlighted] .shortcut {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.item[data-destructive] {
+  color: var(--danger);
+}
+
+.item[data-destructive][data-highlighted] {
+  background-color: var(--danger-solid);
+  color: #ffffff;
+}
+
+.item[data-disabled] {
+  color: var(--text-tertiary);
+}
+
+.item[data-disabled] .shortcut {
+  color: var(--text-tertiary);
+}
+
+.separator {
+  height: 0.5px;
+  margin: var(--space-1) var(--space-2);
+  background-color: var(--separator);
+}
+
+/* "More" button: appears with its row's hover or focus, and stays while its menu is open */
+.reveal {
+  opacity: 0;
+  transition: opacity var(--duration-fade) ease;
+}
+
+:global([data-menu-row]):hover .reveal,
+:global([data-menu-row]):focus-within .reveal,
+.reveal[data-state="open"],
+.reveal:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .reveal {
+    opacity: 1;
+  }
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: scale(var(--popover-scale));
+  }
+}
+
+@keyframes menu-out {
+  to {
+    opacity: 0;
+    transform: scale(var(--popover-scale));
+  }
+}
+
+@keyframes menu-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes menu-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* Reduced motion: a cross-fade, no scaling */
+@media (prefers-reduced-motion: reduce) {
+  .content[data-state="open"] {
+    animation: menu-fade-in var(--duration-fade) var(--ease-out);
+  }
+
+  .content[data-state="closed"] {
+    animation: menu-fade-out var(--duration-fade) var(--ease-out) forwards;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .content {
+    box-shadow:
+      0 0 0 1px var(--border-control),
+      var(--shadow-popover);
+  }
+
+  .separator {
+    height: 1px;
+  }
+
+  .reveal {
+    opacity: 1;
+  }
+}

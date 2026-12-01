@@ -11,6 +11,7 @@ import type { StatusEntry } from "../../ipc/bindings/StatusEntry";
 import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { toIpcError } from "../../ipc/errors";
 import { planDiscard, planStage, planUnstage, refreshRepository } from "../../ipc/repo";
+import { describeCommand } from "../actions/commandText";
 import { isExecuted, toastGitError, useGitAction } from "../actions/useGitAction";
 import { useDiffView } from "../commit-detail/diffStore";
 import { StatusIcon } from "../commit-detail/FileList";
@@ -235,6 +236,8 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
                 icon={Undo2}
                 size="sm"
                 label={t("changes.discard")}
+                description={t("changes.discardHint")}
+                command={describeCommand("discard")}
                 tabIndex={tabIndex}
                 disabled={disabled}
                 onClick={() => void discard(targets(section, item))}
@@ -243,6 +246,8 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
                 icon={Plus}
                 size="sm"
                 label={t("changes.stage")}
+                description={t("changes.stageHint")}
+                command={describeCommand("stage")}
                 tabIndex={tabIndex}
                 disabled={disabled}
                 onClick={() => void stage(targets(section, item))}
@@ -253,6 +258,8 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
               icon={Minus}
               size="sm"
               label={t("changes.unstage")}
+              description={t("changes.unstageHint")}
+              command={describeCommand("unstage")}
               tabIndex={tabIndex}
               disabled={disabled}
               onClick={() => void unstage(targets(section, item))}

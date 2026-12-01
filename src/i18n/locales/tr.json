@@ -22,7 +22,11 @@
   },
   "toolbar": {
     "commandLog": "Komut Günlüğü",
-    "label": "Araç Çubuğu"
+    "label": "Araç Çubuğu",
+    "actions": "Repo eylemleri",
+    "branch": "Branch",
+    "stash": "Stash",
+    "pop": "Pop"
   },
   "commandLog": {
     "title": "Komut Günlüğü",
@@ -102,7 +106,10 @@
     "stageAll": "Tümünü stage et",
     "unstageAll": "Tümünü unstage et",
     "noUnstaged": "Stage edilecek bir şey yok",
-    "noStaged": "Henüz stage edilmiş bir şey yok"
+    "noStaged": "Henüz stage edilmiş bir şey yok",
+    "stageHint": "Bu değişiklikleri bir sonraki commit'e ekle.",
+    "unstageHint": "Bu değişiklikleri bir sonraki commit'ten çıkar. Dosyalarında kalırlar.",
+    "discardHint": "Bu değişiklikleri at ve son commit edilen hâli geri getir."
   },
   "composer": {
     "label": "Commit",
@@ -194,7 +201,10 @@
       "staged": "Bu dosyada stage edilmiş değişiklik kalmadı.",
       "unstaged": "Bu dosyada stage edilmemiş değişiklik kalmadı.",
       "untracked": "Bu dosya boş."
-    }
+    },
+    "stageHunkHint": "Bu hunk'ı bir sonraki commit'e ekle.",
+    "unstageHunkHint": "Bu hunk'ı bir sonraki commit'ten çıkar. Dosyada kalır.",
+    "discardHunkHint": "Bu hunk'taki değişiklikleri at."
   },
   "gitAction": {
     "previewTitle_one": "Bu Git komutu çalıştırılsın mı?",
@@ -208,8 +218,28 @@
     "stdin": "git'e verilen girdi (ilk 20 satır)",
     "dontShowAgain": "Bunu bir daha gösterme",
     "run": "Çalıştır",
-    "discardTitle": "Değişiklikler atılsın mı?",
-    "discard": "At",
+    "risky": {
+      "discardChanges": {
+        "title": "Değişiklikler atılsın mı?",
+        "confirm": "At"
+      },
+      "deleteBranch": {
+        "title": "{{name}} branch'i silinsin mi?",
+        "confirm": "Branch'i sil"
+      },
+      "leaveCommits": {
+        "title": "Commit'ler geride bırakılsın mı?",
+        "confirm": "Yine de checkout yap"
+      },
+      "dropStash": {
+        "title": "Stash silinsin mi?",
+        "confirm": "Stash'i sil"
+      },
+      "abortMerge": {
+        "title": "Merge iptal edilsin mi?",
+        "confirm": "Merge'ü iptal et"
+      }
+    },
     "deleteFiles": "Bu dosyalar kalıcı olarak silinecek: {{files}}.",
     "revertFiles": "Bu dosyalardaki değişiklikler kaybolacak: {{files}}.",
     "andMoreFiles_one": "{{files}} ve {{count}} dosya daha",
@@ -279,5 +309,99 @@
   "repoEvents": {
     "watchFailed": "{{name}} için ggit dışında yapılan değişiklikler, yenileyene kadar görünmeyecek.",
     "refresh": "Yenile"
+  },
+  "actions": {
+    "newBranch": {
+      "title": "Yeni Branch…",
+      "description": "HEAD'de bir branch oluştur ve ona geç."
+    },
+    "stash": {
+      "title": "Değişiklikleri Stash'le…",
+      "description": "Commit edilmemiş değişikliklerini kenara koy ve çalışma dizinini temizle."
+    },
+    "popStash": {
+      "title": "Stash'i Pop Et",
+      "description": "Stash'teki değişiklikleri çalışma dizinine geri getir ve stash'i kaldır."
+    },
+    "mergeInto": {
+      "title": "Bir Branch'i Merge Et → {{current}}…",
+      "description": "Bir branch seç ve commit'lerini mevcut branch'e merge et."
+    },
+    "abortMerge": {
+      "title": "Merge'ü İptal Et",
+      "description": "Merge'ü durdur ve başlamadan önceki duruma dön."
+    },
+    "commandPalette": {
+      "title": "Komut Paleti",
+      "description": "Herhangi bir eylemi ara ve çalıştır."
+    },
+    "toggleCommandLog": {
+      "title": "Komut Günlüğünü Göster/Gizle",
+      "description": "ggit'in çalıştırdığı her Git komutu ve çıktısı."
+    },
+    "refresh": {
+      "title": "Yenile",
+      "description": "Repoyu diskten yeniden oku."
+    },
+    "checkout": {
+      "title": "Checkout: {{name}}",
+      "description": "Bu branch'e geç. Remote branch için onu izleyen yerel bir branch oluşturulur."
+    },
+    "checkoutDetached": {
+      "title": "Checkout (Detached): {{name}}",
+      "description": "Bu commit'e bir branch olmadan geç (detached HEAD)."
+    },
+    "merge": {
+      "title": "Merge Et: {{source}} → {{current}}",
+      "description": "Bu branch'in commit'lerini mevcut branch'e getir."
+    },
+    "newBranchHere": {
+      "title": "Burada Branch Oluştur…",
+      "description": "Bu noktada yeni bir branch başlat ve ona geç."
+    },
+    "newTagHere": {
+      "title": "Burada Tag Oluştur…",
+      "description": "Bu commit'i bir tag ile işaretle."
+    },
+    "renameBranch": {
+      "title": "Yeniden Adlandır: {{name}}…",
+      "description": "Bu branch'e yeni bir ad ver."
+    },
+    "deleteBranch": {
+      "title": "Sil: {{name}}…",
+      "description": "Bu branch'i kaldır. Başka hiçbir branch'te olmayan commit'ler kaybolur."
+    },
+    "deleteTag": {
+      "title": "Tag'i Sil: {{name}}",
+      "description": "Bu tag'i kaldır. Commit yerinde kalır."
+    },
+    "applyStash": {
+      "title": "Stash'i Uygula",
+      "description": "Stash'teki değişiklikleri çalışma dizinine geri getir; stash korunur."
+    },
+    "dropStash": {
+      "title": "Stash'i Sil…",
+      "description": "Bu stash'i ve içindeki değişiklikleri sil."
+    },
+    "reasons": {
+      "opening": "Repo hâlâ açılıyor.",
+      "gitUnavailable": "Git henüz hazır değil.",
+      "busy": "Başka bir Git işlemi hâlâ çalışıyor.",
+      "loading": "Repo hâlâ yükleniyor.",
+      "operation": {
+        "merging": "Devam eden bir merge var. Önce onu bitir ya da iptal et.",
+        "rebasing": "Devam eden bir rebase var. Önce onu bitir ya da iptal et.",
+        "cherryPicking": "Devam eden bir cherry-pick var. Önce onu bitir ya da iptal et.",
+        "reverting": "Devam eden bir revert var. Önce onu bitir ya da iptal et.",
+        "bisecting": "Devam eden bir bisect var. Önce onu bitir ya da sıfırla.",
+        "applyingMailbox": "Patch'ler uygulanıyor (git am). Önce bu işlemi bitir ya da iptal et."
+      },
+      "noCommits": "Henüz hiç commit yok.",
+      "noStashes": "Hiç stash yok.",
+      "checkedOut": "{{name}} zaten checkout edilmiş.",
+      "mergeSelf": "Bir branch kendi içine merge edilemez.",
+      "deleteCurrent": "Checkout edilmiş branch silinemez. Önce başka bir branch'e geç.",
+      "atHead": "HEAD zaten bu commit'te."
+    }
   }
 }

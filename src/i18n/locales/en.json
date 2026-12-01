@@ -22,7 +22,11 @@
   },
   "toolbar": {
     "commandLog": "Command Log",
-    "label": "Toolbar"
+    "label": "Toolbar",
+    "actions": "Repository actions",
+    "branch": "Branch",
+    "stash": "Stash",
+    "pop": "Pop"
   },
   "commandLog": {
     "title": "Command Log",
@@ -102,7 +106,10 @@
     "stageAll": "Stage All",
     "unstageAll": "Unstage All",
     "noUnstaged": "Nothing to stage",
-    "noStaged": "Nothing staged yet"
+    "noStaged": "Nothing staged yet",
+    "stageHint": "Add these changes to the next commit.",
+    "unstageHint": "Take these changes out of the next commit. Your files keep them.",
+    "discardHint": "Throw these changes away and restore the last committed version."
   },
   "composer": {
     "label": "Commit",
@@ -194,7 +201,10 @@
       "staged": "No staged changes are left in this file.",
       "unstaged": "No unstaged changes are left in this file.",
       "untracked": "This file is empty."
-    }
+    },
+    "stageHunkHint": "Add this hunk to the next commit.",
+    "unstageHunkHint": "Take this hunk out of the next commit. The file keeps it.",
+    "discardHunkHint": "Throw this hunk's changes away."
   },
   "gitAction": {
     "previewTitle_one": "Run this Git command?",
@@ -208,8 +218,28 @@
     "stdin": "Input passed to git (first 20 lines)",
     "dontShowAgain": "Don't show this again",
     "run": "Run",
-    "discardTitle": "Discard changes?",
-    "discard": "Discard",
+    "risky": {
+      "discardChanges": {
+        "title": "Discard changes?",
+        "confirm": "Discard"
+      },
+      "deleteBranch": {
+        "title": "Delete branch {{name}}?",
+        "confirm": "Delete branch"
+      },
+      "leaveCommits": {
+        "title": "Leave commits behind?",
+        "confirm": "Check out anyway"
+      },
+      "dropStash": {
+        "title": "Drop stash?",
+        "confirm": "Drop stash"
+      },
+      "abortMerge": {
+        "title": "Abort merge?",
+        "confirm": "Abort merge"
+      }
+    },
     "deleteFiles": "These files will be permanently deleted: {{files}}.",
     "revertFiles": "Changes in these files will be lost: {{files}}.",
     "andMoreFiles_one": "{{files}} and {{count}} more file",
@@ -279,5 +309,99 @@
   "repoEvents": {
     "watchFailed": "Changes made outside ggit to {{name}} won't show up until you refresh.",
     "refresh": "Refresh"
+  },
+  "actions": {
+    "newBranch": {
+      "title": "New Branch…",
+      "description": "Create a branch at HEAD and check it out."
+    },
+    "stash": {
+      "title": "Stash Changes…",
+      "description": "Set your uncommitted changes aside and clean the working tree."
+    },
+    "popStash": {
+      "title": "Pop Stash",
+      "description": "Bring the stashed changes back into the working tree and remove the stash."
+    },
+    "mergeInto": {
+      "title": "Merge a Branch into {{current}}…",
+      "description": "Pick a branch and merge its commits into the current branch."
+    },
+    "abortMerge": {
+      "title": "Abort Merge",
+      "description": "Stop the merge and go back to where you were before it started."
+    },
+    "commandPalette": {
+      "title": "Command Palette",
+      "description": "Search for any action and run it."
+    },
+    "toggleCommandLog": {
+      "title": "Show or Hide Command Log",
+      "description": "Every Git command ggit ran, with its output."
+    },
+    "refresh": {
+      "title": "Refresh",
+      "description": "Read the repository from disk again."
+    },
+    "checkout": {
+      "title": "Check Out {{name}}",
+      "description": "Switch to this branch. A remote branch gets a local branch that tracks it."
+    },
+    "checkoutDetached": {
+      "title": "Check Out {{name}} (Detached)",
+      "description": "Switch to this commit without a branch (detached HEAD)."
+    },
+    "merge": {
+      "title": "Merge {{source}} into {{current}}",
+      "description": "Bring this branch's commits into the current branch."
+    },
+    "newBranchHere": {
+      "title": "Create Branch Here…",
+      "description": "Start a new branch at this point and check it out."
+    },
+    "newTagHere": {
+      "title": "Create Tag Here…",
+      "description": "Mark this commit with a tag."
+    },
+    "renameBranch": {
+      "title": "Rename {{name}}…",
+      "description": "Give this branch a new name."
+    },
+    "deleteBranch": {
+      "title": "Delete {{name}}…",
+      "description": "Remove this branch. Commits that no other branch has are lost."
+    },
+    "deleteTag": {
+      "title": "Delete Tag {{name}}",
+      "description": "Remove this tag. The commit stays."
+    },
+    "applyStash": {
+      "title": "Apply Stash",
+      "description": "Bring the stashed changes back into the working tree and keep the stash."
+    },
+    "dropStash": {
+      "title": "Drop Stash…",
+      "description": "Delete this stash and the changes in it."
+    },
+    "reasons": {
+      "opening": "The repository is still opening.",
+      "gitUnavailable": "Git isn't ready yet.",
+      "busy": "Another Git action is still running.",
+      "loading": "The repository is still loading.",
+      "operation": {
+        "merging": "A merge is in progress. Finish or abort it first.",
+        "rebasing": "A rebase is in progress. Finish or abort it first.",
+        "cherryPicking": "A cherry-pick is in progress. Finish or abort it first.",
+        "reverting": "A revert is in progress. Finish or abort it first.",
+        "bisecting": "A bisect is in progress. Finish or reset it first.",
+        "applyingMailbox": "Applying patches (git am) is in progress. Finish or abort it first."
+      },
+      "noCommits": "There are no commits yet.",
+      "noStashes": "There are no stashes.",
+      "checkedOut": "{{name}} is already checked out.",
+      "mergeSelf": "A branch can't be merged into itself.",
+      "deleteCurrent": "The checked-out branch can't be deleted. Check out another branch first.",
+      "atHead": "HEAD is already at this commit."
+    }
   }
 }

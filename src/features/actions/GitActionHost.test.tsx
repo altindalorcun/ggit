@@ -1,0 +1,72 @@
+import { act, render, screen, within } from "@testing-library/react";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { initI18n } from "../../i18n";
+import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
+import type { RiskyConsequence } from "../../ipc/bindings/RiskyConsequence";
+import { GitActionHost } from "./GitActionHost";
+import { useGitActionStore } from "./useGitAction";
+
+function show(risky: RiskyConsequence) {
+  const plan: OpPlanView = {
+    planId: "p",
+    commands: [{ args: ["branch", "-D", "x"], stdinPreview: null }],
+    risky,
+  };
+  act(() =>
+    useGitActionStore.setState({ pending: { plan, run: vi.fn(async () => {}), cancel: vi.fn() } }),
+  );
+  return screen.getByRole("alertdialog");
+}
+
+describe("GitActionHost risky dialog", () => {
+  beforeAll(async () => {
+    await initI18n("en-US");
+  });
+
+  beforeEach(() => {
+    useGitActionStore.setState({ pending: null, busy: false });
+  });
+
+  it("escapes bidi and control characters in file names", () => {
+    render(<GitActionHost />);
+    const dialog = show({ kind: "discardChanges", revert: ["a‮b.txt"], delete: ["c\nd"] });
+    expect(dialog).toHaveTextContent("a\\u202eb.txt");
+    expect(dialog).toHaveTextContent("c\\nd");
+    expect(dialog.textContent).not.toContain("‮");
+  });
+
+  it("escapes hidden characters in branch names, in the title too", () => {
+    render(<GitActionHost />);
+    const dialog = show({ kind: "deleteBranch", name: "fe‮at", uniqueCommits: 3 });
+    expect(within(dialog).getByRole("heading")).toHaveTextContent("Delete branch fe\\u202eat?");
+    expect(dialog.textContent).not.toContain("‮");
+  });
+
+  it("titles and labels each consequence; never Discard on a branch delete", () => {
+    const cases: [RiskyConsequence, string, string][] = [
+      [{ kind: "discardChanges", revert: ["a"], delete: [] }, "Discard changes?", "Discard"],
+      [{ kind: "discardHunk", path: "a", lines: 2 }, "Discard changes?", "Discard"],
+      [
+        { kind: "deleteBranch", name: "feat", uniqueCommits: 0 },
+        "Delete branch feat?",
+        "Delete branch",
+      ],
+      [
+        { kind: "leaveCommits", count: 2, head: "abc1234" },
+        "Leave commits behind?",
+        "Check out anyway",
+      ],
+      [{ kind: "dropStash", index: 0, message: "wip", files: 1 }, "Drop stash?", "Drop stash"],
+      [{ kind: "abortMerge", conflicted: 1 }, "Abort merge?", "Abort merge"],
+    ];
+    for (const [risky, title, confirm] of cases) {
+      const { unmount } = render(<GitActionHost />);
+      const dialog = show(risky);
+      expect(within(dialog).getByRole("heading"), risky.kind).toHaveTextContent(title);
+      expect(within(dialog).getByRole("button", { name: confirm })).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+      act(() => useGitActionStore.setState({ pending: null }));
+      unmount();
+    }
+  });
+});

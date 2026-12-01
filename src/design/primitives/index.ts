@@ -12,3 +12,5 @@ export { TextField } from "./TextField";
 export type { TextFieldProps } from "./TextField";
 export { Kbd } from "./Kbd";
 export type { KbdProps } from "./Kbd";
+export { ContextMenu, DropdownMenu, MenuItem, MenuSeparator } from "./Menu";
+export type { ContextMenuProps, DropdownMenuProps, MenuItemProps } from "./Menu";

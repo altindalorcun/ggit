@@ -158,6 +158,23 @@ describe("ChangesPanel", () => {
     expect(planStage).toHaveBeenCalledWith("/r/a", ["src/app.ts"]);
   });
 
+  it("row actions explain themselves and show their git command in the tooltip", async () => {
+    renderPanel();
+    await ready();
+    const cases: [string, string, string][] = [
+      ["src/app.ts", "Stage", "git add -- <file>"],
+      ["src/app.ts", "Discard", "git restore --worktree -- <file>"],
+      ["docs/guide.md", "Unstage", "git restore --staged -- <file>"],
+    ];
+    for (const [path, name, command] of cases) {
+      act(() => actionOf(path, name).focus());
+      const tooltip = await screen.findByRole("tooltip");
+      expect(within(tooltip).getByText(command)).toBeInTheDocument();
+      act(() => actionOf(path, name).blur());
+      await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+    }
+  });
+
   it("Unstage on a staged rename unstages both of its paths", async () => {
     const user = userEvent.setup();
     renderPanel();

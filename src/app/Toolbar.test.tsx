@@ -1,0 +1,122 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { initI18n } from "../i18n";
+import type { RefsSnapshot } from "../ipc/bindings/RefsSnapshot";
+import { appInfo } from "../ipc/commands";
+import { getRefs, planStashPop, runPlan } from "../ipc/repo";
+import { useActionDialogs } from "../features/actions/dialogs";
+import { useGitActionStore } from "../features/actions/useGitAction";
+import { resetGitReadiness } from "../features/git/useGitReady";
+import { useSettings } from "../features/settings/store";
+import { createQueryClient } from "./queryClient";
+import { useTabs } from "./store/tabs";
+import { Toolbar } from "./Toolbar";
+
+vi.mock("../ipc/repo", () => ({
+  getRefs: vi.fn(),
+  planStashPop: vi.fn(),
+  runPlan: vi.fn(),
+  closeRepository: vi.fn(),
+}));
+vi.mock("../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
+vi.mock("../design/platform", () => ({ isMac: () => true }));
+
+const STASH0 = "5".repeat(40);
+
+function refs(over: Partial<RefsSnapshot> = {}): RefsSnapshot {
+  return {
+    head: { kind: "branch", name: "main", target: "a".repeat(40) },
+    local: [],
+    remotes: [],
+    tags: [],
+    stashes: [{ index: 0, message: "On main: wip", target: STASH0 }],
+    operation: "none",
+    conflictedCount: 0,
+    ...over,
+  };
+}
+
+function renderToolbar() {
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <Toolbar />
+    </QueryClientProvider>,
+  );
+  const toolbar = screen.getByTestId("toolbar");
+  return (name: string) => within(toolbar).getByRole("button", { name });
+}
+
+describe("Toolbar Actions", () => {
+  beforeAll(async () => {
+    await initI18n("en-US");
+  });
+
+  beforeEach(() => {
+    resetGitReadiness();
+    useGitActionStore.setState({ pending: null, busy: false });
+    useActionDialogs.setState({ current: null });
+    useSettings.setState({ showCommandPreview: false });
+    useTabs.setState({
+      tabs: [{ id: "tab:/r/a", repoId: "/r/a", path: "/r/a", name: "a" }],
+      activeId: "tab:/r/a",
+    });
+    vi.mocked(appInfo).mockResolvedValue({
+      appVersion: "0.1.0",
+      gitStatus: "ready",
+      gitVersion: "2.47.0",
+      platform: "macos",
+    });
+    vi.mocked(getRefs).mockReset();
+    vi.mocked(getRefs).mockResolvedValue(refs());
+    vi.mocked(planStashPop).mockReset();
+    vi.mocked(planStashPop).mockResolvedValue({ planId: "pop", commands: [], risky: null });
+    vi.mocked(runPlan).mockResolvedValue({ generation: 2 });
+  });
+
+  it("shows Branch, Stash and Pop, each with its explanation, git command and shortcut", async () => {
+    const user = userEvent.setup();
+    const button = renderToolbar();
+    await waitFor(() => expect(button("Pop")).not.toHaveAttribute("aria-disabled"));
+
+    const expected: [string, string, string][] = [
+      ["Branch", "git switch -c <name> <start>", "⌘⇧N"],
+      ["Stash", "git stash push -u -m <message>", "⌘⇧S"],
+      ["Pop", "git stash pop stash@{<n>}", "⌘⇧P"],
+    ];
+    for (const [name, command, shortcut] of expected) {
+      act(() => button(name).focus());
+      const tooltip = await screen.findByRole("tooltip");
+      expect(within(tooltip).getByText(command)).toBeInTheDocument();
+      expect(tooltip).toHaveTextContent(shortcut);
+      act(() => button(name).blur());
+      await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument());
+    }
+
+    await user.click(button("Branch"));
+    expect(useActionDialogs.getState().current?.dialog.kind).toBe("createBranch");
+    await user.click(button("Pop"));
+    await waitFor(() => expect(planStashPop).toHaveBeenCalledWith("/r/a", 0, STASH0));
+  });
+
+  it("disables Pop when there are no stashes and its tooltip says why", async () => {
+    vi.mocked(getRefs).mockResolvedValue(refs({ stashes: [] }));
+    const user = userEvent.setup();
+    const button = renderToolbar();
+    await waitFor(() => expect(button("Stash")).not.toHaveAttribute("aria-disabled"));
+    const pop = button("Pop");
+    expect(pop).toHaveAttribute("aria-disabled", "true");
+
+    act(() => pop.focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("There are no stashes.");
+    await user.click(pop);
+    expect(planStashPop).not.toHaveBeenCalled();
+  });
+
+  it("shows no repository Actions without an open tab", () => {
+    useTabs.setState({ tabs: [], activeId: null });
+    renderToolbar();
+    expect(screen.queryByRole("button", { name: "Branch" })).not.toBeInTheDocument();
+  });
+});
