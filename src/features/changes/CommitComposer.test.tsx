@@ -41,7 +41,8 @@ const refs = (head: HeadState): RefsSnapshot => ({
   local: [],
   remotes: [],
   tags: [],
-  stashes: [],  operation: "none",
+  stashes: [],
+  operation: "none",
   conflictedCount: 0,
 });
 

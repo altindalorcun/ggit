@@ -103,7 +103,8 @@ describe("invalidateRepo and graph generations", () => {
       local: [],
       remotes: [],
       tags: [],
-      stashes: [],      operation: "none",
+      stashes: [],
+      operation: "none",
       conflictedCount: 0,
     });
   });

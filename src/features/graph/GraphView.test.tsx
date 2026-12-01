@@ -69,10 +69,22 @@ function mockRepo(total: number) {
         ? { kind: "branch", name: "main", target: row(0).commit.id }
         : { kind: "unborn", name: "main" },
     local:
-      total > 0 ? [{ name: "main", target: row(0).commit.id, upstream: null, isHead: true, ahead: null, behind: null }] : [],
+      total > 0
+        ? [
+            {
+              name: "main",
+              target: row(0).commit.id,
+              upstream: null,
+              isHead: true,
+              ahead: null,
+              behind: null,
+            },
+          ]
+        : [],
     remotes: [],
     tags: [],
-    stashes: [],    operation: "none",
+    stashes: [],
+    operation: "none",
     conflictedCount: 0,
   };
   vi.mocked(getRefs).mockResolvedValue(refs);
@@ -207,7 +219,8 @@ describe("GraphView", () => {
       local: [],
       remotes: [],
       tags: [],
-      stashes: [],      operation: "none",
+      stashes: [],
+      operation: "none",
       conflictedCount: 0,
     });
     renderView(<GraphView tab={tab("/r/head")} />);
@@ -332,7 +345,8 @@ describe("GraphView", () => {
       local: [],
       remotes: [],
       tags: [],
-      stashes: [],      operation: "none",
+      stashes: [],
+      operation: "none",
       conflictedCount: 0,
     });
     renderView(<GraphView tab={tab("/r/a")} />);
@@ -627,10 +641,20 @@ describe("GraphView", () => {
       mockRepo(total);
       vi.mocked(getRefs).mockResolvedValue({
         head: { kind: "branch", name: "topic", target: row(headRow).commit.id },
-        local: [{ name: "topic", target: row(headRow).commit.id, upstream: null, isHead: true, ahead: null, behind: null }],
+        local: [
+          {
+            name: "topic",
+            target: row(headRow).commit.id,
+            upstream: null,
+            isHead: true,
+            ahead: null,
+            behind: null,
+          },
+        ],
         remotes: [],
         tags: [],
-        stashes: [],        operation: "none",
+        stashes: [],
+        operation: "none",
         conflictedCount: 0,
       });
     }
