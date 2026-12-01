@@ -145,7 +145,16 @@
     "noMatches": "“{{filter}}” ile eşleşen ref yok",
     "currentBranch": "geçerli branch",
     "loading": "Ref'ler yükleniyor…",
-    "loadFailed": "Ref'ler yüklenemedi: {{message}}"
+    "loadFailed": "Ref'ler yüklenemedi: {{message}}",
+    "moreActions": "{{name}} için diğer işlemler",
+    "aheadBehind": {
+      "ahead_one": "{{ahead}} commit önde (upstream: {{upstream}})",
+      "ahead_other": "{{ahead}} commit önde (upstream: {{upstream}})",
+      "behind_one": "{{behind}} commit geride (upstream: {{upstream}})",
+      "behind_other": "{{behind}} commit geride (upstream: {{upstream}})",
+      "both_one": "{{ahead}} commit önde, {{behind}} commit geride (upstream: {{upstream}})",
+      "both_other": "{{ahead}} commit önde, {{behind}} commit geride (upstream: {{upstream}})"
+    }
   },
   "detail": {
     "empty": "Seçili commit yok",
@@ -402,6 +411,46 @@
       "mergeSelf": "Bir branch kendi içine merge edilemez.",
       "deleteCurrent": "Checkout edilmiş branch silinemez. Önce başka bir branch'e geç.",
       "atHead": "HEAD zaten bu commit'te."
+    }
+  },
+  "branches": {
+    "startPoint": "Başlangıç noktası",
+    "pointsAt": "Hedef",
+    "exists": {
+      "branch": "“{{name}}” adında bir branch zaten var.",
+      "tag": "“{{name}}” adında bir tag zaten var."
+    },
+    "create": {
+      "title": "Yeni Branch",
+      "name": "Branch adı",
+      "placeholder": "feature/login",
+      "checkout": "Oluşturduktan sonra checkout yap",
+      "submit": "Branch Oluştur",
+      "hint": "Branch'i başlangıç noktasında oluşturur.",
+      "hintCheckout": "Branch'i başlangıç noktasında oluşturur ve checkout yapar."
+    },
+    "rename": {
+      "title": "Branch'i Yeniden Adlandır",
+      "description": "{{name}} için yeni bir ad seçin.",
+      "name": "Yeni ad",
+      "submit": "Yeniden Adlandır",
+      "hint": "Branch'e yeni bir ad verir. Commit'leri olduğu gibi kalır."
+    },
+    "tag": {
+      "title": "Yeni Tag",
+      "name": "Tag adı",
+      "placeholder": "v1.0.0",
+      "message": "Mesaj (isteğe bağlı)",
+      "lightweight": "Mesaj yazmazsanız lightweight bir tag oluşturulur.",
+      "annotated": "Mesajla, kimin ve ne zaman oluşturduğunu da kaydeden annotated bir tag oluşturulur.",
+      "submit": "Tag Oluştur",
+      "hint": "Commit'i bu tag ile işaretler."
+    },
+    "checkoutConflict": {
+      "files": "Şu dosyalardaki yerel değişiklikleriniz üzerine yazılacak: {{files}}.",
+      "noFiles": "Yerel değişiklikleriniz üzerine yazılacak.",
+      "hint": "Değişikliklerinizi commit'leyin ya da stash'leyin, sonra tekrar deneyin.",
+      "stash": "Değişiklikleri stash'le"
     }
   }
 }

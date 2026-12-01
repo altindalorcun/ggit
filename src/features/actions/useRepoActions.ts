@@ -25,7 +25,9 @@ import { useActionDialogs } from "./dialogs";
 import type { ActionDialog } from "./dialogs";
 import { ACTION_SPECS } from "./registry";
 import type { ActionId, RefTarget, RepoAction } from "./registry";
-import { toastGitError, useGitAction } from "./useGitAction";
+import { toastGitError } from "./useGitAction";
+import { useTabWrite } from "./useTabWrite";
+import type { TabWriteOptions } from "./useTabWrite";
 
 /** Interpolation values; `build` escapes every one for display before translating. */
 type Params = Record<string, string>;
@@ -35,6 +37,9 @@ interface Reason {
   key: string;
   params?: Params;
 }
+
+/** Checkouts: the graph selection follows HEAD (see `useTabWrite`). */
+const MOVES_HEAD: TabWriteOptions = { movesHead: true };
 
 const reason = (key: string, params?: Params): Reason => ({
   key: `actions.reasons.${key}`,
@@ -101,11 +106,10 @@ function writeBlock(
 function useActionContext(tab: RepoTab) {
   const { t } = useTranslation();
   const repoId = tab.repoId;
-  const { run, busy } = useGitAction(repoId);
+  const { write: tabWrite, busy } = useTabWrite(tab);
   const { ready } = useGitReady();
   const refs = useRefs(repoId).data;
   const openDialog = useActionDialogs((s) => s.open);
-  const id = repoId ?? "";
 
   /**
    * The one place Action copy is translated: every interpolated value (ref names, stash
@@ -137,15 +141,16 @@ function useActionContext(tab: RepoTab) {
     };
   }
 
-  /** Plans and runs a write through `useGitAction` (Command Preview, Risky dialog, toasts). */
-  const write = (makePlan: (repoId: string) => Promise<OpPlanView>) => () => {
-    void run(() => makePlan(id));
-  };
+  /** Plans and runs a write through `useTabWrite` (Command Preview, Risky dialog, toasts). */
+  const write = (makePlan: (repoId: string) => Promise<OpPlanView>, opts?: TabWriteOptions) => () =>
+    tabWrite(makePlan, opts);
   const dialog = (d: ActionDialog) => () => openDialog(d, tab.id);
   const toastError = (e: unknown) => toastGitError(e, t);
 
   return { refs, repoId, build, write, dialog, toastError };
 }
+
+type ActionContext = ReturnType<typeof useActionContext>;
 
 /**
  * The repository-wide Actions of a tab, in registry order: what the toolbar, the palette
@@ -200,9 +205,35 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
  * and More menu list.
  */
 export function useTargetActions(tab: RepoTab, target: RefTarget): RepoAction[] {
+  return useTargetActionsResolver(tab)(target);
+}
+
+/**
+ * `useTargetActions` for any target, resolved on demand: for a list whose rows run an
+ * Action (a double-click checkout) without each row subscribing to the repository state.
+ */
+export function useTargetActionsResolver(tab: RepoTab): (target: RefTarget) => RepoAction[] {
   const { refs, build, write, dialog } = useActionContext(tab);
   const current = headBranch(refs);
   const into = headLabel(refs);
+  return (target) => targetActions(target, { refs, current, into, build, write, dialog });
+}
+
+interface TargetContext {
+  refs: RefsSnapshot | undefined;
+  /** HEAD's branch, `null` when detached or unborn. */
+  current: string | null;
+  /** What a merge goes into, for titles. */
+  into: string;
+  build: ActionContext["build"];
+  write: ActionContext["write"];
+  dialog: ActionContext["dialog"];
+}
+
+function targetActions(
+  target: RefTarget,
+  { refs, current, into, build, write, dialog }: TargetContext,
+): RepoAction[] {
   const newBranchHere = build("newBranchHere", {
     perform: dialog({ kind: "createBranch", from: target }),
   });
@@ -215,7 +246,7 @@ export function useTargetActions(tab: RepoTab, target: RefTarget): RepoAction[] 
       return [
         build("checkout", {
           params: { name },
-          perform: write((id) => planCheckout(id, { kind: "local", name })),
+          perform: write((id) => planCheckout(id, { kind: "local", name }), MOVES_HEAD),
           blocked: isCurrent ? reason("checkedOut", { name }) : undefined,
         }),
         build("merge", {
@@ -242,7 +273,7 @@ export function useTargetActions(tab: RepoTab, target: RefTarget): RepoAction[] 
         build("checkout", {
           params: { name: fullName },
           command: "checkoutRemote",
-          perform: write((id) => planCheckout(id, { kind: "remote", fullName })),
+          perform: write((id) => planCheckout(id, { kind: "remote", fullName }), MOVES_HEAD),
         }),
         build("merge", {
           params: { source: fullName, current: into },
@@ -256,7 +287,10 @@ export function useTargetActions(tab: RepoTab, target: RefTarget): RepoAction[] 
       return [
         build("checkoutDetached", {
           params: { name },
-          perform: write((id) => planCheckout(id, { kind: "detached", oid: `refs/tags/${name}` })),
+          perform: write(
+            (id) => planCheckout(id, { kind: "detached", oid: `refs/tags/${name}` }),
+            MOVES_HEAD,
+          ),
         }),
         newBranchHere,
         build("deleteTag", { params: { name }, perform: write((id) => planDeleteTag(id, name)) }),
@@ -268,7 +302,10 @@ export function useTargetActions(tab: RepoTab, target: RefTarget): RepoAction[] 
       return [
         build("checkoutDetached", {
           params: { name: short },
-          perform: write((id) => planCheckout(id, { kind: "detached", oid: target.id })),
+          perform: write(
+            (id) => planCheckout(id, { kind: "detached", oid: target.id }),
+            MOVES_HEAD,
+          ),
           blocked: atHead ? reason("atHead") : undefined,
         }),
         newBranchHere,

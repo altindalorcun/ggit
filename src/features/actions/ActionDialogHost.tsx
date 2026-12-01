@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import type { ComponentType } from "react";
 import { useTabs } from "../../app/store/tabs";
 import type { RepoTab } from "../../app/store/tabs";
+import { CreateBranchDialog } from "../branches/CreateBranchDialog";
+import { CreateTagDialog } from "../branches/CreateTagDialog";
+import { RenameBranchDialog } from "../branches/RenameBranchDialog";
 import { useActionDialogs } from "./dialogs";
 import type { ActionDialog, ActionDialogKind, OpenActionDialog } from "./dialogs";
 
@@ -18,8 +21,12 @@ export type ActionDialogComponents = {
   [K in ActionDialogKind]?: ComponentType<ActionDialogProps<K>>;
 };
 
-/** The dialog component for each kind. Branch, tag and stash dialogs register here. */
-const DIALOGS: ActionDialogComponents = {};
+/** The dialog component for each kind. The stash dialog registers here too. */
+const DIALOGS: ActionDialogComponents = {
+  createBranch: CreateBranchDialog,
+  renameBranch: RenameBranchDialog,
+  createTag: CreateTagDialog,
+};
 
 function Shown({
   shown,

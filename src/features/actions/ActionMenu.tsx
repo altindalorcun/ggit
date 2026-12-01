@@ -1,6 +1,8 @@
 import { Fragment } from "react";
+import type { RepoTab } from "../../app/store/tabs";
 import { MenuItem, MenuSeparator } from "../../design/primitives";
-import type { RepoAction } from "./registry";
+import type { RefTarget, RepoAction } from "./registry";
+import { useTargetActions } from "./useRepoActions";
 
 /**
  * Menu items for resolved Actions, in their order: shortcut on the trailing edge, the
@@ -22,4 +24,12 @@ export function ActionMenuItems({ actions }: { actions: readonly RepoAction[] })
       </MenuItem>
     </Fragment>
   ));
+}
+
+/**
+ * The Actions of one ref or commit as menu items. Resolved only while its menu is open,
+ * so a long list of rows doesn't each follow the repository state.
+ */
+export function TargetActionItems({ tab, target }: { tab: RepoTab; target: RefTarget }) {
+  return <ActionMenuItems actions={useTargetActions(tab, target)} />;
 }

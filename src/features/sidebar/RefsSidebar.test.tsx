@@ -19,6 +19,16 @@ vi.mock("../../ipc/repo", () => ({
   getGraphPage: vi.fn(),
   findCommitRow: vi.fn(),
 }));
+// Row Actions follow git's readiness.
+vi.mock("../../ipc/commands", () => ({
+  appInfo: vi.fn(async () => ({
+    appVersion: "0.1.0",
+    gitStatus: "ready",
+    gitVersion: "2.47.0",
+    platform: "macos",
+  })),
+  reprobeGit: vi.fn(),
+}));
 
 const sha = (n: number) => `c${n}x`.padEnd(40, "0");
 
@@ -93,7 +103,7 @@ describe("RefsSidebar", () => {
     renderWithClient(<RefsSidebar tab={tab("/r/a")} />);
     const local = await screen.findByRole("group", { name: /Local/ });
     expect(within(local).getByText("2")).toBeInTheDocument();
-    expect(within(local).getByRole("button", { name: /main/ })).toHaveAccessibleName(
+    expect(within(local).getByRole("button", { name: /^main/ })).toHaveAccessibleName(
       "main, current branch",
     );
     expect(within(local).getByRole("button", { name: "feature/sidebar" })).toBeInTheDocument();
@@ -101,7 +111,7 @@ describe("RefsSidebar", () => {
     // origin/HEAD is a pointer, not a branch.
     const remotes = section(/Remotes/);
     expect(within(remotes).getAllByText("2")[0]).toBeInTheDocument();
-    expect(within(remotes).getByRole("button", { name: /origin/ })).toBeInTheDocument();
+    expect(within(remotes).getByRole("button", { name: /^origin/ })).toBeInTheDocument();
     expect(within(remotes).getByRole("button", { name: "release" })).toBeInTheDocument();
     expect(within(remotes).queryByRole("button", { name: "HEAD" })).not.toBeInTheDocument();
 
@@ -111,7 +121,7 @@ describe("RefsSidebar", () => {
   it("shows stash messages without the reflog prefix, with the branch as secondary text", async () => {
     renderWithClient(<RefsSidebar tab={tab("/r/a")} />);
     const stashes = await screen.findByRole("group", { name: /Stashes/ });
-    const row = within(stashes).getByRole("button", { name: /try the sidebar/ });
+    const row = within(stashes).getByRole("button", { name: /^try the sidebar/ });
     expect(row).toHaveTextContent("try the sidebar");
     expect(row).toHaveTextContent("main");
     expect(row).not.toHaveTextContent("On main:");
@@ -138,7 +148,7 @@ describe("RefsSidebar", () => {
     expect(within(local).getByText("1")).toBeInTheDocument();
     // The stash message matches too (case-insensitive substring).
     expect(
-      within(section(/Stashes/)).getByRole("button", { name: /try the sidebar/ }),
+      within(section(/Stashes/)).getByRole("button", { name: /^try the sidebar/ }),
     ).toBeVisible();
     // No matches: the whole section is hidden, header included.
     expect(querySection(/Remotes/)).not.toBeInTheDocument();

@@ -8,9 +8,13 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { RepoTab } from "../../app/store/tabs";
 import { spring, useReducedMotionSafe } from "../../design/motion";
-import { Button, TextField } from "../../design/primitives";
+import { Button, ContextMenu, DropdownMenu, TextField } from "../../design/primitives";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import { toIpcError } from "../../ipc/errors";
+import { TargetActionItems } from "../actions/ActionMenu";
+import { escapeHidden } from "../actions/commandText";
+import type { RefTarget } from "../actions/registry";
+import { useTargetActionsResolver } from "../actions/useRepoActions";
 import { useSelectedCommit, useSelection } from "../graph/selection";
 import { useRefs } from "../repo/useRefs";
 import { parseStashMessage } from "./stash";
@@ -33,8 +37,13 @@ interface RefItem {
   key: string;
   label: string;
   secondary?: string;
+  /** The commit the row selects. */
   target: string;
+  /** What its menus act on. */
+  ref: RefTarget;
   isHead?: boolean;
+  /** A local branch's upstream and how far it is ahead/behind it (`null`: not known). */
+  tracking?: { upstream: string; ahead: number | null; behind: number | null };
 }
 
 interface RemoteItems {
@@ -56,7 +65,17 @@ function buildSections(refs: RefsSnapshot, filter: string): Sections {
 
   const local = refs.local
     .filter((b) => matches(b.name))
-    .map((b) => ({ key: `local:${b.name}`, label: b.name, target: b.target, isHead: b.isHead }));
+    .map((b): RefItem => ({
+      key: `local:${b.name}`,
+      label: b.name,
+      target: b.target,
+      ref: { kind: "local", name: b.name },
+      isHead: b.isHead,
+      tracking:
+        b.upstream === null
+          ? undefined
+          : { upstream: b.upstream, ahead: b.ahead, behind: b.behind },
+    }));
 
   const remotes = refs.remotes
     .map((group) => ({
@@ -64,15 +83,25 @@ function buildSections(refs: RefsSnapshot, filter: string): Sections {
       // `<remote>/HEAD` points at another remote branch; it isn't one itself.
       items: group.branches
         .filter((b) => b.name !== "HEAD" && matches(b.fullName))
-        .map((b) => ({ key: `remote:${b.fullName}`, label: b.name, target: b.target })),
+        .map((b): RefItem => ({
+          key: `remote:${b.fullName}`,
+          label: b.name,
+          target: b.target,
+          ref: { kind: "remote", fullName: b.fullName },
+        })),
     }))
     .filter((group) => query === "" || group.items.length > 0);
 
   const tags = refs.tags
     .filter((tag) => matches(tag.name))
-    .map((tag) => ({ key: `tag:${tag.name}`, label: tag.name, target: tag.target }));
+    .map((tag): RefItem => ({
+      key: `tag:${tag.name}`,
+      label: tag.name,
+      target: tag.target,
+      ref: { kind: "tag", name: tag.name },
+    }));
 
-  const stashes = refs.stashes.flatMap((stash) => {
+  const stashes = refs.stashes.flatMap((stash): RefItem[] => {
     const { branch, message } = parseStashMessage(stash.message);
     if (!matches(message, branch)) return [];
     return [
@@ -81,6 +110,7 @@ function buildSections(refs: RefsSnapshot, filter: string): Sections {
         label: message,
         secondary: branch ?? undefined,
         target: stash.target,
+        ref: { kind: "stash", index: stash.index, id: stash.target },
       },
     ];
   });
@@ -146,34 +176,98 @@ function Section({ id, title, count, icon: Icon, nested, forceOpen, children }: 
   );
 }
 
+/** At this many commits the backend stops counting: "at least". */
+const COUNT_CAP = 10_000;
+
+const countText = (n: number) => (n >= COUNT_CAP ? `${COUNT_CAP}+` : String(n));
+
+/**
+ * `↑2 ↓1`: how far a local branch is ahead of and behind its upstream. Each side shows
+ * only when it isn't 0; nothing shows when both are 0 or not known. Read out as
+ * "2 commits ahead, 1 behind origin/main".
+ */
+function AheadBehind({ tracking }: { tracking: NonNullable<RefItem["tracking"]> }) {
+  const { t } = useTranslation();
+  const ahead = tracking.ahead ?? 0;
+  const behind = tracking.behind ?? 0;
+  if (ahead === 0 && behind === 0) return null;
+  const which = ahead > 0 && behind > 0 ? "both" : ahead > 0 ? "ahead" : "behind";
+  const label = t(`sidebar.aheadBehind.${which}`, {
+    count: ahead > 0 ? ahead : behind,
+    ahead: countText(ahead),
+    behind: countText(behind),
+    upstream: escapeHidden(tracking.upstream),
+  });
+  return (
+    <>
+      <span className={clsx(styles.trailing, styles.aheadBehind)} aria-hidden="true">
+        {ahead > 0 && <span>↑{countText(ahead)}</span>}
+        {behind > 0 && <span>↓{countText(behind)}</span>}
+      </span>
+      <span className={styles.srOnly}>, {label}</span>
+    </>
+  );
+}
+
 interface RefRowProps {
+  tab: RepoTab;
   item: RefItem;
   icon: LucideIcon;
   current: boolean;
   onSelect(item: RefItem): void;
+  /** A local branch's double-click or Enter. */
+  onCheckout(item: RefItem): void;
 }
 
-function RefRow({ item, icon: Icon, current, onSelect }: RefRowProps) {
+/**
+ * One ref: click selects its commit; a local branch checks out on double-click or Enter.
+ * Its Actions are in the context menu and the More menu that appears on hover or focus.
+ */
+function RefRow({ tab, item, icon: Icon, current, onSelect, onCheckout }: RefRowProps) {
   const { t } = useTranslation();
+  const local = item.ref.kind === "local";
+  const items = <TargetActionItems tab={tab} target={item.ref} />;
   return (
-    <li>
-      <button
-        type="button"
-        className={styles.row}
-        data-nav-item=""
-        aria-current={current ? "true" : undefined}
-        onClick={() => onSelect(item)}
+    <li className={styles.item} data-menu-row="">
+      <ContextMenu items={items}>
+        <button
+          type="button"
+          className={styles.row}
+          data-nav-item=""
+          aria-current={current ? "true" : undefined}
+          onClick={() => onSelect(item)}
+          onDoubleClick={local ? () => onCheckout(item) : undefined}
+          onKeyDown={(e) => {
+            if (!local || e.key !== "Enter" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) {
+              return;
+            }
+            e.preventDefault();
+            onCheckout(item);
+          }}
+        >
+          <Icon aria-hidden="true" size={14} strokeWidth={1.75} className={styles.rowIcon} />
+          <span className={clsx(styles.name, item.isHead && styles.headName)}>
+            {escapeHidden(item.label)}
+          </span>
+          {item.isHead && (
+            <>
+              <span className={styles.headDot} aria-hidden="true" />
+              <span className={styles.srOnly}>, {t("sidebar.currentBranch")}</span>
+            </>
+          )}
+          {item.tracking && <AheadBehind tracking={item.tracking} />}
+          {item.secondary && (
+            <span className={styles.secondary}>{escapeHidden(item.secondary)}</span>
+          )}
+        </button>
+      </ContextMenu>
+      <DropdownMenu
+        label={t("sidebar.moreActions", { name: escapeHidden(item.label) })}
+        revealOnHover
+        className={styles.more}
       >
-        <Icon aria-hidden="true" size={14} strokeWidth={1.75} className={styles.rowIcon} />
-        <span className={clsx(styles.name, item.isHead && styles.headName)}>{item.label}</span>
-        {item.isHead && (
-          <>
-            <span className={styles.headDot} aria-hidden="true" />
-            <span className={styles.srOnly}>, {t("sidebar.currentBranch")}</span>
-          </>
-        )}
-        {item.secondary && <span className={styles.secondary}>{item.secondary}</span>}
-      </button>
+        {items}
+      </DropdownMenu>
     </li>
   );
 }
@@ -247,6 +341,7 @@ export function RefsSidebar({ tab }: RefsSidebarProps) {
   const setFilter = useSidebar((s) => s.setFilter);
   const select = useSelection((s) => s.select);
   const selectedId = useSelectedCommit(tab.id);
+  const actionsFor = useTargetActionsResolver(tab);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const navRef = useRef<HTMLElement>(null);
 
@@ -259,6 +354,13 @@ export function RefsSidebar({ tab }: RefsSidebarProps) {
   function onSelect(item: RefItem) {
     setActiveKey(item.key);
     select(tab.id, item.target);
+  }
+
+  /** Runs the branch's Check Out Action (it does nothing when that is disabled). */
+  function onCheckout(item: RefItem) {
+    actionsFor(item.ref)
+      .find((a) => a.id === "checkout")
+      ?.perform();
   }
 
   function onFilterKeyDown(e: KeyboardEvent<HTMLInputElement>) {
@@ -282,10 +384,12 @@ export function RefsSidebar({ tab }: RefsSidebarProps) {
       items.map((item) => (
         <RefRow
           key={item.key}
+          tab={tab}
           item={item}
           icon={icon}
           current={item.key === activeKey && item.target === selectedId}
           onSelect={onSelect}
+          onCheckout={onCheckout}
         />
       ))
     );

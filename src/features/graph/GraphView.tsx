@@ -3,15 +3,17 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import clsx from "clsx";
 import { GitCommitHorizontal } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent, PointerEvent, RefObject } from "react";
+import type { KeyboardEvent, PointerEvent, ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { DETAIL_REGION_ID } from "../../app/regions";
 import type { RepoTab } from "../../app/store/tabs";
-import { Button, toast, Tooltip } from "../../design/primitives";
+import { Button, ContextMenu, toast, Tooltip } from "../../design/primitives";
 import type { GraphPageRow } from "../../ipc/bindings/GraphPageRow";
 import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { toIpcError } from "../../ipc/errors";
 import { findCommitRow } from "../../ipc/repo";
+import { TargetActionItems } from "../actions/ActionMenu";
+import type { RefTarget } from "../actions/registry";
 import { useStatus } from "../changes/useStatus";
 import { noteGraphGeneration } from "../repo/generation";
 import { useRefs } from "../repo/useRefs";
@@ -74,6 +76,8 @@ interface CommitRowProps {
   graphWidth: number;
   language: string;
   onSelect(index: number): void;
+  /** Menu items for a commit or ref label's Actions (shown on right-click). */
+  menu(target: RefTarget): ReactNode;
 }
 
 const CommitRow = memo(function CommitRow({
@@ -87,13 +91,14 @@ const CommitRow = memo(function CommitRow({
   graphWidth,
   language,
   onSelect,
+  menu,
 }: CommitRowProps) {
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
     // Respond on press, not release.
     if (e.button === 0) onSelect(index);
   }
 
-  return (
+  const element = (
     <div
       role="row"
       id={id}
@@ -108,7 +113,7 @@ const CommitRow = memo(function CommitRow({
       <div role="gridcell" aria-colindex={1} className={styles.message}>
         {row ? (
           <>
-            {badges && <RefBadges badges={badges} />}
+            {badges && <RefBadges badges={badges} menu={menu} />}
             <span className={styles.summary}>{row.commit.summary}</span>
           </>
         ) : (
@@ -129,6 +134,12 @@ const CommitRow = memo(function CommitRow({
         {row?.commit.shortId}
       </div>
     </div>
+  );
+  // Right-click on the row: the commit's Actions (a ref label inside offers its own).
+  return row ? (
+    <ContextMenu items={menu({ kind: "commit", id: row.commit.id })}>{element}</ContextMenu>
+  ) : (
+    element
   );
 });
 
@@ -332,6 +343,10 @@ function GraphGrid({ tab, rows, badges, headId, wip, onScrolledChange }: GraphGr
   );
 
   const onSelect = useCallback((index: number) => navigate(index, false), [navigate]);
+  const menu = useCallback(
+    (target: RefTarget) => <TargetActionItems tab={tab} target={target} />,
+    [tab],
+  );
 
   /** Selects the WIP row (display row 0) as this grid's own choice. */
   const selectWip = useCallback(
@@ -555,6 +570,7 @@ function GraphGrid({ tab, rows, badges, headId, wip, onScrolledChange }: GraphGr
                 graphWidth={graphWidth}
                 language={i18n.language}
                 onSelect={onSelect}
+                menu={menu}
               />
             );
           })}

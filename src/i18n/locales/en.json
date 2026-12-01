@@ -145,7 +145,16 @@
     "noMatches": "No refs match “{{filter}}”",
     "currentBranch": "current branch",
     "loading": "Loading refs…",
-    "loadFailed": "Couldn't load refs: {{message}}"
+    "loadFailed": "Couldn't load refs: {{message}}",
+    "moreActions": "More actions for {{name}}",
+    "aheadBehind": {
+      "ahead_one": "{{ahead}} commit ahead of {{upstream}}",
+      "ahead_other": "{{ahead}} commits ahead of {{upstream}}",
+      "behind_one": "{{behind}} commit behind {{upstream}}",
+      "behind_other": "{{behind}} commits behind {{upstream}}",
+      "both_one": "{{ahead}} commit ahead, {{behind}} behind {{upstream}}",
+      "both_other": "{{ahead}} commits ahead, {{behind}} behind {{upstream}}"
+    }
   },
   "detail": {
     "empty": "No commit selected",
@@ -402,6 +411,46 @@
       "mergeSelf": "A branch can't be merged into itself.",
       "deleteCurrent": "The checked-out branch can't be deleted. Check out another branch first.",
       "atHead": "HEAD is already at this commit."
+    }
+  },
+  "branches": {
+    "startPoint": "Start point",
+    "pointsAt": "Points at",
+    "exists": {
+      "branch": "A branch named “{{name}}” already exists.",
+      "tag": "A tag named “{{name}}” already exists."
+    },
+    "create": {
+      "title": "New Branch",
+      "name": "Branch name",
+      "placeholder": "feature/login",
+      "checkout": "Check out after creating",
+      "submit": "Create Branch",
+      "hint": "Create the branch at the start point.",
+      "hintCheckout": "Create the branch at the start point and check it out."
+    },
+    "rename": {
+      "title": "Rename Branch",
+      "description": "Choose a new name for {{name}}.",
+      "name": "New name",
+      "submit": "Rename",
+      "hint": "Give the branch a new name. Its commits stay as they are."
+    },
+    "tag": {
+      "title": "New Tag",
+      "name": "Tag name",
+      "placeholder": "v1.0.0",
+      "message": "Message (optional)",
+      "lightweight": "Without a message, this creates a lightweight tag.",
+      "annotated": "With a message, this creates an annotated tag that also records who made it and when.",
+      "submit": "Create Tag",
+      "hint": "Mark the commit with this tag."
+    },
+    "checkoutConflict": {
+      "files": "Your local changes to {{files}} would be overwritten.",
+      "noFiles": "Your local changes would be overwritten.",
+      "hint": "Commit or stash your changes, then try again.",
+      "stash": "Stash changes"
     }
   }
 }

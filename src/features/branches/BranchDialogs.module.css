@@ -1,0 +1,127 @@
+/* Branch and tag dialogs: one column of fields, quiet labels, the start point on top. */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* "Start point  ⎇ main": a label, then the ref or commit it names */
+.target {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+}
+
+.targetLabel {
+  flex: none;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.targetValue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.targetIcon {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.targetName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.sha {
+  flex: none;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: 0;
+  user-select: text;
+}
+
+/* Same rhythm as TextField: label over control */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+  color: var(--text-secondary);
+}
+
+.message {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  max-height: 200px;
+  padding: 5px var(--space-2);
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--bg-control);
+  box-shadow: inset 0 0 0 0.5px var(--border-control);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: var(--leading-md);
+  resize: vertical;
+  transition: box-shadow var(--duration-fade) ease;
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  align-self: flex-start;
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: var(--leading-md);
+  user-select: none;
+}
+
+.check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+@media (prefers-contrast: more) {
+  .message {
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+
+  .targetValue {
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+}

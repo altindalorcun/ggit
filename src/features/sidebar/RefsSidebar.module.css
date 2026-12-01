@@ -179,6 +179,58 @@
   background: var(--accent);
 }
 
+/* The row's menus anchor here: the More button floats over its trailing edge */
+.item {
+  position: relative;
+}
+
+/* Ahead/behind on the trailing edge: it never shrinks, the name gives way */
+.trailing {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-left: auto;
+  padding-left: var(--space-2);
+  transition: opacity var(--duration-fade) ease;
+}
+
+/* ↑2 ↓1: quiet, fixed-width digits so counts line up down the list */
+.aheadBehind {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--tracking-sm);
+}
+
+.row[aria-current="true"] .aheadBehind {
+  color: var(--text-secondary);
+}
+
+.more {
+  position: absolute;
+  top: 1px;
+  right: var(--space-1);
+}
+
+/* Where the More button appears on hover or focus, it takes the trailing text's place */
+@media (hover: hover) and (not (prefers-contrast: more)) {
+  [data-menu-row]:hover :is(.trailing, .secondary),
+  [data-menu-row]:focus-within :is(.trailing, .secondary),
+  [data-menu-row]:has(.more[data-state="open"]) :is(.trailing, .secondary) {
+    opacity: 0;
+  }
+}
+
+/* Where it always shows, the row keeps room for it */
+@media (hover: none) {
+  .row {
+    padding-right: 28px;
+  }
+}
+
 /* Gives way to the name first: it shrinks faster (weighted by its width) when tight */
 .secondary {
   flex: 0 3 auto;
@@ -188,6 +240,7 @@
   overflow: hidden;
   padding-left: var(--space-2);
   color: var(--text-tertiary);
+  transition: opacity var(--duration-fade) ease;
   font-size: var(--text-sm);
   letter-spacing: var(--tracking-sm);
   text-overflow: ellipsis;
@@ -257,6 +310,10 @@
 }
 
 @media (prefers-contrast: more) {
+  .row {
+    padding-right: 28px;
+  }
+
   .skeleton {
     background: var(--separator);
   }
