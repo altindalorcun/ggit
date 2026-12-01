@@ -223,21 +223,36 @@ fn rebase_apply_dir_reports_applying_mailbox() {
 
 #[test]
 fn walk_error_leaves_ahead_behind_none_and_refs_still_read() {
-    let origin = TestRepo::new();
-    origin.commit("a.txt", "a", "base");
-    let t = origin.clone_to();
-    t.git(&["branch", "--track", "other", "origin/main"]);
-    // `update-ref` refuses unknown objects, so write the ref file directly.
-    std::fs::write(
-        t.path().join(".git/refs/remotes/origin/main"),
-        "1111111111111111111111111111111111111111\n",
-    )
-    .unwrap();
+    let t = TestRepo::new();
+    let a = t.commit("a.txt", "a", "A");
+    let b = t.commit("a.txt", "b", "B");
+    // The upstream tip B exists and peels, but walking needs its parent A.
+    t.git(&["update-ref", "refs/remotes/origin/main", &b]);
+    t.git(&["config", "remote.origin.url", "/nonexistent"]);
+    t.git(&[
+        "config",
+        "remote.origin.fetch",
+        "+refs/heads/*:refs/remotes/origin/*",
+    ]);
+    t.git(&["config", "branch.main.remote", "origin"]);
+    t.git(&["config", "branch.main.merge", "refs/heads/main"]);
+    // Diverge: main continues from A, so both walks must read A.
+    t.git(&["reset", "-q", "--hard", &a]);
+    t.commit("c.txt", "c", "C");
+    t.branch("other");
+    t.tag("v1", false);
+    // Make A unreadable: it is a loose object (nothing was packed).
+    let loose = t.path().join(".git/objects").join(&a[..2]).join(&a[2..]);
+    assert!(loose.is_file(), "A must be loose");
+    std::fs::remove_file(loose).unwrap();
+
     let refs = open(t.path()).unwrap().refs().unwrap();
     let main = refs.local.iter().find(|b| b.name == "main").unwrap();
-    assert_eq!((main.ahead, main.behind), (None, None));
     assert_eq!(main.upstream.as_deref(), Some("origin/main"));
+    assert_eq!((main.ahead, main.behind), (None, None));
     assert!(refs.local.iter().any(|b| b.name == "other"));
+    assert!(refs.tags.iter().any(|t| t.name == "v1"));
+    assert_eq!(refs.remotes[0].branches[0].name, "main");
 }
 
 #[test]
