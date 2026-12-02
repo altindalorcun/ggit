@@ -503,24 +503,31 @@
     "list": "Eylemler",
     "noResults": "Eşleşen eylem yok",
     "loading": "Branch'ler yükleniyor…",
+    "gone": "{{name}} artık yok.",
+    "goneAction": "{{name}} artık kullanılamıyor.",
+    "unavailable": "{{name}} ile bu yapılamaz.",
+    "loadFailed": "Branch'ler yüklenemedi. {{reason}}",
     "steps": {
       "checkout": {
         "label": "Checkout",
         "placeholder": "Branch ara",
         "list": "Branch'ler",
-        "noResults": "Eşleşen branch yok"
+        "noResults": "Eşleşen branch yok",
+        "none": "Henüz branch yok."
       },
       "merge": {
         "label": "Merge → {{current}}",
         "placeholder": "Branch ara",
         "list": "Branch'ler",
-        "noResults": "Eşleşen branch yok"
+        "noResults": "Eşleşen branch yok",
+        "none": "Henüz branch yok."
       },
       "createBranch": {
         "label": "Branch Başlangıcı",
         "placeholder": "Branch ya da tag ara",
         "list": "Branch'ler ve tag'ler",
-        "noResults": "Eşleşen branch ya da tag yok"
+        "noResults": "Eşleşen branch ya da tag yok",
+        "none": "Henüz branch ya da tag yok."
       }
     },
     "kind": {

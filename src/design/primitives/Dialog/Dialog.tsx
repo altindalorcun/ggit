@@ -1,6 +1,7 @@
 import * as RadixDialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion } from "motion/react";
 import type { Variants } from "motion/react";
+import { useRef } from "react";
 import type { ReactNode, RefObject } from "react";
 import { spring, useReducedMotionSafe } from "../../motion";
 import styles from "./Dialog.module.css";
@@ -17,6 +18,18 @@ const scrimVariants: Variants = {
   visible: { opacity: 1, transition: { duration: 0.2, ease: "easeOut" } },
   exit: { opacity: 0, transition: { duration: 0.15, ease: "easeOut" } },
 };
+
+/**
+ * Focus for after a dialog closes when what had focus before is gone: the main region
+ * (made programmatically focusable if it isn't), so keyboard users aren't dropped on
+ * `body`.
+ */
+function focusMainRegion() {
+  const main = document.querySelector<HTMLElement>("main");
+  if (main === null) return;
+  if (!main.hasAttribute("tabindex")) main.tabIndex = -1;
+  main.focus({ preventScroll: true });
+}
 
 export interface DialogProps {
   open: boolean;
@@ -35,7 +48,8 @@ export interface DialogProps {
 /**
  * Modal dialog: focus trap, Esc closes, dimming scrim. Springs in from 0.96 with
  * a fade; reduced motion gets the fade only. Input is never blocked while it
- * closes: the exiting layers stop taking pointer events immediately.
+ * closes: the exiting layers stop taking pointer events immediately. Once closed, focus
+ * goes back to what had it when the dialog opened (or the main region if that is gone).
  */
 export function Dialog({
   open,
@@ -49,6 +63,9 @@ export function Dialog({
 }: DialogProps) {
   const panel = useReducedMotionSafe(panelVariants);
   const scrim = useReducedMotionSafe(scrimVariants);
+  const contentRef = useRef<HTMLDivElement>(null);
+  /** What had focus as the dialog opened. */
+  const returnFocus = useRef<HTMLElement | null>(null);
 
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
@@ -70,11 +87,31 @@ export function Dialog({
                 forceMount
                 role={role}
                 {...(description ? {} : { "aria-describedby": undefined })}
+                ref={contentRef}
                 onOpenAutoFocus={(event) => {
+                  // Called before focus moves in, so this is still what had it.
+                  const focused = document.activeElement;
+                  returnFocus.current =
+                    focused instanceof HTMLElement && focused !== document.body ? focused : null;
                   if (initialFocusRef?.current) {
                     event.preventDefault();
                     initialFocusRef.current.focus();
                   }
+                }}
+                // Radix would focus the dialog's Trigger, and these dialogs have none.
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  const target = returnFocus.current;
+                  returnFocus.current = null;
+                  // Something else (another dialog) already took focus: leave it there.
+                  const focused = document.activeElement;
+                  const ours =
+                    focused === null ||
+                    focused === document.body ||
+                    (contentRef.current?.contains(focused) ?? false);
+                  if (!ours) return;
+                  if (target?.isConnected) target.focus();
+                  else focusMainRegion();
                 }}
                 onPointerDownOutside={(event) => {
                   if (role === "alertdialog") event.preventDefault();

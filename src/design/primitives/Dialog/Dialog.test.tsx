@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { useReducedMotion } from "motion/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -58,5 +59,56 @@ describe("Dialog", () => {
     const dialog = screen.getByRole("dialog", { name: "Rename branch" });
     expect(dialog).toHaveAccessibleDescription("Choose a new name for feature/login.");
     expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("gives focus back to what had it when it opened, once closed", async () => {
+    function Opener() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Rename…
+          </button>
+          <Dialog open={open} onOpenChange={setOpen} title="Rename branch">
+            <input aria-label="Branch name" />
+          </Dialog>
+        </>
+      );
+    }
+    const user = userEvent.setup();
+    render(<Opener />);
+    const opener = screen.getByRole("button", { name: "Rename…" });
+    await user.click(opener);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Branch name" })).toHaveFocus());
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it("falls back to the main region when that element is gone", async () => {
+    function Opener() {
+      const [open, setOpen] = useState(false);
+      return (
+        <main>
+          {!open && (
+            <button type="button" onClick={() => setOpen(true)}>
+              Rename…
+            </button>
+          )}
+          <Dialog open={open} onOpenChange={setOpen} title="Rename branch">
+            <input aria-label="Branch name" />
+          </Dialog>
+        </main>
+      );
+    }
+    const user = userEvent.setup();
+    render(<Opener />);
+    await user.click(screen.getByRole("button", { name: "Rename…" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Branch name" })).toHaveFocus());
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(document.querySelector("main")).toHaveFocus());
   });
 });

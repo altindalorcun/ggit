@@ -22,10 +22,10 @@ export type ShortcutId = keyof typeof SHORTCUTS;
 export type ShortcutHandlers = Partial<Record<ShortcutId, () => void>>;
 
 /**
- * Shortcuts that work everywhere: in a text field and over a dialog. Only the palette:
- * it is how you reach any Action from anywhere (and it ignores itself while open).
+ * Shortcuts that also work while typing in a text field. Only the palette: it is how you
+ * reach any Action from anywhere. No shortcut works while a dialog is open.
  */
-const EVERYWHERE: ReadonlySet<ShortcutId> = new Set<ShortcutId>(["commandPalette"]);
+const IN_TEXT_FIELDS: ReadonlySet<ShortcutId> = new Set<ShortcutId>(["commandPalette"]);
 
 const IDS = Object.keys(SHORTCUTS) as ShortcutId[];
 
@@ -59,12 +59,17 @@ const NOT_TEXT_INPUTS = new Set([
   "submit",
 ]);
 
-/** True when `target` takes typed text: a text input, a textarea or editable content. */
+/**
+ * True when `target` takes typed keys: a text input, a textarea, a select, editable content
+ * or a custom `role="textbox"`.
+ */
 function isTextField(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  if (target instanceof HTMLTextAreaElement) return true;
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
   if (target instanceof HTMLInputElement) return !NOT_TEXT_INPUTS.has(target.type);
-  return target.closest('[contenteditable]:not([contenteditable="false"])') !== null;
+  return (
+    target.closest('[contenteditable]:not([contenteditable="false"]), [role="textbox"]') !== null
+  );
 }
 
 /** True while a dialog is open (one animating out no longer counts). */
@@ -84,8 +89,9 @@ function shortcutOf(e: KeyboardEvent): ShortcutId | null {
 
 /**
  * The window's one keyboard-shortcut handler: runs the handler of the shortcut pressed.
- * Shortcuts are ignored while focus is in a text field or a dialog is open (except the
- * palette's, see `EVERYWHERE`), on key repeat, and during IME composition. A shortcut that
+ * Shortcuts are ignored while a dialog is open (the palette is one), while focus is in a
+ * text field (except the palette's, see `IN_TEXT_FIELDS`), on key repeat, and during IME
+ * composition. A shortcut that
  * runs claims the key (`preventDefault`). Mount once; `handlers` may change every render.
  */
 export function useGlobalShortcuts(handlers: ShortcutHandlers): void {
@@ -95,7 +101,7 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers): void {
     if (id === null) return;
     const run = handlers[id];
     if (run === undefined) return;
-    if (!EVERYWHERE.has(id) && (isTextField(e.target) || isDialogOpen())) return;
+    if (isDialogOpen() || (!IN_TEXT_FIELDS.has(id) && isTextField(e.target))) return;
     e.preventDefault();
     run();
   });

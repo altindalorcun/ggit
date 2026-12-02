@@ -503,24 +503,31 @@
     "list": "Actions",
     "noResults": "No matching actions",
     "loading": "Loading branches…",
+    "gone": "{{name}} no longer exists.",
+    "goneAction": "{{name}} is no longer available.",
+    "unavailable": "This can't be done with {{name}}.",
+    "loadFailed": "Couldn't load branches. {{reason}}",
     "steps": {
       "checkout": {
         "label": "Check Out",
         "placeholder": "Search branches",
         "list": "Branches",
-        "noResults": "No matching branches"
+        "noResults": "No matching branches",
+        "none": "There are no branches yet."
       },
       "merge": {
         "label": "Merge into {{current}}",
         "placeholder": "Search branches",
         "list": "Branches",
-        "noResults": "No matching branches"
+        "noResults": "No matching branches",
+        "none": "There are no branches yet."
       },
       "createBranch": {
         "label": "Branch From",
         "placeholder": "Search branches and tags",
         "list": "Branches and tags",
-        "noResults": "No matching branches or tags"
+        "noResults": "No matching branches or tags",
+        "none": "There are no branches or tags yet."
       }
     },
     "kind": {

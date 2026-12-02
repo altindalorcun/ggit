@@ -9,8 +9,9 @@ import { useTranslation } from "react-i18next";
 import { useTabs } from "../../app/store/tabs";
 import type { RepoTab } from "../../app/store/tabs";
 import { spring, useReducedMotionSafe } from "../../design/motion";
-import { Kbd } from "../../design/primitives";
+import { Button, Kbd } from "../../design/primitives";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
+import { toIpcError } from "../../ipc/errors";
 import { escapeHidden } from "../actions/commandText";
 import type { ActionId, RefTarget, RepoAction } from "../actions/registry";
 import {
@@ -81,6 +82,10 @@ interface PaletteBodyProps {
   listLabel: string;
   /** Shown when there are no rows. */
   empty: string;
+  /** The notice when the highlighted row vanished (its title is passed in, escaped). */
+  gone(title: string): string;
+  /** Reading the rows failed: shown instead of `empty`, with a retry. */
+  error?: { message: string; retryLabel: string; onRetry(): void };
   /** The picker's name, shown in the search field. */
   chip?: string;
   /** Backspace on an empty query goes back; absent when there is nowhere to go. */
@@ -91,6 +96,11 @@ interface PaletteBodyProps {
  * The search field (a combobox) and the listbox under it. Focus stays in the field; ↑/↓
  * move the active row (`aria-activedescendant`), Enter runs it. A disabled row is listed,
  * says why, and does nothing.
+ *
+ * The row the user moved to is remembered by its key, not its position, because the rows
+ * can change under it (refs refresh while the palette is open). If it vanishes, the
+ * highlight goes back to the first runnable row, a notice says what happened, and Enter
+ * runs nothing until the user picks again: Enter never lands on a neighbour.
  */
 function PaletteBody({
   query,
@@ -99,6 +109,8 @@ function PaletteBody({
   placeholder,
   listLabel,
   empty,
+  gone,
+  error,
   chip,
   onBack,
 }: PaletteBodyProps) {
@@ -106,15 +118,21 @@ function PaletteBody({
   const chipId = useId();
   // The row the user moved to, for the query it was chosen under; otherwise the first
   // runnable row is active, so Enter does the obvious thing as the results change.
-  const [cursor, setCursor] = useState<{ query: string; index: number } | null>(null);
+  const [cursor, setCursor] = useState<{ query: string; key: string; title: string } | null>(null);
+  const chosen = cursor !== null && cursor.query === query ? cursor : null;
+  const chosenIndex = chosen === null ? -1 : items.findIndex((item) => item.key === chosen.key);
+  /** The row the user chose, gone from the list. */
+  const lost = chosen !== null && chosenIndex < 0 ? chosen : null;
   const firstRunnable = Math.max(
     0,
     items.findIndex((item) => !item.disabled),
   );
-  const active =
-    items.length === 0
-      ? -1
-      : Math.min(cursor?.query === query ? cursor.index : firstRunnable, items.length - 1);
+  const active = items.length === 0 ? -1 : chosenIndex >= 0 ? chosenIndex : firstRunnable;
+
+  function choose(index: number) {
+    const item = items[index];
+    if (item) setCursor({ query, key: item.key, title: item.title });
+  }
   const optionId = (index: number) => `${listId}-option-${index}`;
   const activeId = active >= 0 ? optionId(active) : undefined;
 
@@ -136,12 +154,13 @@ function PaletteBody({
         e.preventDefault();
         if (items.length === 0) return;
         const next = active + (e.key === "ArrowDown" ? 1 : -1);
-        setCursor({ query, index: Math.max(0, Math.min(items.length - 1, next)) });
+        choose(Math.max(0, Math.min(items.length - 1, next)));
         return;
       }
       case "Enter":
         e.preventDefault();
-        run(active);
+        // The chosen row vanished: the highlight moved on its own, so don't act on it.
+        if (lost === null) run(active);
         return;
       case "Backspace":
         if (query === "" && onBack) {
@@ -182,6 +201,11 @@ function PaletteBody({
           autoComplete="off"
         />
       </div>
+      {lost && (
+        <p role="status" className={styles.notice}>
+          {gone(lost.title)}
+        </p>
+      )}
       <div role="listbox" id={listId} aria-label={listLabel} className={styles.list}>
         {items.map((item, index) => {
           const Icon = item.icon;
@@ -196,7 +220,7 @@ function PaletteBody({
               data-active={index === active || undefined}
               // Hover follows the pointer, not the list scrolling under a still pointer.
               onPointerMove={() => {
-                if (index !== active) setCursor({ query, index });
+                if (index !== active || lost !== null) choose(index);
               }}
               // Keep focus (and the caret) in the search field.
               onMouseDown={(e) => e.preventDefault()}
@@ -218,11 +242,19 @@ function PaletteBody({
           );
         })}
       </div>
-      {items.length === 0 && (
-        <p role="status" className={styles.empty}>
-          {empty}
-        </p>
-      )}
+      {items.length === 0 &&
+        (error ? (
+          <div role="alert" className={styles.empty}>
+            <p className={styles.errorText}>{error.message}</p>
+            <Button size="sm" onClick={error.onRetry}>
+              {error.retryLabel}
+            </Button>
+          </div>
+        ) : (
+          <p role="status" className={styles.empty}>
+            {empty}
+          </p>
+        ))}
     </>
   );
 }
@@ -261,6 +293,7 @@ function ActionStep({ actions }: { actions: readonly RepoAction[] }) {
       placeholder={t("palette.placeholder")}
       listLabel={t("palette.list")}
       empty={t("palette.noResults")}
+      gone={(name) => t("palette.goneAction", { name })}
     />
   );
 }
@@ -313,30 +346,48 @@ function RefPicker({ step, tab }: { step: RefStep; tab: RepoTab }) {
   const close = usePalette((s) => s.close);
   const back = usePalette((s) => s.back);
   const canGoBack = usePalette((s) => s.canGoBack);
-  const refs = useRefs(tab.repoId).data;
+  const refsQuery = useRefs(tab.repoId);
+  const refs = refsQuery.data;
   const resolve = useTargetActionsResolver(tab);
   const [query, setQuery] = useState("");
 
   const candidates = useMemo(() => (refs ? refCandidates(refs, step) : []), [refs, step]);
-  const items = rank(candidates, query, (c) => c.name).flatMap((c): PaletteItem[] => {
+  const items = rank(candidates, query, (c) => c.name).map((c): PaletteItem => {
+    const title = escapeHidden(c.name);
+    const row = {
+      key: `${c.kind}:${c.name}`,
+      title,
+      icon: KIND_ICONS[c.kind],
+      kind: t(`palette.kind.${c.kind}`),
+    };
     const action = resolve(c.target).find((a) => a.id === STEP_ACTION[step]);
-    if (action === undefined) return [];
-    return [
-      {
-        key: `${c.kind}:${c.name}`,
-        title: escapeHidden(c.name),
-        description: action.disabledReason,
-        command: action.command,
-        disabled: action.disabled,
-        icon: KIND_ICONS[c.kind],
-        kind: t(`palette.kind.${c.kind}`),
-        run: () => {
-          close();
-          action.perform();
-        },
+    // Every listed kind has the step's Action today; if one ever doesn't, say so.
+    if (action === undefined) {
+      return {
+        ...row,
+        description: t("palette.unavailable", { name: title }),
+        command: "",
+        disabled: true,
+        run: () => {},
+      };
+    }
+    return {
+      ...row,
+      description: action.disabledReason,
+      command: action.command,
+      disabled: action.disabled,
+      run: () => {
+        close();
+        action.perform();
       },
-    ];
+    };
   });
+  // Only when there is nothing to show: a failed refresh keeps the last refs listed.
+  const failed = refs === undefined && refsQuery.isError;
+  let empty: string;
+  if (refs === undefined) empty = t("palette.loading");
+  else if (candidates.length === 0) empty = t(`palette.steps.${step}.none`);
+  else empty = t(`palette.steps.${step}.noResults`);
 
   return (
     <PaletteBody
@@ -346,7 +397,19 @@ function RefPicker({ step, tab }: { step: RefStep; tab: RepoTab }) {
       chip={t(`palette.steps.${step}.label`, { current: escapeHidden(headLabel(refs)) })}
       placeholder={t(`palette.steps.${step}.placeholder`)}
       listLabel={t(`palette.steps.${step}.list`)}
-      empty={refs ? t(`palette.steps.${step}.noResults`) : t("palette.loading")}
+      empty={empty}
+      gone={(name) => t("palette.gone", { name })}
+      error={
+        failed
+          ? {
+              message: t("palette.loadFailed", {
+                reason: t(`gitAction.errors.${toIpcError(refsQuery.error).kind}`),
+              }),
+              retryLabel: t("common.retry"),
+              onRetry: () => void refsQuery.refetch(),
+            }
+          : undefined
+      }
       onBack={canGoBack ? back : undefined}
     />
   );

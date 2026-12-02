@@ -102,10 +102,15 @@ describe("useGlobalShortcuts", () => {
 
   it("ignores shortcuts inside a text field, except the palette's", () => {
     mount();
+    const textbox = document.createElement("div");
+    textbox.setAttribute("role", "textbox");
+    textbox.tabIndex = 0;
     const fields = [
       Object.assign(document.createElement("input"), { type: "text" }),
       document.createElement("textarea"),
       editable(),
+      textbox,
+      document.createElement("select"),
     ];
     for (const field of fields) {
       if (!field.isConnected) document.body.append(field);
@@ -121,26 +126,43 @@ describe("useGlobalShortcuts", () => {
     expect(handlers.toggleCommandLog).toHaveBeenCalledTimes(1);
   });
 
-  it("ignores shortcuts while a dialog is open, except the palette's", () => {
+  it("ignores every shortcut while a dialog is open, the palette's too", () => {
     mount();
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
     dialog.setAttribute("data-state", "open");
     document.body.append(dialog);
 
-    fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
+    expect(fireEvent.keyDown(document.body, { key: "j", ctrlKey: true })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: "k", ctrlKey: true })).toBe(true);
     expect(handlers.toggleCommandLog).not.toHaveBeenCalled();
-    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
-    expect(handlers.commandPalette).toHaveBeenCalledTimes(1);
+    expect(handlers.commandPalette).not.toHaveBeenCalled();
 
     dialog.setAttribute("role", "alertdialog");
     fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     expect(handlers.toggleCommandLog).not.toHaveBeenCalled();
+    expect(handlers.commandPalette).not.toHaveBeenCalled();
 
     // A dialog animating out no longer counts.
     dialog.setAttribute("data-state", "closed");
     fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
     expect(handlers.toggleCommandLog).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads Cmd as Mod on macOS", () => {
+    vi.mocked(isMac).mockReturnValue(true);
+    mount();
+    fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
+    expect(handlers.toggleCommandLog).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "j", metaKey: true });
+    expect(handlers.toggleCommandLog).toHaveBeenCalledTimes(1);
+    const field = Object.assign(document.createElement("input"), { type: "search" });
+    document.body.append(field);
+    fireEvent.keyDown(field, { key: "j", metaKey: true });
+    fireEvent.keyDown(field, { key: "k", metaKey: true });
+    expect(handlers.toggleCommandLog).toHaveBeenCalledTimes(1);
+    expect(handlers.commandPalette).toHaveBeenCalledTimes(1);
   });
 
   it("ignores key repeat and IME composition", () => {

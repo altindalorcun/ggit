@@ -5,7 +5,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../app/queryClient";
 import { useTabs } from "../../app/store/tabs";
 import type { RepoTab } from "../../app/store/tabs";
-import { Dialog } from "../../design/primitives";
+import { Dialog, Toaster } from "../../design/primitives";
 import { initI18n } from "../../i18n";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
@@ -78,13 +78,14 @@ const dialogs: ActionDialogComponents = {
   stash: ({ open }) => (open ? <div role="dialog" data-state="open" aria-label="Stash" /> : null),
 };
 
-function renderPalette() {
+function renderPalette(client = createQueryClient()) {
   return render(
-    <QueryClientProvider client={createQueryClient()}>
+    <QueryClientProvider client={client}>
       <button type="button">Before</button>
       <input aria-label="Filter" />
       <PaletteHost />
       <ActionDialogHost components={dialogs} />
+      <Toaster dismissLabel="Dismiss" />
     </QueryClientProvider>,
   );
 }
@@ -257,6 +258,9 @@ describe("CommandPalette", () => {
     const name = await screen.findByRole("textbox", { name: "Branch name" });
     await waitFor(() => expect(name).toHaveFocus());
     expect(before).not.toHaveFocus();
+    // Closing the dialog gives focus back to where it was before the palette opened.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(before).toHaveFocus());
   });
 
   it("goes back a step with Esc and with Backspace on an empty query", async () => {
@@ -355,19 +359,103 @@ describe("CommandPalette", () => {
       from: { kind: "local", name: "main" },
     });
 
-    // A dialog is open now: only Mod+K still works, and opens the palette over it.
+    // A dialog is open now: no shortcut works, not even Mod+K (the palette never opens
+    // over a dialog).
     const name = await screen.findByRole("textbox", { name: "Branch name" });
     await waitFor(() => expect(name).toHaveFocus());
     await user.keyboard("{Control>}j{/Control}");
     expect(useCommandLog.getState().open).toBe(true);
     await user.keyboard("{Control>}k{/Control}");
-    expect(usePalette.getState().step).toBe("actions");
-    await waitFor(() => expect(combobox()).toHaveFocus());
-    // Esc closes the palette only, and focus goes back into the dialog.
+    expect(usePalette.getState().step).toBeNull();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(name).toHaveFocus();
+  });
+
+  it("says why a shortcut's Action can't run, in a toast", async () => {
+    vi.mocked(getRefs).mockResolvedValue(refs({ stashes: [] }));
+    const user = userEvent.setup();
+    renderPalette();
+    await openPalette(user);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("combobox")).not.toBeInTheDocument());
+
+    await user.keyboard("{Control>}{Shift>}p{/Shift}{/Control}");
+    expect(await screen.findByText("There are no stashes.")).toBeInTheDocument();
+    expect(planStashPop).not.toHaveBeenCalled();
+  });
+
+  it("never runs a neighbour when the highlighted ref disappears", async () => {
+    const client = createQueryClient();
+    const user = userEvent.setup();
+    renderPalette(client);
+    await openPalette(user);
+    await user.keyboard("check{Enter}");
+    await user.keyboard("{ArrowDown}");
+    expect(active()).toHaveTextContent("origin/feat");
+
+    // origin/feat is pruned (a fetch elsewhere) while it is highlighted.
+    vi.mocked(getRefs).mockResolvedValue(refs({ remotes: [] }));
+    await act(() => client.invalidateQueries({ queryKey: ["refs"] }));
+    await waitFor(() => expect(optionNames()).toEqual(["main", "feat"]));
+
+    expect(screen.getByText("origin/feat no longer exists.")).toBeInTheDocument();
+    expect(active()).toHaveTextContent("feat");
+    await user.keyboard("{Enter}");
+    expect(planCheckout).not.toHaveBeenCalled();
+    expect(usePalette.getState().step).toBe("checkout");
+
+    // Moving on clears the notice; Enter runs what is highlighted then.
+    await user.keyboard("{ArrowDown}");
+    expect(screen.queryByText("origin/feat no longer exists.")).not.toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(planCheckout).toHaveBeenCalledWith("/r/a", { kind: "local", name: "feat" }),
+    );
+  });
+
+  it("shows a refs read error with Try again, not Loading forever", async () => {
+    vi.mocked(getRefs).mockRejectedValue({ kind: "io", message: "disk on fire" });
+    const user = userEvent.setup();
+    renderPalette();
+    act(() => usePalette.getState().show("checkout"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load branches.");
+    expect(screen.queryByText("Loading branches…")).not.toBeInTheDocument();
+
+    vi.mocked(getRefs).mockResolvedValue(refs());
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(optionNames()).toEqual(["main", "feat", "origin/feat"]));
+  });
+
+  it("says so when a repository has no branches yet", async () => {
+    vi.mocked(getRefs).mockResolvedValue(
+      refs({ head: { kind: "unborn", name: "main" }, local: [], remotes: [], tags: [] }),
+    );
+    const user = userEvent.setup();
+    renderPalette();
+    act(() => usePalette.getState().show("checkout"));
+    expect(await screen.findByText("There are no branches yet.")).toBeInTheDocument();
+    expect(options()).toHaveLength(0);
     await user.keyboard("{Escape}");
     expect(usePalette.getState().step).toBeNull();
-    expect(useActionDialogs.getState().current).not.toBeNull();
-    expect(name).toHaveFocus();
+  });
+
+  it("checks out a remote branch in a repository with only remote branches", async () => {
+    vi.mocked(getRefs).mockResolvedValue(
+      refs({ head: { kind: "unborn", name: "main" }, local: [], tags: [] }),
+    );
+    const user = userEvent.setup();
+    renderPalette();
+    act(() => usePalette.getState().show("checkout"));
+    await waitFor(() => expect(optionNames()).toEqual(["origin/feat"]));
+    await waitFor(() => expect(options()[0]).not.toHaveAttribute("aria-disabled"));
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(planCheckout).toHaveBeenCalledWith("/r/a", {
+        kind: "remote",
+        fullName: "origin/feat",
+      }),
+    );
   });
 
   it("offers only app Actions with no repository open", async () => {
