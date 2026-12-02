@@ -86,6 +86,69 @@ Carried from the Phase 3 final review. `status()` computes HEAD's ahead/behind w
 - [ ] **Step 2–4:** FAIL → implement → PASS; clippy; bindings.
 - [ ] **Step 5:** Commit `perf(core): status no longer walks history for ahead/behind`.
 
+### Task 4.0b: Open another repository while one is open (UI)
+
+Found by the automated manual-check run. Once a Repository Tab is open, nothing lets the user open a second repository: Open and Recent appear only on the Welcome Screen, and the palette has no Open action. Spec §1.1 requires multiple Repository Tabs.
+
+**Files:** Modify `src/app/TabBar.tsx`, `src/app/store/tabs.ts`, `src/app/AppShell.tsx`, `src/app/shortcuts.ts`, and the Action registry/palette (`src/features/actions/`, `src/features/palette/`). Also modify `src/features/graph/GraphView.tsx` (row accessible names) and i18n, plus tests.
+
+**Interfaces:**
+- **TabBar "+" button** (IconButton, tooltip "New Tab", shortcut Mod+T) opens a new empty tab that shows the Welcome Screen.
+  - Opening, cloning or creating a repository from that tab turns it into a Repository Tab.
+  - Opening a repository that is already open in another tab focuses that tab, and the empty tab closes.
+  - An empty tab is not persisted across relaunch.
+- **App-level Actions:** "Open Repository…" (Mod+O) is available in the palette in every state. Task 4.6 adds "Clone Repository…" and "New Repository…" next to it.
+- **Graph rows** get an accessible name: "<subject>, <author>, <relative date>, <short id>" plus ref names (escaped). Screen readers then announce a row as one unit.
+
+- [ ] **Step 1: Failing tests:**
+  - With one repo tab open, "+" adds a Welcome tab, and opening a repo there turns it into a repo tab.
+  - Opening an already-open repo focuses the existing tab.
+  - Mod+T and Mod+O work, and Mod+O is listed in the palette.
+  - An empty tab is not restored after a restore cycle.
+  - A graph row's accessible name contains its subject and short id.
+- [ ] **Step 2–4:** FAIL → implement → PASS + typecheck + lint + prettier.
+- [ ] **Step 5:** Commit `feat(ui): open more repositories from a new tab; named graph rows`.
+
+### Task 4.0c: Fixes from the manual-check run (core + UI)
+
+These come from the automated manual-check run (M11 and M20 failed on macOS and Linux) and the issues it found along the way.
+
+**Files:** Modify:
+- `crates/ggit-core/src/ops/branch.rs` (remote checkout)
+- `src/design/FileList/`, `src/design/primitives/Dialog/`, `src/features/actions/` (return focus)
+- `src/features/merge/MergeBanner.tsx`
+- `src/design/primitives/Toast/`
+- `src/features/palette/`
+- the Action registry (Command Preview toggle)
+- `docs/manual-checks.md` (M14 identity note)
+- tests
+
+**Interfaces:**
+1. **M20, remote checkout name.** Checking out `team/alpha/feature/x` ran `git switch --track team/alpha/feature/x`. git's own DWIM strips only the first path component, so the local branch was named `alpha/feature/x`.
+   - `plan_checkout(Remote)` must pass the local name it derived itself: `git switch -c <branch> --track <full_name>`.
+   - The `<branch>` name is validated with `check_ref_name`, and existence is checked first: if it exists, run `git switch <branch>` as before.
+   - Test: remote `team/alpha` with `feature/x` creates local `feature/x` whose `@{u}` is `team/alpha/feature/x`. Plain `origin/feat` still gives `feat`.
+2. **M11, focus after a dialog-driven row action.** On WKWebView and WebKitGTK, focus falls back to the main region instead of a neighbouring row in two cases: Space on a Changes row followed by Run in the Command Preview, and Discard confirmed in the Risky dialog. The row or button that opened the dialog no longer exists when the dialog closes.
+   - **Ruling: a dialog's return target can be a resolver, not only an element.**
+     - `useGitAction().run` accepts an optional `returnFocus?: () => HTMLElement | null`, which is passed through to `GitActionHost`'s dialogs.
+     - `FileList` supplies a resolver that, at close time, returns the row now at the acted row's index, clamped, in the same section; if that section is empty, the nearest row in the other section; if the list is empty, the list itself.
+     - The resolver is called after the write's refresh settles, so the list has re-rendered. Otherwise it falls back to the stored element.
+   - The same mechanism fixes the Abort Merge focus loss: when the banner disappears, focus goes to the graph grid.
+   - Also fix the follow-on case: after a Discard, Unstage moved focus into the wrong section.
+   - Tests:
+     - preview-on Space-stage returns focus to the neighbour;
+     - Discard confirm returns focus to the neighbour;
+     - the last row in a section moves focus to the other section;
+     - abort merge returns focus to the grid.
+3. **Command Preview can't be turned back on** once "Don't show this again" is ticked. Settings arrive in Phase 6. Until then, add a palette Action "Show Command Preview Before Running" with a checked state (en + tr), shown in the palette in every state.
+4. **Toasts that carry an action** (e.g. checkout conflict → "Stash changes") stay until dismissed. They do not auto-dismiss. Toasts without an action keep the current timing.
+5. **Palette going back a step** restores the highlighted item the user had on that step, not the first row.
+6. **`docs/manual-checks.md` M14:** note that an empty global config may still let git invent an identity from the hostname. Set `user.useConfigOnly=true` in the scratch global config to reproduce "Please tell me who you are".
+
+- [ ] **Step 1: Failing tests** for each item above.
+- [ ] **Step 2–4:** FAIL → implement → PASS (cargo + npm full set).
+- [ ] **Step 5:** Commit `fix: remote checkout keeps the branch name; focus returns to a neighbour after dialogs; preview toggle`.
+
 ### Task 4.1: Streaming runner, cancellation and progress (core)
 
 **Files:** Create `crates/ggit-core/src/cli/stream.rs` and `crates/ggit-core/tests/cli_stream.rs`. Modify `crates/ggit-core/src/cli/mod.rs`.
@@ -374,4 +437,4 @@ It accepts `https://`, `http://`, `ssh://`, `git://`, `file://`, scp-like `user@
 - [ ] **Step 6:** Commit `feat(ui): clone and new repository from the welcome screen`.
 
 ## Dependency order
-4.0 → 4.1 → 4.2 → 4.3 → 4.4 → 4.5 → 4.6 (strictly sequential).
+4.0 → 4.0b → 4.0c → 4.1 → 4.2 → 4.3 → 4.4 → 4.5 → 4.6 (strictly sequential).
