@@ -118,8 +118,6 @@ describe("GraphView menus", () => {
     vi.mocked(getStatus).mockResolvedValue({
       head: { kind: "branch", name: "main", target: sha(0) },
       upstream: null,
-      ahead: 0,
-      behind: 0,
       staged: [],
       unstaged: [],
       untracked: [],
@@ -256,8 +254,6 @@ describe("GraphView menus", () => {
       vi.mocked(getStatus).mockResolvedValue({
         head: { kind: "branch", name: "main", target: sha(0) },
         upstream: null,
-        ahead: 0,
-        behind: 0,
         staged: [],
         unstaged: [{ path: "a.ts", oldPath: null, kind: "modified" }],
         untracked: [],

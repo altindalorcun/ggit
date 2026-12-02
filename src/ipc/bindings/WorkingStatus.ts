@@ -2,7 +2,7 @@
 import type { HeadState } from "./HeadState";
 import type { StatusEntry } from "./StatusEntry";
 
-export type WorkingStatus = { head: HeadState, upstream: string | null, ahead: number, behind: number, staged: Array<StatusEntry>, unstaged: Array<StatusEntry>, untracked: Array<StatusEntry>, conflicted: Array<StatusEntry>, 
+export type WorkingStatus = { head: HeadState, upstream: string | null, staged: Array<StatusEntry>, unstaged: Array<StatusEntry>, untracked: Array<StatusEntry>, conflicted: Array<StatusEntry>, 
 /**
  * Entries git would refresh in the index (stat changed, content unchanged); the app
  * may run `git update-index --refresh` when this is set. gix only exposes whether any

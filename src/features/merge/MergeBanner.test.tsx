@@ -47,8 +47,6 @@ function conflictedStatus(paths: string[]): WorkingStatus {
   return {
     head: { kind: "branch", name: "main", target: MAIN },
     upstream: null,
-    ahead: 0,
-    behind: 0,
     staged: [],
     unstaged: [],
     untracked: [],

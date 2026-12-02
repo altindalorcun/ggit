@@ -52,8 +52,6 @@ const TAB: RepoTab = { id: "tab:/r/a", repoId: "/r/a", path: "/r/a", name: "a" }
 const STATUS: WorkingStatus = {
   head: { kind: "branch", name: "main", target: "a".repeat(40) },
   upstream: null,
-  ahead: 0,
-  behind: 0,
   staged: [
     { path: "docs/guide.md", oldPath: null, kind: "modified" },
     { path: "src/new-name.ts", oldPath: "src/old-name.ts", kind: "renamed" },

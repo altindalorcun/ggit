@@ -133,8 +133,6 @@ describe("DiffView (working copy)", () => {
     vi.mocked(getStatus).mockResolvedValue({
       head: { kind: "branch", name: "main", target: null },
       upstream: null,
-      ahead: 0,
-      behind: 0,
       staged: [{ path: PATH, oldPath: null, kind: "modified" }],
       unstaged: [{ path: PATH, oldPath: null, kind: "modified" }],
       untracked: [],

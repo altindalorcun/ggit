@@ -19,8 +19,6 @@ fn kind_from_xy(c: char) -> Option<StatusKind> {
 
 struct Oracle {
     upstream: Option<String>,
-    ahead: u32,
-    behind: u32,
     staged: Vec<StatusEntry>,
     unstaged: Vec<StatusEntry>,
     untracked: Vec<StatusEntry>,
@@ -50,8 +48,6 @@ fn oracle(t: &TestRepo) -> Oracle {
     let text = String::from_utf8(out.stdout).expect("utf8 status");
     let mut o = Oracle {
         upstream: None,
-        ahead: 0,
-        behind: 0,
         staged: vec![],
         unstaged: vec![],
         untracked: vec![],
@@ -67,11 +63,8 @@ fn oracle(t: &TestRepo) -> Oracle {
         if let Some(h) = rec.strip_prefix("# ") {
             if let Some(u) = h.strip_prefix("branch.upstream ") {
                 o.upstream = Some(u.to_string());
-            } else if let Some(ab) = h.strip_prefix("branch.ab ") {
-                let mut it = ab.split(' ');
-                o.ahead = it.next().unwrap()[1..].parse().unwrap();
-                o.behind = it.next().unwrap()[1..].parse().unwrap();
             }
+            // `branch.ab` is not compared: ahead/behind is `Repo::branch_divergence`.
             continue;
         }
         let kind = &rec[..1];
@@ -119,7 +112,6 @@ fn check(t: &TestRepo) -> WorkingStatus {
     assert_eq!(s.untracked, o.untracked, "untracked");
     assert_eq!(s.conflicted, o.conflicted, "conflicted");
     assert_eq!(s.upstream, o.upstream, "upstream");
-    assert_eq!((s.ahead, s.behind), (o.ahead, o.behind), "ahead/behind");
     assert_eq!(
         s.is_clean,
         s.staged.is_empty()
@@ -153,7 +145,7 @@ fn clean() {
     let s = check(&t);
     assert!(s.is_clean);
     assert!(matches!(s.head, HeadState::Branch { .. }));
-    assert_eq!((s.ahead, s.behind, s.upstream), (0, 0, None));
+    assert_eq!(s.upstream, None);
 }
 
 #[test]
@@ -278,8 +270,50 @@ fn ahead_behind_on_a_clone() {
     origin.commit("up.txt", "u", "u1");
     clone.git(&["fetch", "-q"]);
     let s = check(&clone);
-    assert_eq!((s.ahead, s.behind), (2, 1));
     assert!(s.upstream.is_some());
+}
+
+/// `status()` must not walk history: with the upstream tip pointing at an object that
+/// does not exist, any ahead/behind walk errors, while a refs-only read succeeds.
+#[test]
+fn status_does_not_walk_history() {
+    let origin = base();
+    let clone = origin.clone_to();
+    clone.commit("local.txt", "1", "l1");
+    let up_ref = clone.path().join(".git/refs/remotes/origin/main");
+    let up_ref = if up_ref.exists() {
+        up_ref
+    } else {
+        // Packed after the clone: write a loose ref, which takes precedence.
+        std::fs::create_dir_all(up_ref.parent().unwrap()).unwrap();
+        up_ref
+    };
+    std::fs::write(&up_ref, "1234567890123456789012345678901234567890\n").unwrap();
+    let repo = repo::open(clone.path()).unwrap();
+    let s = status(&repo).expect("status must not read upstream history");
+    assert_eq!(s.upstream.as_deref(), Some("origin/main"));
+}
+
+/// Timing budget on the diverged 100k bench repo (see docs/perf.md); release only:
+/// `GGIT_BENCH_REPO=<repo> cargo test --release -p ggit-core --test status bench_status -- --ignored --nocapture`.
+#[test]
+#[ignore = "benchmark; needs GGIT_BENCH_REPO"]
+fn bench_status_on_diverged_repo() {
+    let Some(path) = std::env::var_os("GGIT_BENCH_REPO") else {
+        eprintln!("bench_status: GGIT_BENCH_REPO is not set; skipping");
+        return;
+    };
+    let repo = repo::open(std::path::Path::new(&path)).unwrap();
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        let t0 = std::time::Instant::now();
+        let s = status(&repo).unwrap();
+        runs.push(t0.elapsed().as_secs_f64() * 1000.0);
+        assert!(s.upstream.is_some(), "bench repo must have HEAD's upstream");
+    }
+    println!("status_ms runs={runs:.1?}");
+    let best = runs.iter().cloned().fold(f64::MAX, f64::min);
+    assert!(best < 300.0, "status took {best:.1} ms");
 }
 
 #[test]

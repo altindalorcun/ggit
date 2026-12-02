@@ -138,3 +138,21 @@ Measured with a throwaway release-build example (not committed) calling `Repo::r
 The cold divergence read costs what the old refs read did, but once per `(tip, upstream)` pair per session, off the
 refs path and in `spawn_blocking`; the badges appear when it resolves. The stash and merge-abort plan checks under
 the write lock no longer read refs at all.
+
+## Status on diverged branches (Phase 4, task 4.0)
+
+`status()` used to count HEAD's ahead/behind with two uncapped rev-walks on every refresh, so on the diverged
+layout above (`main` at the root commit, upstream about 99.6k commits ahead) a refresh cost about the same as the
+cold divergence read (roughly 5.6 s). `WorkingStatus` now carries only `upstream` (the name, from config and
+refs, no history); HEAD's counts come from `get_branch_divergence`, memoized, like every other branch.
+
+Measured on the same bench repo with the ignored release test
+`GGIT_BENCH_REPO=<repo> cargo test --release -p ggit-core --test status bench_status -- --ignored --nocapture`
+(the test asserts under 300 ms):
+
+| Metric | Runs (ms) |
+| --- | --- |
+| `status()` on the diverged layout (clean worktree, 3 calls in one process) | 5.8 (cold), 0.7, 0.6; second run 1.0, 0.4, 0.4 |
+
+The bench repo's worktree is small, so this isolates the removed walk; the 50k-file tree cost is the 54 ms above.
+A unit test (`status_does_not_walk_history`) points the upstream at a missing object, so any walk would fail.

@@ -49,8 +49,6 @@ const refs = (head: HeadState): RefsSnapshot => ({
 const status = (dirty: boolean): WorkingStatus => ({
   head: { kind: "branch", name: "main", target: NEW_HEAD },
   upstream: null,
-  ahead: 0,
-  behind: 0,
   staged: [],
   unstaged: dirty ? [{ path: "src/left.ts", oldPath: null, kind: "modified" }] : [],
   untracked: [],

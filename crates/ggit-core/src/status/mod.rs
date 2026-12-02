@@ -35,8 +35,6 @@ pub struct StatusEntry {
 pub struct WorkingStatus {
     pub head: HeadState,
     pub upstream: Option<String>,
-    pub ahead: u32,
-    pub behind: u32,
     pub staged: Vec<StatusEntry>,
     pub unstaged: Vec<StatusEntry>,
     pub untracked: Vec<StatusEntry>,
@@ -49,15 +47,16 @@ pub struct WorkingStatus {
 }
 
 /// Computes the working-tree status: tree-to-index (staged), index-to-worktree
-/// (unstaged), untracked files (one per file) and conflicts, plus ahead/behind
-/// against the upstream. Matches `git status --porcelain=v2 --untracked-files=all`.
+/// (unstaged), untracked files (one per file) and conflicts, plus the upstream's name.
+/// It never walks history: ahead/behind is `Repo::branch_divergence`, a separate memoized
+/// read. Matches `git status --porcelain=v2 --untracked-files=all`.
 pub fn status(repo: &Repo) -> Result<WorkingStatus, RepoError> {
     let mut st = status_without_upstream(repo)?;
-    (st.upstream, st.ahead, st.behind) = upstream_counts(&repo.gix(), &st.head)?;
+    st.upstream = upstream_name(&repo.gix(), &st.head)?;
     Ok(st)
 }
 
-/// [`status`] without the upstream and its counts (which walk history).
+/// [`status`] without the upstream name.
 pub(crate) fn status_without_upstream(repo: &Repo) -> Result<WorkingStatus, RepoError> {
     let git = |e: &dyn std::fmt::Display| RepoError::Git(e.to_string());
     let gix = repo.gix();
@@ -146,8 +145,6 @@ pub(crate) fn status_without_upstream(repo: &Repo) -> Result<WorkingStatus, Repo
     Ok(WorkingStatus {
         head,
         upstream: None,
-        ahead: 0,
-        behind: 0,
         staged,
         unstaged,
         untracked,
@@ -210,51 +207,21 @@ fn tree_index_entry(change: gix::diff::index::Change) -> StatusEntry {
     }
 }
 
-/// Upstream short name plus (ahead, behind) of HEAD against it; `(None, 0, 0)` when
-/// HEAD is not a branch with a configured, existing upstream.
-fn upstream_counts(
-    repo: &gix::Repository,
-    head: &HeadState,
-) -> Result<(Option<String>, u32, u32), RepoError> {
-    let git = |e: &dyn std::fmt::Display| RepoError::Git(e.to_string());
-    let HeadState::Branch {
-        name,
-        target: Some(target),
-    } = head
-    else {
-        return Ok((None, 0, 0));
+/// Upstream short name of HEAD's branch; `None` when HEAD is not a branch with a configured
+/// upstream. Reads refs only, never history.
+fn upstream_name(repo: &gix::Repository, head: &HeadState) -> Result<Option<String>, RepoError> {
+    let HeadState::Branch { name, .. } = head else {
+        return Ok(None);
     };
     let full = format!("refs/heads/{name}");
     let Ok(full_name) = <&gix::refs::FullNameRef>::try_from(full.as_str()) else {
-        return Ok((None, 0, 0));
+        return Ok(None);
     };
     let Some(Ok(tracking)) =
         repo.branch_remote_tracking_ref_name(full_name, gix::remote::Direction::Fetch)
     else {
-        return Ok((None, 0, 0));
+        return Ok(None);
     };
-    let short = tracking.as_ref().shorten().to_string();
-    let Some(mut reference) = repo
-        .try_find_reference(tracking.as_ref())
-        .map_err(|e| git(&e))?
-    else {
-        // Upstream configured but gone: git still names it, with no counts.
-        return Ok((Some(short), 0, 0));
-    };
-    let up = reference.peel_to_id().map_err(|e| git(&e))?.detach();
-    let head_id = gix::ObjectId::from_hex(target.as_bytes()).map_err(|e| git(&e))?;
-    let count = |tip: gix::ObjectId, hidden: gix::ObjectId| -> Result<u32, RepoError> {
-        let mut n = 0u32;
-        for info in repo
-            .rev_walk([tip])
-            .with_hidden([hidden])
-            .all()
-            .map_err(|e| git(&e))?
-        {
-            info.map_err(|e| git(&e))?;
-            n += 1;
-        }
-        Ok(n)
-    };
-    Ok((Some(short), count(head_id, up)?, count(up, head_id)?))
+    // Upstream configured but gone: git still names it.
+    Ok(Some(tracking.as_ref().shorten().to_string()))
 }

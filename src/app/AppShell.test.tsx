@@ -42,8 +42,6 @@ vi.mock("../ipc/repo", () => ({
   getStatus: vi.fn(async () => ({
     head: { kind: "branch", name: "main", target: null },
     upstream: null,
-    ahead: 0,
-    behind: 0,
     staged: [],
     unstaged: [],
     untracked: [],
@@ -283,8 +281,6 @@ describe("AppShell", () => {
     vi.mocked(getStatus).mockResolvedValue({
       head: { kind: "branch", name: "main", target: null },
       upstream: null,
-      ahead: 0,
-      behind: 0,
       staged: [],
       unstaged: [{ path: "src/a.ts", oldPath: null, kind: "modified" }],
       untracked: [],

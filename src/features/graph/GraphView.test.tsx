@@ -119,8 +119,6 @@ function enableScrolling(rows: number) {
 const CLEAN: WorkingStatus = {
   head: { kind: "branch", name: "main", target: null },
   upstream: null,
-  ahead: 0,
-  behind: 0,
   staged: [],
   unstaged: [],
   untracked: [],
