@@ -21,6 +21,7 @@ import {
 } from "../../ipc/repo";
 import { ActionDialogHost } from "../actions/ActionDialogHost";
 import { useActionDialogs } from "../actions/dialogs";
+import { GitActionHost } from "../actions/GitActionHost";
 import type { ActionDialog } from "../actions/dialogs";
 import { useGitActionStore } from "../actions/useGitAction";
 import { resetGitReadiness } from "../git/useGitReady";
@@ -179,6 +180,41 @@ describe("branch and tag dialogs", () => {
       );
       await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "p"));
       expect(useActionDialogs.getState().current).toBeNull();
+    });
+
+    it("gives focus back to what started it after create → Command Preview → Run", async () => {
+      useSettings.setState({ showCommandPreview: true });
+      const user = userEvent.setup();
+      render(
+        <QueryClientProvider client={createQueryClient()}>
+          <main>
+            <button type="button">New branch</button>
+          </main>
+          <ActionDialogHost />
+          <GitActionHost />
+        </QueryClientProvider>,
+      );
+      const origin = screen.getByRole("button", { name: "New branch" });
+      await user.click(origin);
+      act(() =>
+        useActionDialogs
+          .getState()
+          .open({ kind: "createBranch", from: { kind: "local", name: "main" } }, TAB.id),
+      );
+      const field = await screen.findByRole("textbox", { name: "Branch name" });
+      await waitFor(() => expect(field).toHaveFocus());
+      await user.type(field, "feature/x");
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Create Branch" })).toBeEnabled(),
+      );
+      await user.keyboard("{Enter}");
+
+      const run = await screen.findByRole("button", { name: "Run" });
+      await waitFor(() => expect(screen.queryByRole("textbox")).not.toBeInTheDocument());
+      await user.click(run);
+      await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "p"));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(origin).toHaveFocus();
     });
 
     it("validates only the latest name: a stale answer never wins", async () => {

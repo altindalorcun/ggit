@@ -8,6 +8,7 @@ import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import { toIpcError } from "../../ipc/errors";
 import type { IpcError } from "../../ipc/errors";
 import { runPlan } from "../../ipc/repo";
+import { displayOutput } from "./commandText";
 import { isGitReady, useGitReady } from "../git/useGitReady";
 import { useSettings } from "../settings/store";
 
@@ -53,12 +54,18 @@ export interface GitActionOptions {
   onError?: (error: IpcError) => boolean;
 }
 
-/** Error toast for a failed plan or run: translated by kind, git's own words under Details. */
+/**
+ * Error toast for a failed plan or run: translated by kind, git's own words under Details
+ * (hidden and bidi characters spelled out).
+ */
 export function toastGitError(error: unknown, t: TFunction): void {
   const { kind, message } = toIpcError(error);
   toast(t(`gitAction.errors.${kind}`), {
     kind: "error",
-    details: message.trim() === "" ? undefined : { label: t("gitAction.details"), text: message },
+    details:
+      message.trim() === ""
+        ? undefined
+        : { label: t("gitAction.details"), text: displayOutput(message) },
   });
 }
 

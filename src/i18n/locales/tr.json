@@ -3,20 +3,20 @@
     "name": "ggit"
   },
   "welcome": {
-    "title": "ggit'e Hoş Geldin",
+    "title": "ggit'e Hoş Geldiniz",
     "subtitle": "Hızlı ve kullanıcı dostu bir Git istemcisi.",
     "openRepository": "Repoyu Aç",
     "cloneRepository": "Repo Klonla",
     "newRepository": "Yeni Repo",
-    "tutorialTitle": "Git'te yeni misin?",
-    "tutorialBody": "Kısa ve etkileşimli bir eğitimle temelleri yaparak öğren.",
+    "tutorialTitle": "Git'te yeni misiniz?",
+    "tutorialBody": "Kısa ve etkileşimli bir eğitimle temelleri yaparak öğrenin.",
     "startTutorial": "Eğitimi Başlat",
     "recent": "Son Kullanılanlar",
     "noRecent": "Henüz son kullanılan repo yok.",
     "actions": "Başla",
-    "openRepositoryHint": "Bilgisayarındaki bir repoyu seç",
-    "cloneRepositoryHint": "Bir URL'den repo kopyala",
-    "newRepositoryHint": "Sıfırdan yeni bir proje başlat",
+    "openRepositoryHint": "Bilgisayarınızdaki bir repoyu seçin",
+    "cloneRepositoryHint": "Bir URL'den repo kopyalayın",
+    "newRepositoryHint": "Sıfırdan yeni bir proje başlatın",
     "comingSoon": "Yakında",
     "removeRecent": "{{name}} reposunu son kullanılanlardan kaldır"
   },
@@ -78,7 +78,7 @@
     "label": "Commit grafiği",
     "loading": "Commit'ler yükleniyor…",
     "empty": "Henüz commit yok",
-    "emptyHint": "Yaptığın commit'ler burada görünecek.",
+    "emptyHint": "Yaptığınız commit'ler burada görünecek.",
     "loadFailed": "Commit grafiği yüklenemedi: {{message}}",
     "withUpstream": "{{name}}, {{upstream}} ile aynı commit'te",
     "upstreamHere": ", {{upstream}} ile aynı commit'te"
@@ -107,9 +107,9 @@
     "unstageAll": "Tümünü unstage et",
     "noUnstaged": "Stage edilecek bir şey yok",
     "noStaged": "Henüz stage edilmiş bir şey yok",
-    "stageHint": "Bu değişiklikleri bir sonraki commit'e ekle.",
-    "unstageHint": "Bu değişiklikleri bir sonraki commit'ten çıkar. Dosyalarında kalırlar.",
-    "discardHint": "Bu değişiklikleri at ve son commit edilen hâli geri getir."
+    "stageHint": "Bu değişiklikleri bir sonraki commit'e ekleyin.",
+    "unstageHint": "Bu değişiklikleri bir sonraki commit'ten çıkarın. Dosyalarınızda kalırlar.",
+    "discardHint": "Bu değişiklikleri atın ve son commit edilen hâli geri getirin."
   },
   "composer": {
     "label": "Commit",
@@ -125,8 +125,8 @@
     "amend": "Son commit'i amend et",
     "commit": "Commit et",
     "amendCommit": "Amend et",
-    "commitHint": "Stage edilmiş değişiklikleri commit et",
-    "amendHint": "Son commit'i stage edilmiş değişiklikler ve bu mesajla değiştir",
+    "commitHint": "Stage edilmiş değişiklikleri commit edin",
+    "amendHint": "Son commit'i stage edilmiş değişiklikler ve bu mesajla değiştirin",
     "committed": "{{id}} commit edildi",
     "committedNoId": "Commit edildi",
     "identityTitle": "Git henüz kim olduğunuzu bilmiyor",
@@ -158,7 +158,7 @@
   },
   "detail": {
     "empty": "Seçili commit yok",
-    "emptyHint": "Ayrıntılarını görmek için bir commit seç.",
+    "emptyHint": "Ayrıntılarını görmek için bir commit seçin.",
     "loading": "Commit yükleniyor…",
     "loadFailed": "Commit yüklenemedi: {{message}}",
     "copySha": "SHA'yı kopyala",
@@ -211,9 +211,9 @@
       "unstaged": "Bu dosyada stage edilmemiş değişiklik kalmadı.",
       "untracked": "Bu dosya boş."
     },
-    "stageHunkHint": "Bu hunk'ı bir sonraki commit'e ekle.",
-    "unstageHunkHint": "Bu hunk'ı bir sonraki commit'ten çıkar. Dosyada kalır.",
-    "discardHunkHint": "Bu hunk'taki değişiklikleri at."
+    "stageHunkHint": "Bu hunk'ı bir sonraki commit'e ekleyin.",
+    "unstageHunkHint": "Bu hunk'ı bir sonraki commit'ten çıkarın. Dosyada kalır.",
+    "discardHunkHint": "Bu hunk'taki değişiklikleri atın."
   },
   "gitAction": {
     "previewTitle_one": "Bu Git komutu çalıştırılsın mı?",
@@ -256,10 +256,10 @@
     "discardHunk_one": "{{path}} dosyasındaki {{count}} satır kaybolacak.",
     "discardHunk_other": "{{path}} dosyasındaki {{count}} satır kaybolacak.",
     "deleteBranch_zero": "{{name}} tamamen merge edilmiş; hiçbir commit kaybolmayacak.",
-    "deleteBranch_one": "{{name}} üzerindeki {{count}} commit başka hiçbir branch'te yok ve kaybolacak.",
-    "deleteBranch_other": "{{name}} üzerindeki {{count}} commit başka hiçbir branch'te yok ve kaybolacak.",
-    "leaveCommits_one": "Detached HEAD ({{head}}) üzerindeki {{count}} commit hiçbir branch'te yok ve geride kalacak.",
-    "leaveCommits_other": "Detached HEAD ({{head}}) üzerindeki {{count}} commit hiçbir branch'te yok ve geride kalacak.",
+    "deleteBranch_one": "{{name}} üzerindeki {{shown}} commit başka hiçbir branch'te yok ve kaybolacak.",
+    "deleteBranch_other": "{{name}} üzerindeki {{shown}} commit başka hiçbir branch'te yok ve kaybolacak.",
+    "leaveCommits_one": "Detached HEAD ({{head}}) üzerindeki {{shown}} commit hiçbir branch'te yok ve geride kalacak.",
+    "leaveCommits_other": "Detached HEAD ({{head}}) üzerindeki {{shown}} commit hiçbir branch'te yok ve geride kalacak.",
     "dropStash_one": "“{{message}}” stash'i ve içindeki {{count}} değişen dosya silinecek.",
     "dropStash_other": "“{{message}}” stash'i ve içindeki {{count}} değişen dosya silinecek.",
     "abortMerge_zero": "Merge durdurulacak. Sıfırlanacak değişiklik yok.",
@@ -278,7 +278,7 @@
       "emptyMessage": "Önce bir commit mesajı yazın.",
       "hunkUnavailable": "Bu değişiklik artık tek başına uygulanamıyor. Dosya değişmiş olabilir.",
       "identityMissing": "Git henüz kim olduğunuzu bilmiyor. Git yapılandırmanızda user.name ve user.email değerlerini ayarlayıp tekrar deneyin.",
-      "intentToAdd": "Bu dosya intent-to-add olarak işaretli; değişikliklerini atmak dosyayı boşaltır.",
+      "intentToAdd": "Bu dosya intent-to-add olarak işaretli; dosyadaki değişiklikleri atmak dosyayı boşaltır.",
       "nothingToCommit": "Commit'lenecek bir şey yok. Önce bazı değişiklikleri stage edin.",
       "patchFailed": "Git değişikliği uygulayamadı. Dosya, gösterildiğinden beri değişmiş.",
       "gitNotFound": "Git bulunamadı. ggit'in çalışması için Git kurulu olmalı.",
@@ -327,35 +327,47 @@
   "actions": {
     "newBranch": {
       "title": "Yeni Branch…",
-      "description": "HEAD'de bir branch oluştur ve ona geç."
+      "description": "HEAD'de bir branch oluşturun ve ona geçin."
     },
     "newBranchFrom": {
       "title": "Bir Ref'ten Branch Oluştur…",
-      "description": "Bir branch ya da tag seç ve yeni branch'i oradan başlat."
+      "description": "Bir branch ya da tag seçin ve yeni branch'i oradan başlatın."
     },
     "checkoutBranch": {
       "title": "Bir Branch'i Checkout Et…",
-      "description": "Bir branch seç ve ona geç."
+      "description": "Bir branch seçin ve ona geçin."
+    },
+    "branchActions": {
+      "title": "Branch…",
+      "description": "Bir branch seçin ve onunla ne yapacağınızı belirleyin."
+    },
+    "tagActions": {
+      "title": "Tag…",
+      "description": "Bir tag seçin ve onunla ne yapacağınızı belirleyin."
+    },
+    "stashActions": {
+      "title": "Stash…",
+      "description": "Bir stash seçin ve onunla ne yapacağınızı belirleyin."
     },
     "stash": {
       "title": "Değişiklikleri Stash'le…",
-      "description": "Commit edilmemiş değişikliklerini kenara koy ve çalışma dizinini temizle."
+      "description": "Commit edilmemiş değişikliklerinizi kenara koyun ve çalışma dizinini temizleyin."
     },
     "popStash": {
       "title": "Stash'i Pop Et",
-      "description": "Stash'teki değişiklikleri çalışma dizinine geri getir ve stash'i kaldır."
+      "description": "Stash'teki değişiklikleri çalışma dizinine geri getirin ve stash'i kaldırın."
     },
     "mergeInto": {
       "title": "Bir Branch'i Merge Et → {{current}}…",
-      "description": "Bir branch seç ve commit'lerini mevcut branch'e merge et."
+      "description": "Bir branch seçin ve commit'lerini mevcut branch'e merge edin."
     },
     "abortMerge": {
       "title": "Merge'ü İptal Et",
-      "description": "Merge'ü durdur ve başlamadan önceki duruma dön."
+      "description": "Merge'ü durdurun ve başlamadan önceki duruma dönün."
     },
     "commandPalette": {
       "title": "Komut Paleti",
-      "description": "Herhangi bir eylemi ara ve çalıştır."
+      "description": "Herhangi bir eylemi arayın ve çalıştırın."
     },
     "toggleCommandLog": {
       "title": "Komut Günlüğünü Göster/Gizle",
@@ -363,47 +375,47 @@
     },
     "refresh": {
       "title": "Yenile",
-      "description": "Repoyu diskten yeniden oku."
+      "description": "Repoyu diskten yeniden okuyun."
     },
     "checkout": {
       "title": "Checkout: {{name}}",
-      "description": "Bu branch'e geç. Remote branch için onu izleyen yerel bir branch oluşturulur."
+      "description": "Bu branch'e geçin. Remote branch için onu izleyen yerel bir branch oluşturulur."
     },
     "checkoutDetached": {
       "title": "Checkout (Detached): {{name}}",
-      "description": "Bu commit'e bir branch olmadan geç (detached HEAD)."
+      "description": "Bu commit'e bir branch olmadan geçin (detached HEAD)."
     },
     "merge": {
       "title": "Merge Et: {{source}} → {{current}}",
-      "description": "Bu branch'in commit'lerini mevcut branch'e getir."
+      "description": "Bu branch'in commit'lerini mevcut branch'e getirin."
     },
     "newBranchHere": {
       "title": "Burada Branch Oluştur…",
-      "description": "Bu noktada yeni bir branch başlat ve ona geç."
+      "description": "Bu noktada yeni bir branch başlatın ve ona geçin."
     },
     "newTagHere": {
       "title": "Burada Tag Oluştur…",
-      "description": "Bu commit'i bir tag ile işaretle."
+      "description": "Bu commit'i bir tag ile işaretleyin."
     },
     "renameBranch": {
       "title": "Yeniden Adlandır: {{name}}…",
-      "description": "Bu branch'e yeni bir ad ver."
+      "description": "Bu branch'e yeni bir ad verin."
     },
     "deleteBranch": {
       "title": "Sil: {{name}}…",
-      "description": "Bu branch'i kaldır. Başka hiçbir branch'te olmayan commit'ler kaybolur."
+      "description": "Bu branch'i kaldırın. Başka hiçbir branch'te olmayan commit'ler kaybolur."
     },
     "deleteTag": {
       "title": "Tag'i Sil: {{name}}",
-      "description": "Bu tag'i kaldır. Commit yerinde kalır."
+      "description": "Bu tag'i kaldırın. Commit yerinde kalır."
     },
     "applyStash": {
       "title": "Stash'i Uygula",
-      "description": "Stash'teki değişiklikleri çalışma dizinine geri getir; stash korunur."
+      "description": "Stash'teki değişiklikleri çalışma dizinine geri getirin; stash korunur."
     },
     "dropStash": {
       "title": "Stash'i Sil…",
-      "description": "Bu stash'i ve içindeki değişiklikleri sil."
+      "description": "Bu stash'i ve içindeki değişiklikleri silin."
     },
     "reasons": {
       "opening": "Repo hâlâ açılıyor.",
@@ -411,18 +423,18 @@
       "busy": "Başka bir Git işlemi hâlâ çalışıyor.",
       "loading": "Repo hâlâ yükleniyor.",
       "operation": {
-        "merging": "Devam eden bir merge var. Önce onu bitir ya da iptal et.",
-        "rebasing": "Devam eden bir rebase var. Önce onu bitir ya da iptal et.",
-        "cherryPicking": "Devam eden bir cherry-pick var. Önce onu bitir ya da iptal et.",
-        "reverting": "Devam eden bir revert var. Önce onu bitir ya da iptal et.",
-        "bisecting": "Devam eden bir bisect var. Önce onu bitir ya da sıfırla.",
-        "applyingMailbox": "Patch'ler uygulanıyor (git am). Önce bu işlemi bitir ya da iptal et."
+        "merging": "Devam eden bir merge var. Önce onu bitirin ya da iptal edin.",
+        "rebasing": "Devam eden bir rebase var. Önce onu bitirin ya da iptal edin.",
+        "cherryPicking": "Devam eden bir cherry-pick var. Önce onu bitirin ya da iptal edin.",
+        "reverting": "Devam eden bir revert var. Önce onu bitirin ya da iptal edin.",
+        "bisecting": "Devam eden bir bisect var. Önce onu bitirin ya da sıfırlayın.",
+        "applyingMailbox": "Patch'ler uygulanıyor (git am). Önce bu işlemi bitirin ya da iptal edin."
       },
       "noCommits": "Henüz hiç commit yok.",
       "noStashes": "Hiç stash yok.",
       "checkedOut": "{{name}} zaten checkout edilmiş.",
       "mergeSelf": "Bir branch kendi içine merge edilemez.",
-      "deleteCurrent": "Checkout edilmiş branch silinemez. Önce başka bir branch'e geç.",
+      "deleteCurrent": "Checkout edilmiş branch silinemez. Önce başka bir branch'e geçin.",
       "atHead": "HEAD zaten bu commit'te.",
       "clean": "Stash'lenecek yerel değişiklik yok."
     }
@@ -532,12 +544,39 @@
         "list": "Branch'ler ve tag'ler",
         "noResults": "Eşleşen branch ya da tag yok",
         "none": "Henüz branch ya da tag yok."
+      },
+      "branch": {
+        "label": "Branch",
+        "placeholder": "Branch ara",
+        "list": "Branch'ler",
+        "noResults": "Eşleşen branch yok",
+        "none": "Henüz branch yok."
+      },
+      "tag": {
+        "label": "Tag",
+        "placeholder": "Tag ara",
+        "list": "Tag'ler",
+        "noResults": "Eşleşen tag yok",
+        "none": "Henüz tag yok."
+      },
+      "stash": {
+        "label": "Stash",
+        "placeholder": "Stash ara",
+        "list": "Stash'ler",
+        "noResults": "Eşleşen stash yok",
+        "none": "Hiç stash yok."
+      },
+      "target": {
+        "placeholder": "{{name}} için eylem ara",
+        "list": "{{name}} için eylemler",
+        "noResults": "Eşleşen eylem yok"
       }
     },
     "kind": {
       "local": "Branch",
       "remote": "Remote branch",
-      "tag": "Tag"
+      "tag": "Tag",
+      "stash": "Stash"
     }
   }
 }

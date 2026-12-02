@@ -1,5 +1,5 @@
 import * as RadixDialog from "@radix-ui/react-dialog";
-import { Cloud, GitBranch, Search, Tag } from "lucide-react";
+import { Archive, Cloud, GitBranch, Search, Tag } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import type { Variants } from "motion/react";
@@ -18,12 +18,13 @@ import {
   headLabel,
   useAppActions,
   useRepoActions,
+  useTargetActions,
   useTargetActionsResolver,
 } from "../actions/useRepoActions";
 import { useRefs } from "../repo/useRefs";
 import { rank } from "./match";
 import { usePalette } from "./store";
-import type { PaletteStep, RefStep } from "./store";
+import type { PaletteStep, PickStep, RefStep } from "./store";
 import { usePaletteShortcut } from "./usePaletteShortcut";
 import styles from "./CommandPalette.module.css";
 
@@ -47,6 +48,9 @@ const scrimVariants: Variants = {
 const PICKERS: ReadonlySet<ActionId> = new Set<ActionId>([
   "newBranchFrom",
   "checkoutBranch",
+  "branchActions",
+  "tagActions",
+  "stashActions",
   "mergeInto",
 ]);
 
@@ -301,15 +305,16 @@ function ActionStep({ actions }: { actions: readonly RepoAction[] }) {
 /** A ref a picker can list. */
 interface RefCandidate {
   target: RefTarget;
-  /** As git names it: `main`, `origin/main`, `v1.0`. */
+  /** As git names it: `main`, `origin/main`, `v1.0`, `stash@{0}: On main: wip`. */
   name: string;
-  kind: "local" | "remote" | "tag";
+  kind: "local" | "remote" | "tag" | "stash";
 }
 
 const KIND_ICONS: Record<RefCandidate["kind"], LucideIcon> = {
   local: GitBranch,
   remote: Cloud,
   tag: Tag,
+  stash: Archive,
 };
 
 /** The refs a step lists: branches (local, then remote), plus tags to branch from. */
@@ -334,6 +339,150 @@ function refCandidates(refs: RefsSnapshot, step: RefStep): RefCandidate[] {
     }
   }
   return out;
+}
+
+/** The refs Branch…, Tag… and Stash… list. */
+function pickCandidates(refs: RefsSnapshot, step: PickStep): RefCandidate[] {
+  switch (step) {
+    case "branch":
+      return refCandidates(refs, "checkout");
+    case "tag":
+      return refs.tags.map((tag) => ({
+        target: { kind: "tag", name: tag.name },
+        name: tag.name,
+        kind: "tag",
+      }));
+    case "stash":
+      return refs.stashes.map((stash) => ({
+        target: { kind: "stash", index: stash.index, id: stash.target },
+        name: `stash@{${stash.index}}: ${stash.message}`,
+        kind: "stash",
+      }));
+  }
+}
+
+/** The ref picked for the `target` step, as the current refs list it; `null` once gone. */
+function findCandidate(refs: RefsSnapshot, target: RefTarget): RefCandidate | null {
+  const step: PickStep =
+    target.kind === "tag" ? "tag" : target.kind === "stash" ? "stash" : "branch";
+  const same = (t: RefTarget) => JSON.stringify(t) === JSON.stringify(target);
+  return pickCandidates(refs, step).find((c) => same(c.target)) ?? null;
+}
+
+/** The parts of a picker step every picker shares: rows' looks, the empty and error text. */
+function usePickerFrame(tab: RepoTab) {
+  const { t } = useTranslation();
+  const refsQuery = useRefs(tab.repoId);
+  const refs = refsQuery.data;
+  const row = (c: RefCandidate) => ({
+    key: `${c.kind}:${c.name}`,
+    title: escapeHidden(c.name),
+    icon: KIND_ICONS[c.kind],
+    kind: t(`palette.kind.${c.kind}`),
+  });
+  // Only when there is nothing to show: a failed refresh keeps the last refs listed.
+  const error =
+    refs === undefined && refsQuery.isError
+      ? {
+          message: t("palette.loadFailed", {
+            reason: t(`gitAction.errors.${toIpcError(refsQuery.error).kind}`),
+          }),
+          retryLabel: t("common.retry"),
+          onRetry: () => void refsQuery.refetch(),
+        }
+      : undefined;
+  return { refs, row, error };
+}
+
+/**
+ * Branch…, Tag… and Stash…: pick a ref (by the same matcher as every picker), then the
+ * `target` step lists what can be done with it.
+ */
+function TargetPicker({ step, tab }: { step: PickStep; tab: RepoTab }) {
+  const { t } = useTranslation();
+  const pick = usePalette((s) => s.pick);
+  const back = usePalette((s) => s.back);
+  const canGoBack = usePalette((s) => s.canGoBack);
+  const { refs, row, error } = usePickerFrame(tab);
+  const [query, setQuery] = useState("");
+
+  const candidates = useMemo(() => (refs ? pickCandidates(refs, step) : []), [refs, step]);
+  const items = rank(candidates, query, (c) => c.name).map((c): PaletteItem => ({
+    ...row(c),
+    command: "",
+    disabled: false,
+    run: () => pick(c.target),
+  }));
+  let empty: string;
+  if (refs === undefined) empty = t("palette.loading");
+  else if (candidates.length === 0) empty = t(`palette.steps.${step}.none`);
+  else empty = t(`palette.steps.${step}.noResults`);
+
+  return (
+    <PaletteBody
+      query={query}
+      onQueryChange={setQuery}
+      items={items}
+      chip={t(`palette.steps.${step}.label`)}
+      placeholder={t(`palette.steps.${step}.placeholder`)}
+      listLabel={t(`palette.steps.${step}.list`)}
+      empty={empty}
+      gone={(name) => t("palette.gone", { name })}
+      error={error}
+      onBack={canGoBack ? back : undefined}
+    />
+  );
+}
+
+/**
+ * The Actions of the ref just picked (`useTargetActions`, as its context menu lists them):
+ * title, git command, and why one can't run. Enter runs it through the usual guards,
+ * Command Preview and dialogs. A ref that vanishes meanwhile lists nothing.
+ */
+function TargetActions({ target, tab }: { target: RefTarget; tab: RepoTab }) {
+  const { t } = useTranslation();
+  const close = usePalette((s) => s.close);
+  const back = usePalette((s) => s.back);
+  const { refs } = usePickerFrame(tab);
+  const actions = useTargetActions(tab, target);
+  const [query, setQuery] = useState("");
+  // Named as it was picked, also once it is gone.
+  const [picked] = useState(() => (refs ? findCandidate(refs, target) : null));
+  const present = refs !== undefined && findCandidate(refs, target) !== null;
+  const name = escapeHidden(picked?.name ?? "");
+
+  const items = present
+    ? rank(actions, query, (a) => a.title).map((a): PaletteItem => ({
+        key: a.id,
+        title: a.title,
+        description: a.disabledReason,
+        command: a.command,
+        shortcut: a.shortcut,
+        disabled: a.disabled,
+        run: () => {
+          close();
+          a.perform();
+        },
+      }))
+    : [];
+  let empty: string;
+  if (refs === undefined) empty = t("palette.loading");
+  else if (!present) empty = t("palette.gone", { name });
+  else empty = t("palette.steps.target.noResults");
+
+  return (
+    <PaletteBody
+      query={query}
+      onQueryChange={setQuery}
+      items={items}
+      chip={name}
+      placeholder={t("palette.steps.target.placeholder", { name })}
+      listLabel={t("palette.steps.target.list", { name })}
+      empty={empty}
+      gone={(title) => t("palette.goneAction", { name: title })}
+      onBack={back}
+    />
+  );
 }
 
 /**
@@ -429,6 +578,7 @@ interface CommandPaletteProps {
 export function CommandPalette({ actions, tab }: CommandPaletteProps) {
   const { t } = useTranslation();
   const step = usePalette((s) => s.step);
+  const target = usePalette((s) => s.target);
   const back = usePalette((s) => s.back);
   const close = usePalette((s) => s.close);
   const panel = useReducedMotionSafe(panelVariants);
@@ -505,6 +655,12 @@ export function CommandPalette({ actions, tab }: CommandPaletteProps) {
                   </RadixDialog.Title>
                   {shown === "actions" || tab === null ? (
                     <ActionStep key="actions" actions={actions} />
+                  ) : shown === "target" ? (
+                    target && (
+                      <TargetActions key={JSON.stringify(target)} target={target} tab={tab} />
+                    )
+                  ) : shown === "branch" || shown === "tag" || shown === "stash" ? (
+                    <TargetPicker key={shown} step={shown} tab={tab} />
                   ) : (
                     <RefPicker key={shown} step={shown} tab={tab} />
                   )}

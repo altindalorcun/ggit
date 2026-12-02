@@ -68,6 +68,12 @@ samp {
   outline-offset: 2px;
 }
 
+/* The main region takes focus only as a fallback (a dialog's origin is gone): no ring
+   around the whole window */
+main:focus-visible {
+  outline: none;
+}
+
 ::selection {
   background: color-mix(in srgb, var(--accent) 30%, transparent);
 }

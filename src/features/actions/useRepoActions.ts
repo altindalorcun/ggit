@@ -159,8 +159,8 @@ type ActionContext = ReturnType<typeof useActionContext>;
 /**
  * The repository-wide Actions of a tab, in registry order: what the toolbar, the palette
  * and the shortcuts run. Abort Merge is listed only while a merge is in progress. The
- * pickers (Create Branch From…, Check Out Branch…, Merge a Branch into…) open the palette
- * at that step.
+ * pickers (Create Branch From…, Check Out Branch…, Branch…, Tag…, Stash…, Merge a Branch
+ * into…) open the palette at that step.
  */
 export function useRepoActions(tab: RepoTab): RepoAction[] {
   const { refs, repoId, build, write, dialog, toastError } = useActionContext(tab);
@@ -178,6 +178,9 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
     }),
     build("newBranchFrom", { perform: () => showPalette("createBranch") }),
     build("checkoutBranch", { perform: () => showPalette("checkout") }),
+    build("branchActions", { perform: () => showPalette("branch") }),
+    build("tagActions", { perform: () => showPalette("tag") }),
+    build("stashActions", { perform: () => showPalette("stash") }),
     build("stash", {
       perform: dialog({ kind: "stash" }),
       blocked: clean ? reason("clean") : undefined,

@@ -270,6 +270,23 @@ describe("useGitAction", () => {
     expect(await screen.findByTestId("result")).toHaveTextContent("null");
   });
 
+  it("spells out hidden characters in git's words under Details, keeping its lines", async () => {
+    useSettings.setState({ showCommandPreview: false });
+    vi.mocked(runPlan).mockRejectedValue({
+      kind: "git",
+      message: "error: pathspec 'fe\u202etxt.exe' did not match\n\thint: a\u200bb",
+    });
+    const { user, button } = await renderHarness();
+    await user.click(button);
+    const alert = await screen.findByRole("alert");
+    await user.click(within(alert).getByRole("button", { name: "Details" }));
+    const text = within(alert).getByText(/pathspec/);
+    expect(text.textContent).toBe(
+      "error: pathspec 'fe\\u202etxt.exe' did not match\n\thint: a\\u200bb",
+    );
+    expect(text.textContent).not.toMatch(/[\u202e\u200b]/);
+  });
+
   it("explains an expired plan", async () => {
     useSettings.setState({ showCommandPreview: false });
     vi.mocked(runPlan).mockRejectedValue({ kind: "planExpired", message: "plan p1 expired" });

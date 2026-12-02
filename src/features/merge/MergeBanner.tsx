@@ -90,7 +90,8 @@ export interface MergeBannerProps {
  * that follows a write or a change on disk. The count follows the working-copy status,
  * which refreshes when the index changes (files resolved in a terminal).
  *
- * The live region stays mounted, so the banner's arrival is announced.
+ * A visually hidden copy of the title is the live region: it stays mounted, so the
+ * banner's arrival (and a changed count) is announced, without the hint or the button.
  */
 export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
   const refs = useRefs(tab.repoId).data;
@@ -102,9 +103,16 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
 
   const operation = refs?.operation ?? "none";
   const conflicted = status?.conflicted.length ?? refs?.conflictedCount ?? 0;
+  const { t } = useTranslation();
+  let announced = "";
+  if (operation === "merging") announced = t("merge.banner.merging", { count: conflicted });
+  else if (operation !== "none") announced = t(`merge.banner.${operation}`);
 
   return (
-    <div className={styles.anchor} role="status" aria-live="polite">
+    <div className={styles.anchor}>
+      <p className={styles.srOnly} role="status" aria-live="polite">
+        {announced}
+      </p>
       <AnimatePresence initial={false}>
         {operation !== "none" && (
           <motion.div

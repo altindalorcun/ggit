@@ -12,6 +12,15 @@
   z-index: 4;
 }
 
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 /* Clips the band while its height unfolds */
 .fold {
   overflow: hidden;

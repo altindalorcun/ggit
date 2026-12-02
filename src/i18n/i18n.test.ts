@@ -33,6 +33,41 @@ describe("locales", () => {
   });
 });
 
+/** Looks a key up by its dotted path. */
+function valueAt(obj: Record<string, unknown>, key: string): unknown {
+  return key
+    .split(".")
+    .reduce<unknown>((node, part) => (node as Record<string, unknown>)[part], obj);
+}
+
+describe("Turkish register", () => {
+  // Prose (descriptions, hints, reasons, dialogs, errors, toasts) addresses the user as
+  // "siz"; only buttons, menu titles and field labels stay short imperatives.
+  const prose = keys(tr).filter((k) =>
+    /(\.description|Hint|\.hint|\.reasons\.|\.errors\.|emptyHint|tutorial)/.test(k),
+  );
+  // Whole words only (`\b` is ASCII-only, and Turkish letters are not).
+  const word = (alternatives: string) => new RegExp(`(?<!\\p{L})(${alternatives})(?!\\p{L})`, "u");
+  const informal = [
+    // Informal imperatives ending a clause: "seç.", "geç ve", "bitir ya da".
+    new RegExp(
+      "(?<!\\p{L})(seç|geç|ekle|çıkar|at|getir|dön|ara|oku|ver|kaldır|sil|başlat|öğren|kopyala|işaretle|bitir|koy|temizle|sıfırla)(\\.|$| ve | ya da )",
+      "u",
+    ),
+    word("iptal et"),
+    word("değişikliklerini|misin|Bilgisayarındaki|Yaptığın"),
+  ];
+
+  it("uses the formal register for prose", () => {
+    expect(prose.length).toBeGreaterThan(40);
+    const offenders = prose.filter((k) => {
+      const value = String(valueAt(tr, k));
+      return informal.some((re) => re.test(value));
+    });
+    expect(offenders).toEqual([]);
+  });
+});
+
 describe("initI18n", () => {
   it("translates in the resolved language", async () => {
     const i18n = await initI18n("tr-TR");

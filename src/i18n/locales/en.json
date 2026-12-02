@@ -256,10 +256,10 @@
     "discardHunk_one": "{{count}} line in {{path}} will be lost.",
     "discardHunk_other": "{{count}} lines in {{path}} will be lost.",
     "deleteBranch_zero": "{{name}} is fully merged; no commits will be lost.",
-    "deleteBranch_one": "{{count}} commit on {{name}} is not on any other branch and will be lost.",
-    "deleteBranch_other": "{{count}} commits on {{name}} are not on any other branch and will be lost.",
-    "leaveCommits_one": "{{count}} commit on the detached HEAD ({{head}}) is not on any branch and will be left behind.",
-    "leaveCommits_other": "{{count}} commits on the detached HEAD ({{head}}) are not on any branch and will be left behind.",
+    "deleteBranch_one": "{{shown}} commit on {{name}} is not on any other branch and will be lost.",
+    "deleteBranch_other": "{{shown}} commits on {{name}} are not on any other branch and will be lost.",
+    "leaveCommits_one": "{{shown}} commit on the detached HEAD ({{head}}) is not on any branch and will be left behind.",
+    "leaveCommits_other": "{{shown}} commits on the detached HEAD ({{head}}) are not on any branch and will be left behind.",
     "dropStash_one": "The stash “{{message}}” with {{count}} changed file will be deleted.",
     "dropStash_other": "The stash “{{message}}” with {{count}} changed files will be deleted.",
     "abortMerge_zero": "The merge will be stopped. No files have changes to reset.",
@@ -336,6 +336,18 @@
     "checkoutBranch": {
       "title": "Check Out Branch…",
       "description": "Pick a branch and switch to it."
+    },
+    "branchActions": {
+      "title": "Branch…",
+      "description": "Pick a branch and choose what to do with it."
+    },
+    "tagActions": {
+      "title": "Tag…",
+      "description": "Pick a tag and choose what to do with it."
+    },
+    "stashActions": {
+      "title": "Stash…",
+      "description": "Pick a stash and choose what to do with it."
     },
     "stash": {
       "title": "Stash Changes…",
@@ -532,12 +544,39 @@
         "list": "Branches and tags",
         "noResults": "No matching branches or tags",
         "none": "There are no branches or tags yet."
+      },
+      "branch": {
+        "label": "Branch",
+        "placeholder": "Search branches",
+        "list": "Branches",
+        "noResults": "No matching branches",
+        "none": "There are no branches yet."
+      },
+      "tag": {
+        "label": "Tag",
+        "placeholder": "Search tags",
+        "list": "Tags",
+        "noResults": "No matching tags",
+        "none": "There are no tags yet."
+      },
+      "stash": {
+        "label": "Stash",
+        "placeholder": "Search stashes",
+        "list": "Stashes",
+        "noResults": "No matching stashes",
+        "none": "There are no stashes."
+      },
+      "target": {
+        "placeholder": "Search actions for {{name}}",
+        "list": "Actions for {{name}}",
+        "noResults": "No matching actions"
       }
     },
     "kind": {
       "local": "Branch",
       "remote": "Remote branch",
-      "tag": "Tag"
+      "tag": "Tag",
+      "stash": "Stash"
     }
   }
 }

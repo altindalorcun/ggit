@@ -43,4 +43,26 @@ describe("RefBadges", () => {
     expect(tooltip).toHaveTextContent("origin/main");
     expect(tooltip).toHaveTextContent("v1.0");
   });
+
+  it("spells out hidden characters in every ref name, also in the overflow tooltip", async () => {
+    const user = userEvent.setup();
+    const badges: Badge[] = [
+      { kind: "local", name: "ma\u202ein", isHead: true, upstream: "origin/ma\u202ein" },
+      { kind: "remote", name: "origin/de\u200bv" },
+      { kind: "tag", name: "v1\u202e.0" },
+    ];
+    const { unmount } = render(<RefBadges badges={badges} />);
+    expect(screen.getByText("ma\\u202ein")).toBeInTheDocument();
+    expect(screen.getByText(", in sync with origin/ma\\u202ein")).toBeInTheDocument();
+    expect(screen.getByText("origin/de\\u200bv")).toBeInTheDocument();
+    expect(screen.getByText("v1\\u202e.0")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/[\u202e\u200b]/);
+    unmount();
+
+    render(<RefBadges badges={[{ kind: "head" }, ...badges]} />);
+    await user.hover(screen.getByText("+2"));
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("v1\\u202e.0");
+    expect(tooltip.textContent).not.toMatch(/[\u202e\u200b]/);
+  });
 });

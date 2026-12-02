@@ -98,7 +98,7 @@ describe("AppShell", () => {
     useCommandLog.setState({ entries: [], open: false });
     useDiffView.setState({ open: null });
     useSelection.setState({ selectedByTab: {} });
-    usePalette.setState({ step: null, canGoBack: false });
+    usePalette.setState({ step: null, target: null, trail: [], canGoBack: false });
     resetGitReadiness();
   });
 

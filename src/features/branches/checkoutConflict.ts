@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import { toast } from "../../design/primitives";
 import type { IpcError } from "../../ipc/errors";
-import { escapeHidden } from "../actions/commandText";
+import { displayOutput, escapeHidden } from "../actions/commandText";
 
 /** Most files the toast names; the rest are counted. */
 const MAX_NAMED_FILES = 5;
@@ -35,14 +35,6 @@ export function overwrittenList(stderr: string, t: TFunction): string | null {
   const named = files.slice(0, MAX_NAMED_FILES).map(escapeHidden).join(", ");
   const rest = files.length - MAX_NAMED_FILES;
   return rest > 0 ? t("gitAction.andMoreFiles", { files: named, count: rest }) : named;
-}
-
-/** git's output for Details: hidden characters spelled out, line breaks and tabs kept. */
-export function displayOutput(text: string): string {
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.split("\t").map(escapeHidden).join("\t"))
-    .join("\n");
 }
 
 /**

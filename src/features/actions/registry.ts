@@ -22,6 +22,12 @@ export type ActionId =
   | "newBranchFrom"
   /** Palette: pick a branch, then check it out. */
   | "checkoutBranch"
+  /** Palette: pick a branch, then one of its Actions. */
+  | "branchActions"
+  /** Palette: pick a tag, then one of its Actions. */
+  | "tagActions"
+  /** Palette: pick a stash, then one of its Actions. */
+  | "stashActions"
   | "stash"
   | "popStash"
   | "mergeInto"
@@ -57,6 +63,9 @@ export const ACTION_SPECS: Record<ActionId, ActionSpec> = {
   newBranch: { git: true, command: "createBranchCheckout", shortcut: "newBranch" },
   newBranchFrom: { git: true, command: "createBranchCheckout" },
   checkoutBranch: { git: true, command: "checkout" },
+  branchActions: { git: false, command: null },
+  tagActions: { git: false, command: null },
+  stashActions: { git: false, command: null },
   stash: { git: true, command: "stash", shortcut: "stash" },
   popStash: { git: true, command: "stashPop", shortcut: "popStash" },
   mergeInto: { git: true, command: "merge" },

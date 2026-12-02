@@ -13,7 +13,7 @@ import type { BranchDivergence } from "../../ipc/bindings/BranchDivergence";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import { toIpcError } from "../../ipc/errors";
 import { TargetActionItems } from "../actions/ActionMenu";
-import { escapeHidden } from "../actions/commandText";
+import { escapeHidden, formatCount } from "../actions/commandText";
 import type { RefTarget } from "../actions/registry";
 import { useTargetActionsResolver } from "../actions/useRepoActions";
 import { useSelectedCommit, useSelection } from "../graph/selection";
@@ -174,18 +174,14 @@ function Section({ id, title, count, icon: Icon, nested, forceOpen, children }: 
   );
 }
 
-/** At this many commits the backend stops counting: "at least". */
-const COUNT_CAP = 10_000;
-
-const countText = (n: number) => (n >= COUNT_CAP ? `${COUNT_CAP}+` : String(n));
-
 /**
  * `↑2 ↓1`: how far a local branch is ahead of and behind its upstream. Each side shows
  * only when it isn't 0; nothing shows when both are 0 or not known. Read out as
  * "2 commits ahead, 1 behind origin/main".
  */
 function AheadBehind({ tracking }: { tracking: BranchDivergence & { upstream: string } }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const countText = (n: number) => formatCount(n, i18n.language);
   const ahead = tracking.ahead ?? 0;
   const behind = tracking.behind ?? 0;
   if (ahead === 0 && behind === 0) return null;

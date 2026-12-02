@@ -178,3 +178,20 @@ const COMMANDS: Record<WriteCommandKind, string> = {
 export function describeCommand(kind: WriteCommandKind): string {
   return COMMANDS[kind];
 }
+
+/** git's output for Details: hidden characters spelled out, line breaks and tabs kept. */
+export function displayOutput(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.split("\t").map(escapeHidden).join("\t"))
+    .join("\n");
+}
+
+/** Reachability counts stop here (the backend's `COUNT_CAP`): a capped count means "at least". */
+export const COUNT_CAP = 10_000;
+
+/** A commit count as shown: grouped for `locale`, and "10,000+" once it reaches the cap. */
+export function formatCount(n: number, locale: string): string {
+  const format = new Intl.NumberFormat(locale);
+  return n >= COUNT_CAP ? `${format.format(COUNT_CAP)}+` : format.format(n);
+}

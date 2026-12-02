@@ -18,6 +18,16 @@ describe("describeConsequence", () => {
     expect(describeConsequence({ kind: "dropStash", index: 0, message: "wip", files: 4 }, t)).toBe(
       "The stash “wip” with 4 changed files will be deleted.",
     );
+    // A count at the cap means "at least", as the sidebar badge says.
+    expect(
+      describeConsequence({ kind: "deleteBranch", name: "work", uniqueCommits: 10_000 }, t),
+    ).toBe("10,000+ commits on work are not on any other branch and will be lost.");
+    expect(describeConsequence({ kind: "leaveCommits", count: 10_000, head: "abc1234" }, t)).toBe(
+      "10,000+ commits on the detached HEAD (abc1234) are not on any branch and will be left behind.",
+    );
+    expect(describeConsequence({ kind: "deleteBranch", name: "w", uniqueCommits: 1234 }, t)).toBe(
+      "1,234 commits on w are not on any other branch and will be lost.",
+    );
     // Every change since the merge started is reset, resolved files included.
     expect(describeConsequence({ kind: "abortMerge", changed: 5, conflicted: 2 }, t)).toBe(
       "Your changes in 5 files (2 still conflicted) will be reset to the state before the merge.",

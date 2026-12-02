@@ -10,10 +10,20 @@ import { initI18n } from "../../i18n";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import { appInfo } from "../../ipc/commands";
-import { getRefs, getStatus, planCheckout, planMerge, planStashPop, runPlan } from "../../ipc/repo";
+import {
+  getRefs,
+  getStatus,
+  planCheckout,
+  planDeleteBranch,
+  planMerge,
+  planStashDrop,
+  planStashPop,
+  runPlan,
+} from "../../ipc/repo";
 import { ActionDialogHost } from "../actions/ActionDialogHost";
 import type { ActionDialogComponents } from "../actions/ActionDialogHost";
 import { useActionDialogs } from "../actions/dialogs";
+import { GitActionHost } from "../actions/GitActionHost";
 import { useGitActionStore } from "../actions/useGitAction";
 import { useCommandLog } from "../command-log/store";
 import { resetGitReadiness } from "../git/useGitReady";
@@ -83,6 +93,7 @@ function renderPalette(client = createQueryClient()) {
       <input aria-label="Filter" />
       <PaletteHost />
       <ActionDialogHost components={dialogs} />
+      <GitActionHost />
       <Toaster dismissLabel="Dismiss" />
     </QueryClientProvider>,
   );
@@ -114,7 +125,7 @@ describe("CommandPalette", () => {
 
   beforeEach(() => {
     resetGitReadiness();
-    usePalette.setState({ step: null, canGoBack: false });
+    usePalette.setState({ step: null, target: null, trail: [], canGoBack: false });
     useTabs.setState({ tabs: [TAB], activeId: TAB.id, restoring: false });
     useActionDialogs.setState({ current: null });
     useGitActionStore.setState({ pending: null, busy: false });
@@ -130,7 +141,7 @@ describe("CommandPalette", () => {
     vi.mocked(getRefs).mockResolvedValue(refs());
     vi.mocked(getStatus).mockReset();
     vi.mocked(getStatus).mockReturnValue(new Promise(() => {}));
-    for (const fn of [planCheckout, planMerge, planStashPop]) {
+    for (const fn of [planCheckout, planMerge, planStashPop, planStashDrop, planDeleteBranch]) {
       vi.mocked(fn).mockReset();
       vi.mocked(fn).mockResolvedValue(plan);
     }
@@ -454,6 +465,121 @@ describe("CommandPalette", () => {
         fullName: "origin/feat",
       }),
     );
+  });
+
+  describe("Branch…, Tag… and Stash…", () => {
+    /** Picks the generic step `title`, then the ref matching `query`. */
+    async function pickRef(user: ReturnType<typeof userEvent.setup>, title: string, query: string) {
+      await openPalette(user);
+      const row = options().find((o) => o.querySelector("[data-title]")?.textContent === title);
+      if (!row) throw new Error(`no ${title} row`);
+      await user.click(row);
+      await user.keyboard(query);
+      await user.keyboard("{Enter}");
+    }
+
+    it("lists a branch's Actions, and Delete asks first in the Risky dialog", async () => {
+      vi.mocked(planDeleteBranch).mockResolvedValue({
+        planId: "del",
+        commands: [{ args: ["branch", "-D", "feat"], stdinPreview: null }],
+        risky: { kind: "deleteBranch", name: "feat", uniqueCommits: 2 },
+      });
+      const user = userEvent.setup();
+      renderPalette();
+      await openPalette(user);
+      const branch = options().find(
+        (o) => o.querySelector("[data-title]")?.textContent === "Branch…",
+      );
+      await user.click(branch as HTMLElement);
+      expect(optionNames()).toEqual(["main", "feat", "origin/feat"]);
+      await user.keyboard("feat{Enter}");
+
+      expect(usePalette.getState().step).toBe("target");
+      expect(screen.getByText("feat", { selector: "span" })).toBeInTheDocument();
+      expect(optionNames()).toEqual([
+        "Check Out feat",
+        "Merge feat into main",
+        "Create Branch Here…",
+        "Create Tag Here…",
+        "Rename feat…",
+        "Delete feat…",
+      ]);
+      const del = options()[5];
+      expect(del).toHaveTextContent("git branch -D <branch>");
+      await user.keyboard("delete{Enter}");
+
+      await waitFor(() => expect(planDeleteBranch).toHaveBeenCalledWith("/r/a", "feat"));
+      expect(usePalette.getState().step).toBeNull();
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveTextContent(
+        "2 commits on feat are not on any other branch and will be lost.",
+      );
+      expect(runPlan).not.toHaveBeenCalled();
+    });
+
+    it("drops the stash picked, by its own index and id", async () => {
+      const second = "6".repeat(40);
+      vi.mocked(getRefs).mockResolvedValue(
+        refs({
+          stashes: [
+            { index: 0, message: "On main: wip", target: "5".repeat(40) },
+            { index: 1, message: "On main: spike", target: second },
+          ],
+        }),
+      );
+      const user = userEvent.setup();
+      renderPalette();
+      await openPalette(user);
+      await user.click(
+        options().find(
+          (o) => o.querySelector("[data-title]")?.textContent === "Stash…",
+        ) as HTMLElement,
+      );
+      expect(optionNames()).toEqual(["stash@{0}: On main: wip", "stash@{1}: On main: spike"]);
+      await user.keyboard("spike{Enter}");
+      expect(optionNames()).toEqual(["Apply Stash", "Pop Stash", "Drop Stash…"]);
+      await user.keyboard("drop{Enter}");
+      await waitFor(() => expect(planStashDrop).toHaveBeenCalledWith("/r/a", 1, second));
+    });
+
+    it("lists a disabled Action with its reason, and goes back a step at a time", async () => {
+      const user = userEvent.setup();
+      renderPalette();
+      await pickRef(user, "Branch…", "main");
+      const del = options().find((o) => o.textContent?.includes("Delete main…"));
+      expect(del).toHaveAttribute("aria-disabled", "true");
+      expect(del).toHaveTextContent(
+        "The checked-out branch can't be deleted. Check out another branch first.",
+      );
+      await user.click(del as HTMLElement);
+      expect(planDeleteBranch).not.toHaveBeenCalled();
+      expect(usePalette.getState().step).toBe("target");
+
+      await user.click(combobox());
+      await user.keyboard("{Backspace}");
+      expect(usePalette.getState().step).toBe("branch");
+      expect(optionNames()).toContain("feat");
+      await user.keyboard("{Escape}");
+      expect(usePalette.getState().step).toBe("actions");
+      await user.keyboard("{Escape}");
+      expect(usePalette.getState().step).toBeNull();
+    });
+
+    it("lists tags for Tag…, and says so when the picked ref is gone", async () => {
+      const client = createQueryClient();
+      const user = userEvent.setup();
+      renderPalette(client);
+      await pickRef(user, "Tag…", "v1");
+      expect(optionNames()).toEqual([
+        "Check Out v1.0 (Detached)",
+        "Create Branch Here…",
+        "Delete Tag v1.0",
+      ]);
+      vi.mocked(getRefs).mockResolvedValue(refs({ tags: [] }));
+      await act(() => client.invalidateQueries({ queryKey: ["refs"] }));
+      await waitFor(() => expect(options()).toHaveLength(0));
+      expect(screen.getByText("v1.0 no longer exists.")).toBeInTheDocument();
+    });
   });
 
   it("offers only app Actions with no repository open", async () => {

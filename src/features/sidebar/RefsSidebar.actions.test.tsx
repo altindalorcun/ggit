@@ -369,6 +369,16 @@ describe("RefsSidebar actions", () => {
       await waitFor(() => expect(main).toHaveTextContent("↑2↓1"));
     });
 
+    it("shows a capped count as 10,000+, like the Risky dialog", async () => {
+      vi.mocked(getBranchDivergence).mockResolvedValue(counts(1, 10_000));
+      renderSidebar();
+      const main = await localRow(/^main/);
+      await waitFor(() => expect(main).toHaveTextContent("↑1↓10,000+"));
+      expect(main).toHaveAccessibleName(
+        "main, current branch, 1 commit ahead, 10,000+ behind origin/main",
+      );
+    });
+
     it("ignores counts for an upstream the row no longer tracks", async () => {
       vi.mocked(getBranchDivergence).mockResolvedValue([
         { name: "main", upstream: "origin/old", ahead: 3, behind: 0 },

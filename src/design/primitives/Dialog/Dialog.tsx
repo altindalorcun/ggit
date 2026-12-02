@@ -19,6 +19,25 @@ const scrimVariants: Variants = {
   exit: { opacity: 0, transition: { duration: 0.15, ease: "easeOut" } },
 };
 
+/** Each mounted dialog's content and where it gives focus back to, for a dialog that follows it. */
+const returnTargets = new Map<HTMLElement, RefObject<HTMLElement | null>>();
+
+/**
+ * Where a dialog opening with focus on `focused` gives focus back: when `focused` is in a
+ * dialog that is closing (a dialog that led to this one, like a form to its Command
+ * Preview), that dialog's own return target, since `focused` is about to go; otherwise
+ * `focused` itself.
+ */
+function returnTargetFor(focused: Element | null, own: HTMLElement | null): HTMLElement | null {
+  if (!(focused instanceof HTMLElement) || focused === document.body) return null;
+  for (const [content, target] of returnTargets) {
+    if (content !== own && content.dataset.state === "closed" && content.contains(focused)) {
+      return target.current;
+    }
+  }
+  return focused;
+}
+
 /**
  * Focus for after a dialog closes when what had focus before is gone: the main region
  * (made programmatically focusable if it isn't), so keyboard users aren't dropped on
@@ -50,6 +69,8 @@ export interface DialogProps {
  * a fade; reduced motion gets the fade only. Input is never blocked while it
  * closes: the exiting layers stop taking pointer events immediately. Once closed, focus
  * goes back to what had it when the dialog opened (or the main region if that is gone).
+ * A dialog that opens as another closes takes over that one's return target, so a chain
+ * (form, then Command Preview) ends where it started.
  */
 export function Dialog({
   open,
@@ -87,12 +108,14 @@ export function Dialog({
                 forceMount
                 role={role}
                 {...(description ? {} : { "aria-describedby": undefined })}
-                ref={contentRef}
+                ref={(el: HTMLDivElement | null) => {
+                  if (contentRef.current) returnTargets.delete(contentRef.current);
+                  contentRef.current = el;
+                  if (el) returnTargets.set(el, returnFocus);
+                }}
                 onOpenAutoFocus={(event) => {
                   // Called before focus moves in, so this is still what had it.
-                  const focused = document.activeElement;
-                  returnFocus.current =
-                    focused instanceof HTMLElement && focused !== document.body ? focused : null;
+                  returnFocus.current = returnTargetFor(document.activeElement, contentRef.current);
                   if (initialFocusRef?.current) {
                     event.preventDefault();
                     initialFocusRef.current.focus();

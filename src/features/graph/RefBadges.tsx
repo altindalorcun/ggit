@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { ContextMenu, Tooltip } from "../../design/primitives";
+import { escapeHidden } from "../actions/commandText";
 import type { RefTarget } from "../actions/registry";
 import type { Badge } from "./badges";
 import styles from "./GraphView.module.css";
@@ -13,17 +14,21 @@ import styles from "./GraphView.module.css";
 const MAX_INLINE = 3;
 const SHOWN_WITH_OVERFLOW = 2;
 
+/** Ref names as shown: hidden and bidi characters spelled out. */
 function badgeLabel(badge: Badge, t: TFunction): string {
   switch (badge.kind) {
     case "head":
       return "HEAD";
     case "local":
       return badge.upstream
-        ? t("graph.withUpstream", { name: badge.name, upstream: badge.upstream })
-        : badge.name;
+        ? t("graph.withUpstream", {
+            name: escapeHidden(badge.name),
+            upstream: escapeHidden(badge.upstream),
+          })
+        : escapeHidden(badge.name);
     case "remote":
     case "tag":
-      return badge.name;
+      return escapeHidden(badge.name);
   }
 }
 
@@ -57,12 +62,12 @@ function chipElement(badge: Badge, t: TFunction) {
     case "local":
       return (
         <span className={clsx(styles.badge, badge.isHead && styles.badgeHead)}>
-          <span className={styles.badgeText}>{badge.name}</span>
+          <span className={styles.badgeText}>{escapeHidden(badge.name)}</span>
           {badge.upstream && (
             <>
               <Cloud className={styles.badgeIcon} aria-hidden="true" strokeWidth={2} />
               <span className={styles.srOnly}>
-                {t("graph.upstreamHere", { upstream: badge.upstream })}
+                {t("graph.upstreamHere", { upstream: escapeHidden(badge.upstream) })}
               </span>
             </>
           )}
@@ -71,14 +76,14 @@ function chipElement(badge: Badge, t: TFunction) {
     case "remote":
       return (
         <span className={clsx(styles.badge, styles.badgeRemote)}>
-          <span className={styles.badgeText}>{badge.name}</span>
+          <span className={styles.badgeText}>{escapeHidden(badge.name)}</span>
         </span>
       );
     case "tag":
       return (
         <span className={clsx(styles.badge, styles.badgeTag)}>
           <Tag className={styles.badgeIcon} aria-hidden="true" strokeWidth={2} />
-          <span className={styles.badgeText}>{badge.name}</span>
+          <span className={styles.badgeText}>{escapeHidden(badge.name)}</span>
         </span>
       );
   }

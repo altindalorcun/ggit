@@ -105,20 +105,21 @@ describe("MergeBanner", () => {
 
   it("says a merge is in progress with the conflicted count, and where to resolve it", async () => {
     renderBanner();
-    expect(await screen.findByText("Merge in progress · 2 conflicted files")).toBeInTheDocument();
-    const banner = screen.getByRole("status");
-    expect(banner).toHaveAttribute("aria-live", "polite");
-    expect(banner).toHaveTextContent(/later version/);
-    expect(banner).toHaveTextContent("git status");
-    expect(within(banner).getByRole("button", { name: "Abort Merge" })).toBeInTheDocument();
+    const live = screen.getByRole("status");
+    await waitFor(() => expect(live).toHaveTextContent("Merge in progress · 2 conflicted files"));
+    // Only the title line is announced; the hint and Abort Merge are outside the live region.
+    expect(live).toHaveAttribute("aria-live", "polite");
+    expect(live.textContent).toBe("Merge in progress · 2 conflicted files");
+    expect(within(live).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByText(/later version/)).toHaveTextContent("git status");
+    expect(screen.getByText(/later version/).closest('[role="status"]')).toBeNull();
+    expect(screen.getByRole("button", { name: "Abort Merge" })).toBeInTheDocument();
   });
 
   it("aborts through the Risky Action dialog, then hides when the merge is over", async () => {
     const user = userEvent.setup();
     const client = renderBanner();
-    await screen.findByText(/Merge in progress/);
-    const banner = screen.getByRole("status");
-    const abort = within(banner).getByRole("button", { name: "Abort Merge" });
+    const abort = await screen.findByRole("button", { name: "Abort Merge" });
     await waitFor(() => expect(abort).not.toHaveAttribute("aria-disabled"));
     vi.mocked(runPlan).mockImplementation(async () => {
       current = refs("none");
@@ -145,16 +146,15 @@ describe("MergeBanner", () => {
   it("counts conflicts from the working-copy status, which follows files resolved elsewhere", async () => {
     vi.mocked(getStatus).mockResolvedValue(conflictedStatus(["a.txt"]));
     const client = renderBanner();
-    expect(await screen.findByText("Merge in progress · 1 conflicted file")).toBeInTheDocument();
+    const live = screen.getByRole("status");
+    await waitFor(() => expect(live).toHaveTextContent("Merge in progress · 1 conflicted file"));
 
     vi.mocked(getStatus).mockResolvedValue(conflictedStatus([]));
     act(() => invalidateRepo("/r/a", { worktree: true }, client));
-    expect(
-      await screen.findByText("Merge in progress · no conflicted files left"),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Commit to finish the merge, or abort it.",
+    await waitFor(() =>
+      expect(live).toHaveTextContent("Merge in progress · no conflicted files left"),
     );
+    expect(screen.getByText("Commit to finish the merge, or abort it.")).toBeInTheDocument();
   });
 
   it("names any other operation in a neutral banner with no actions", async () => {
@@ -172,9 +172,9 @@ describe("MergeBanner", () => {
           <MergeBanner tab={TAB} />
         </QueryClientProvider>,
       );
-      expect(await screen.findByText(text)).toBeInTheDocument();
-      const banner = screen.getByRole("status");
-      expect(within(banner).queryByRole("button"), operation).not.toBeInTheDocument();
+      const live = screen.getByRole("status");
+      await waitFor(() => expect(live.textContent).toBe(text));
+      expect(screen.queryByRole("button"), operation).not.toBeInTheDocument();
       unmount();
     }
   });

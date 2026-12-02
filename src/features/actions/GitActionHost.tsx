@@ -1,3 +1,4 @@
+import i18next from "i18next";
 import type { TFunction } from "i18next";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -5,7 +6,7 @@ import { RiskyActionDialog } from "../../design/primitives";
 import type { RiskyConsequence } from "../../ipc/bindings/RiskyConsequence";
 import { useSettings } from "../settings/store";
 import { CommandList } from "./CommandList";
-import { escapeHidden } from "./commandText";
+import { escapeHidden, formatCount } from "./commandText";
 import { CommandPreviewDialog } from "./CommandPreviewDialog";
 import { useGitActionStore } from "./useGitAction";
 import type { PendingAction } from "./useGitAction";
@@ -25,16 +26,22 @@ function fileList(files: readonly string[], t: TFunction): string {
  * shown with hidden and bidi characters spelled out (`escapeHidden`).
  */
 export function describeConsequence(risky: RiskyConsequence, t: TFunction): string {
+  const locale = i18next.language;
   switch (risky.kind) {
     case "discardHunk":
       return t("gitAction.discardHunk", { count: risky.lines, path: escapeHidden(risky.path) });
     case "deleteBranch":
       return t("gitAction.deleteBranch", {
         count: risky.uniqueCommits,
+        shown: formatCount(risky.uniqueCommits, locale),
         name: escapeHidden(risky.name),
       });
     case "leaveCommits":
-      return t("gitAction.leaveCommits", { count: risky.count, head: escapeHidden(risky.head) });
+      return t("gitAction.leaveCommits", {
+        count: risky.count,
+        shown: formatCount(risky.count, locale),
+        head: escapeHidden(risky.head),
+      });
     case "dropStash":
       return t("gitAction.dropStash", {
         count: risky.files,

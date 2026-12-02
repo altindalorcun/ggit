@@ -2,8 +2,8 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { toast } from "../../design/primitives";
 import type { IpcError } from "../../ipc/errors";
-import { escapeHidden } from "../actions/commandText";
-import { displayOutput, overwrittenList } from "../branches/checkoutConflict";
+import { displayOutput, escapeHidden } from "../actions/commandText";
+import { overwrittenList } from "../branches/checkoutConflict";
 import { fetchCommitDetail } from "../commit-detail/queries";
 
 const SHORT_SHA = 7;
