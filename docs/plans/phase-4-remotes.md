@@ -312,6 +312,7 @@ It accepts `https://`, `http://`, `ssh://`, `git://`, `file://`, scp-like `user@
   - `plan_add_remote(id, name, url)`
   - `plan_remove_remote(id, name)`
   - `plan_rebase_abort(id)`
+- **Read command:** `check_url(url) -> UrlCheck { ok, reason }`, which wraps core `check_url`. Task 4.6's clone dialog uses it.
 - **Session-less plan commands:** `plan_clone(url, dest)` and `plan_init(dir)`. They return `OpPlanView` with `planId` in a global registry.
   - `run_detached_plan(planId) -> DetachedResult { repoPath: String }` runs them.
   - On success the UI opens the path as a Repository Tab.
@@ -408,7 +409,7 @@ It accepts `https://`, `http://`, `ssh://`, `git://`, `file://`, scp-like `user@
 
 **Interfaces:**
 - **CloneDialog:**
-  - URL field with live `check_url` feedback via a cheap read command `check_url(url) -> { ok, reason }`. Add this command in this task, next to the Task 4.4 commands.
+  - URL field with live `check_url` feedback via the cheap read command `check_url(url) -> { ok, reason }` (added in Task 4.4).
   - Destination parent folder picker (`pickDirectory`) plus a folder name. The name is prefilled from the URL's last path segment without `.git`.
   - Shows the resolved destination path.
   - Clone shows inline progress with Cancel, then opens the new Repository Tab.
