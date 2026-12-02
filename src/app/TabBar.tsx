@@ -1,10 +1,13 @@
-import { X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { IconButton } from "../design/primitives";
 import { closeRepositoryTab } from "../features/repo/useOpenRepository";
 import { WELCOME_FIRST_ACTION_ID } from "../features/welcome/ids";
-import { useTabs } from "./store/tabs";
+import { showNewTab } from "../features/welcome/newTab";
+import { SHORTCUTS } from "./shortcuts";
+import { NEW_TAB_ID, useTabs } from "./store/tabs";
 import styles from "./TabBar.module.css";
 
 export const REPO_PANEL_ID = "repo-panel";
@@ -13,12 +16,28 @@ export function tabElementId(tabId: string): string {
   return `${tabId}-tab`;
 }
 
-/** Repository Tabs. Arrow keys move between tabs (roving tabindex), Home/End jump. */
+/** One tab on the bar: a Repository Tab or the New Tab. */
+interface TabItem {
+  id: string;
+  name: string;
+  /** Hover text: the repository's path. */
+  title?: string;
+  closeLabel: string;
+  /** Closes the tab; returns whether one was closed. */
+  close(): boolean;
+}
+
+/**
+ * Repository Tabs, the New Tab among them, and "+" to open the New Tab. Arrow keys move
+ * between tabs (roving tabindex), Home/End jump.
+ */
 export function TabBar() {
   const { t } = useTranslation();
-  const tabs = useTabs((s) => s.tabs);
+  const repoTabs = useTabs((s) => s.tabs);
+  const newTab = useTabs((s) => s.newTab);
   const activeId = useTabs((s) => s.activeId);
   const activate = useTabs((s) => s.activate);
+  const closeNewTab = useTabs((s) => s.closeNewTab);
   const restoring = useTabs((s) => s.restoring);
   const focusAfterClose = useRef(false);
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -31,9 +50,28 @@ export function TabBar() {
       ? document.getElementById(tabElementId(activeId))
       : document.getElementById(WELCOME_FIRST_ACTION_ID);
     target?.focus();
-  }, [tabs, activeId]);
+  }, [repoTabs, newTab, activeId]);
 
-  if (tabs.length === 0) return null;
+  if (repoTabs.length === 0) return null;
+
+  const tabs: TabItem[] = repoTabs.map((tab) => ({
+    id: tab.id,
+    name: tab.name,
+    title: tab.path,
+    closeLabel: t("tabs.close", { name: tab.name }),
+    close: () => closeRepositoryTab(tab.id),
+  }));
+  if (newTab) {
+    tabs.splice(Math.min(newTab.index, tabs.length), 0, {
+      id: NEW_TAB_ID,
+      name: t("tabs.newTab"),
+      closeLabel: t("tabs.closeNewTab"),
+      close: () => {
+        closeNewTab();
+        return true;
+      },
+    });
+  }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const index = tabs.findIndex((tab) => tab.id === activeId);
@@ -60,65 +98,75 @@ export function TabBar() {
 
   return (
     <div className={styles.strip} data-tauri-drag-region>
-      <div
-        role="tablist"
-        aria-label={restoring ? t("tabs.restoring") : t("tabs.label")}
-        aria-busy={restoring || undefined}
-        className={styles.tablist}
-        style={columns}
-        onKeyDown={onKeyDown}
-      >
-        {tabs.map((tab) => {
-          const active = tab.id === activeId;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              id={tabElementId(tab.id)}
-              aria-selected={active}
-              aria-controls={REPO_PANEL_ID}
-              tabIndex={active ? 0 : -1}
-              title={tab.path}
-              className={styles.tab}
-              data-active={active || undefined}
-              data-hover={hoverId === tab.id || undefined}
-              data-restoring={restoring || undefined}
-              onClick={() => activate(tab.id)}
-              onPointerEnter={() => setHoverId(tab.id)}
-              onPointerLeave={() => setHoverId(null)}
-            >
-              <span className={styles.name}>{tab.name}</span>
-            </button>
-          );
-        })}
+      <div className={styles.stack}>
+        <div
+          role="tablist"
+          aria-label={restoring ? t("tabs.restoring") : t("tabs.label")}
+          aria-busy={restoring || undefined}
+          className={styles.tablist}
+          style={columns}
+          onKeyDown={onKeyDown}
+        >
+          {tabs.map((tab) => {
+            const active = tab.id === activeId;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                id={tabElementId(tab.id)}
+                aria-selected={active}
+                aria-controls={REPO_PANEL_ID}
+                tabIndex={active ? 0 : -1}
+                title={tab.title}
+                className={styles.tab}
+                data-active={active || undefined}
+                data-hover={hoverId === tab.id || undefined}
+                data-restoring={restoring || undefined}
+                onClick={() => activate(tab.id)}
+                onPointerEnter={() => setHoverId(tab.id)}
+                onPointerLeave={() => setHoverId(null)}
+              >
+                <span className={styles.name}>{tab.name}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className={styles.closeLayer} style={columns}>
+          {tabs.map((tab) => {
+            const active = tab.id === activeId;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-label={tab.closeLabel}
+                tabIndex={active ? 0 : -1}
+                className={styles.close}
+                data-visible={active || hoverId === tab.id || undefined}
+                onPointerEnter={() => setHoverId(tab.id)}
+                onPointerLeave={() => setHoverId(null)}
+                onClick={(e) => {
+                  // Keyboard activation (detail 0) leaves focus on the button being removed:
+                  // hand it to the new active tab. Mouse closes leave focus alone.
+                  const wasFocused = e.detail === 0 && document.activeElement === e.currentTarget;
+                  const closed = tab.close();
+                  focusAfterClose.current = closed && wasFocused;
+                }}
+              >
+                <X aria-hidden="true" size={12} strokeWidth={2} />
+              </button>
+            );
+          })}
+        </div>
       </div>
-      <div className={styles.closeLayer} style={columns}>
-        {tabs.map((tab) => {
-          const active = tab.id === activeId;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              aria-label={t("tabs.close", { name: tab.name })}
-              tabIndex={active ? 0 : -1}
-              className={styles.close}
-              data-visible={active || hoverId === tab.id || undefined}
-              onPointerEnter={() => setHoverId(tab.id)}
-              onPointerLeave={() => setHoverId(null)}
-              onClick={(e) => {
-                // Keyboard activation (detail 0) leaves focus on the button being removed:
-                // hand it to the new active tab. Mouse closes leave focus alone.
-                const wasFocused = e.detail === 0 && document.activeElement === e.currentTarget;
-                const closed = closeRepositoryTab(tab.id);
-                focusAfterClose.current = closed && wasFocused;
-              }}
-            >
-              <X aria-hidden="true" size={12} strokeWidth={2} />
-            </button>
-          );
-        })}
-      </div>
+      <IconButton
+        icon={Plus}
+        size="sm"
+        label={t("tabs.newTab")}
+        shortcut={SHORTCUTS.newTab}
+        className={styles.add}
+        onClick={showNewTab}
+      />
     </div>
   );
 }

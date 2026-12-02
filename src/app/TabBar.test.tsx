@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
 import { initI18n } from "../i18n";
 import { summaryFor } from "../test/summary";
-import { useTabs } from "./store/tabs";
+import { NEW_TAB_ID, useTabs } from "./store/tabs";
 import { TabBar } from "./TabBar";
 
 const repo = vi.hoisted(() => ({
@@ -25,7 +25,7 @@ describe("TabBar", () => {
   beforeEach(() => {
     localStorage.clear();
     repo.closeRepository.mockClear();
-    useTabs.setState({ tabs: [], activeId: null, restoring: false });
+    useTabs.setState({ tabs: [], activeId: null, restoring: false, newTab: null });
   });
 
   it("keeps close buttons outside the tablist, which owns only tabs", () => {
@@ -92,5 +92,64 @@ describe("TabBar", () => {
     screen.getByRole("button", { name: "Close a" }).focus();
     await user.keyboard(" ");
     expect(screen.getByRole("button", { name: /Open Repository/ })).toHaveFocus();
+  });
+
+  describe("New Tab", () => {
+    it("+ opens one New Tab after the open tabs, selected, with its own close button", async () => {
+      const user = userEvent.setup();
+      openThree();
+      render(<TabBar />);
+      const plus = screen.getByRole("button", { name: "New Tab" });
+      await user.click(plus);
+      await user.click(plus);
+      expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+        "a",
+        "b",
+        "c",
+        "New Tab",
+      ]);
+      expect(screen.getByRole("tab", { name: "New Tab" })).toHaveAttribute("aria-selected", "true");
+      expect(useTabs.getState().activeId).toBe(NEW_TAB_ID);
+      expect(screen.getByRole("button", { name: "Close New Tab" })).toBeInTheDocument();
+    });
+
+    it("is reached with the arrow keys like any tab", async () => {
+      const user = userEvent.setup();
+      openThree();
+      act(() => useTabs.getState().openNewTab());
+      render(<TabBar />);
+      screen.getByRole("tab", { name: "New Tab" }).focus();
+      await user.keyboard("{ArrowLeft}");
+      expect(screen.getByRole("tab", { name: "c" })).toHaveFocus();
+      await user.keyboard("{End}");
+      expect(screen.getByRole("tab", { name: "New Tab" })).toHaveFocus();
+      expect(useTabs.getState().activeId).toBe(NEW_TAB_ID);
+    });
+
+    it("closing it via keyboard returns to the tab that was active, releasing nothing", async () => {
+      const user = userEvent.setup();
+      openThree();
+      useTabs.getState().activate("tab:/r/a");
+      act(() => useTabs.getState().openNewTab());
+      render(<TabBar />);
+      screen.getByRole("button", { name: "Close New Tab" }).focus();
+      await user.keyboard("{Enter}");
+      expect(screen.queryByRole("tab", { name: "New Tab" })).not.toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "a" })).toHaveFocus();
+      expect(repo.closeRepository).not.toHaveBeenCalled();
+    });
+
+    it("is named in Turkish", async () => {
+      await initI18n("tr-TR");
+      try {
+        openThree();
+        act(() => useTabs.getState().openNewTab());
+        render(<TabBar />);
+        expect(screen.getByRole("tab", { name: "Yeni Sekme" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Yeni Sekme" })).toBeInTheDocument();
+      } finally {
+        await initI18n("en-US");
+      }
+    });
   });
 });

@@ -49,7 +49,9 @@
   "tabs": {
     "label": "Open repositories",
     "close": "Close {{name}}",
-    "restoring": "Restoring repositories"
+    "restoring": "Restoring repositories",
+    "newTab": "New Tab",
+    "closeNewTab": "Close New Tab"
   },
   "layout": {
     "sidebar": "Sidebar",
@@ -81,7 +83,9 @@
     "emptyHint": "Commits you make will appear here.",
     "loadFailed": "Couldn't load the commit graph: {{message}}",
     "withUpstream": "{{name}}, in sync with {{upstream}}",
-    "upstreamHere": ", in sync with {{upstream}}"
+    "upstreamHere": ", in sync with {{upstream}}",
+    "rowLabel": "{{subject}}, {{author}}, {{date}}, {{id}}",
+    "rowLabelRefs": "{{subject}}, {{author}}, {{date}}, {{id}}, {{refs}}"
   },
   "wip": {
     "label": "Uncommitted changes",
@@ -376,6 +380,14 @@
     "refresh": {
       "title": "Refresh",
       "description": "Read the repository from disk again."
+    },
+    "openRepository": {
+      "title": "Open Repository…",
+      "description": "Open a Git repository from a folder on this computer."
+    },
+    "newTab": {
+      "title": "New Tab",
+      "description": "Open an empty tab to open another repository in."
     },
     "checkout": {
       "title": "Check Out {{name}}",

@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { useTabs } from "../../app/store/tabs";
+import { NEW_TAB_ID, useTabs } from "../../app/store/tabs";
 import { toast } from "../../design/primitives";
 import { toIpcError } from "../../ipc/errors";
 import { closeRepository, openRepository, pickDirectory } from "../../ipc/repo";
@@ -13,6 +13,7 @@ const inFlight = new Set<string>();
 /**
  * Opens a repository into a Repository Tab. Without `path` it asks the user to pick a
  * folder; cancelling is a no-op. Failures surface as a toast, never an unhandled rejection.
+ * Started from the New Tab, the repository takes the New Tab's place.
  */
 export function useOpenRepository(): (path?: string) => Promise<void> {
   const { t } = useTranslation();
@@ -21,11 +22,13 @@ export function useOpenRepository(): (path?: string) => Promise<void> {
       const key = path ?? "";
       if (inFlight.has(key)) return;
       inFlight.add(key);
+      // Decided now: the user may switch tabs while the picker or the open is pending.
+      const fromNewTab = useTabs.getState().activeId === NEW_TAB_ID;
       try {
         const target = path ?? (await pickDirectory());
         if (target === null) return;
         const summary = await openRepository(target);
-        useTabs.getState().openTab(summary);
+        useTabs.getState().openTab(summary, { replaceNewTab: fromNewTab });
         useRecentRepos.getState().add(summary);
       } catch (e) {
         const err = toIpcError(e);

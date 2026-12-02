@@ -35,6 +35,11 @@ export type ActionId =
   | "commandPalette"
   | "toggleCommandLog"
   | "refresh"
+  // The app (any state, also with no repository open)
+  /** Native folder picker, then a Repository Tab. */
+  | "openRepository"
+  /** An empty tab showing the Welcome Screen. */
+  | "newTab"
   // One ref or commit (context and More menus)
   | "checkout"
   | "checkoutDetached"
@@ -73,6 +78,8 @@ export const ACTION_SPECS: Record<ActionId, ActionSpec> = {
   commandPalette: { git: false, command: null, shortcut: "commandPalette" },
   toggleCommandLog: { git: false, command: null, shortcut: "toggleCommandLog" },
   refresh: { git: false, command: null },
+  openRepository: { git: false, command: null, shortcut: "openRepository" },
+  newTab: { git: false, command: null, shortcut: "newTab" },
   checkout: { git: true, command: "checkout" },
   checkoutDetached: { git: true, command: "checkoutDetached" },
   merge: { git: true, command: "merge" },

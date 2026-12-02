@@ -31,7 +31,7 @@ import type { Badge } from "./badges";
 import { formatAbsoluteDate, formatDate } from "./formatDate";
 import { GraphCanvas } from "./GraphCanvas";
 import { noopScrollToIndex, useGraphNav } from "./nav";
-import { RefBadges } from "./RefBadges";
+import { badgeLabel, RefBadges } from "./RefBadges";
 import { useSelectedCommit, useSelection, WIP } from "./selection";
 import { useGraphRows } from "./useGraphRows";
 import type { GraphRows } from "./useGraphRows";
@@ -101,6 +101,22 @@ const CommitRow = memo(function CommitRow({
   onSelect,
   menu,
 }: CommitRowProps) {
+  const { t } = useTranslation();
+  const date = row ? formatDate(row.commit.authorTime, language) : "";
+  // Announced as one unit: "<subject>, <author>, <date>, <short id>[, <ref names>]".
+  let label: string | undefined;
+  if (row) {
+    const parts = {
+      subject: row.commit.summary,
+      author: row.commit.authorName,
+      date,
+      id: row.commit.shortId,
+    };
+    label = badges?.length
+      ? t("graph.rowLabelRefs", { ...parts, refs: badges.map((b) => badgeLabel(b, t)).join(", ") })
+      : t("graph.rowLabel", parts);
+  }
+
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
     // A label's menu is portaled out of the row, but React still bubbles its events here.
     if (!e.currentTarget.contains(e.target as Node)) return;
@@ -115,6 +131,7 @@ const CommitRow = memo(function CommitRow({
       aria-rowindex={rowIndex}
       aria-selected={selected}
       aria-busy={row ? undefined : true}
+      aria-label={label}
       className={styles.row}
       style={{ transform: `translateY(${start}px)` }}
       onPointerDown={onPointerDown}
@@ -136,7 +153,7 @@ const CommitRow = memo(function CommitRow({
       <div role="gridcell" aria-colindex={3} className={styles.date}>
         {row && (
           <Tooltip content={formatAbsoluteDate(row.commit.authorTime, language)} side="top">
-            <span>{formatDate(row.commit.authorTime, language)}</span>
+            <span>{date}</span>
           </Tooltip>
         )}
       </div>

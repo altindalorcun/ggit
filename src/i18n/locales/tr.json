@@ -49,7 +49,9 @@
   "tabs": {
     "label": "Açık repolar",
     "close": "{{name}} sekmesini kapat",
-    "restoring": "Repolar geri yükleniyor"
+    "restoring": "Repolar geri yükleniyor",
+    "newTab": "Yeni Sekme",
+    "closeNewTab": "Yeni sekmeyi kapat"
   },
   "layout": {
     "sidebar": "Kenar Çubuğu",
@@ -81,7 +83,9 @@
     "emptyHint": "Yaptığınız commit'ler burada görünecek.",
     "loadFailed": "Commit grafiği yüklenemedi: {{message}}",
     "withUpstream": "{{name}}, {{upstream}} ile aynı commit'te",
-    "upstreamHere": ", {{upstream}} ile aynı commit'te"
+    "upstreamHere": ", {{upstream}} ile aynı commit'te",
+    "rowLabel": "{{subject}}, {{author}}, {{date}}, {{id}}",
+    "rowLabelRefs": "{{subject}}, {{author}}, {{date}}, {{id}}, {{refs}}"
   },
   "wip": {
     "label": "Commit'lenmemiş değişiklikler",
@@ -376,6 +380,14 @@
     "refresh": {
       "title": "Yenile",
       "description": "Repoyu diskten yeniden okuyun."
+    },
+    "openRepository": {
+      "title": "Repo Aç…",
+      "description": "Bu bilgisayardaki bir klasörden Git reposu açın."
+    },
+    "newTab": {
+      "title": "Yeni Sekme",
+      "description": "Başka bir repo açmak için boş bir sekme açın."
     },
     "checkout": {
       "title": "Checkout: {{name}}",

@@ -22,7 +22,7 @@ import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
 import { DETAIL_REGION_ID } from "./regions";
 import { Resizer } from "./Resizer";
 import { useLayout } from "./store/layout";
-import { useTabs } from "./store/tabs";
+import { NEW_TAB_ID, useTabs } from "./store/tabs";
 import type { RepoTab } from "./store/tabs";
 import { REPO_PANEL_ID, tabElementId } from "./TabBar";
 import { COMMAND_LOG_REGION_ID, Toolbar } from "./Toolbar";
@@ -133,13 +133,15 @@ function RepoDetail({ tab }: { tab: RepoTab }) {
 
 /**
  * Window layout: translucent toolbar floating over sidebar · main · detail, with the
- * Command Log docked at the bottom. With no Repository Tab open, main shows the
- * Welcome Screen and the sidebar/detail regions are not rendered.
+ * Command Log docked at the bottom. With no Repository Tab open, or the New Tab active,
+ * main shows the Welcome Screen and the sidebar/detail regions are not rendered.
  */
 export function AppShell() {
   const { t } = useTranslation();
   const activeId = useTabs((s) => s.activeId);
   const hasTabs = useTabs((s) => s.tabs.length > 0);
+  const newTabActive = activeId === NEW_TAB_ID;
+  const repoChrome = hasTabs && !newTabActive;
   const activeTab = useTabs((s) => s.tabs.find((tab) => tab.id === s.activeId) ?? null);
   const sidebarWidth = useLayout((s) => s.sidebar);
   const detailWidth = useLayout((s) => s.detail);
@@ -159,7 +161,7 @@ export function AppShell() {
       {/* The diff has its own header under the toolbar: no scroll-edge hairline over it */}
       <Toolbar scrolled={scrolled && !diffOpen} />
       <div className={styles.body}>
-        {hasTabs && (
+        {repoChrome && (
           <>
             <aside
               data-testid="sidebar"
@@ -183,11 +185,11 @@ export function AppShell() {
         >
           {activeTab ? (
             <RepoMain key={activeTab.id} tab={activeTab} onScrolledChange={setScrolled} />
-          ) : hasTabs ? null : (
+          ) : newTabActive || !hasTabs ? (
             <WelcomeScreen />
-          )}
+          ) : null}
         </main>
-        {hasTabs && (
+        {repoChrome && (
           <>
             <Resizer region="detail" axis="x" direction={-1} label={t("layout.resizeDetail")} />
             <aside

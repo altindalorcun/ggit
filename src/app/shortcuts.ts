@@ -9,6 +9,8 @@ import { isMac } from "../design/platform";
 export const SHORTCUTS = {
   commandPalette: "Mod+K",
   toggleCommandLog: "Mod+J",
+  openRepository: "Mod+O",
+  newTab: "Mod+T",
   /** New branch from HEAD. */
   newBranch: "Mod+Shift+N",
   stash: "Mod+Shift+S",

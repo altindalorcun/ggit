@@ -1,7 +1,19 @@
 .strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.stack {
   display: grid;
   min-width: 0;
   overflow: hidden;
+}
+
+/* "+" trails the last tab, as in Safari's tab bar */
+.add {
+  flex: none;
 }
 
 /* Tablist and close layer share one grid cell and identical tracks, so each close button
@@ -18,6 +30,8 @@
 }
 
 .closeLayer {
+  /* Positioned, so it paints (and hit-tests) above the tabs, which are positioned too */
+  position: relative;
   pointer-events: none;
 }
 

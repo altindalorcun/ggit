@@ -30,10 +30,12 @@ describe("SHORTCUTS", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("holds the Phase 3 bindings", () => {
+  it("holds the app and Phase 3 bindings", () => {
     expect(SHORTCUTS).toEqual({
       commandPalette: "Mod+K",
       toggleCommandLog: "Mod+J",
+      openRepository: "Mod+O",
+      newTab: "Mod+T",
       newBranch: "Mod+Shift+N",
       stash: "Mod+Shift+S",
       popStash: "Mod+Shift+P",

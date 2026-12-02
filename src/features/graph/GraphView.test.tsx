@@ -208,6 +208,35 @@ describe("GraphView", () => {
     expect(within(first).getByText("main")).toBeInTheDocument();
   });
 
+  it("names each commit row as one unit: subject, author, date, short id and ref names", async () => {
+    mockRepo(20);
+    vi.mocked(getRefs).mockResolvedValue({
+      head: { kind: "branch", name: "main", target: row(0).commit.id },
+      local: [
+        { name: "main", target: row(0).commit.id, upstream: null, isHead: true },
+        { name: "evil\u202Ename", target: row(0).commit.id, upstream: null, isHead: false },
+      ],
+      remotes: [],
+      tags: [{ name: "v1.0", target: row(0).commit.id, annotated: false }],
+      stashes: [],
+      operation: "none",
+      conflictedCount: 0,
+    });
+    renderView(<GraphView tab={tab("/r/a")} />);
+    await screen.findByText("Commit 0");
+    const date = formatDate(row(0).commit.authorTime, "en-US");
+    await waitFor(() =>
+      expect(rowAt(0)).toHaveAccessibleName(
+        `Commit 0, Ada Lovelace, ${date}, c000000, main, evil\\u202ename, v1.0`,
+      ),
+    );
+    expect(rowAt(0)?.getAttribute("aria-label")).not.toContain("\u202E");
+    expect(rowAt(1)).toHaveAccessibleName(
+      `Commit 1, Ada Lovelace, ${formatDate(row(1).commit.authorTime, "en-US")}, c100000`,
+    );
+    expect(screen.getByRole("row", { name: /^Commit 3, .*c300000$/ })).toBe(rowAt(3));
+  });
+
   it("takes HEAD from the refs snapshot, not the tab", async () => {
     mockRepo(20);
     vi.mocked(getRefs).mockResolvedValue({

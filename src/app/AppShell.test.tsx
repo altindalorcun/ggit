@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { isMac } from "../design/platform";
@@ -9,12 +9,12 @@ import { resetGitReadiness } from "../features/git/useGitReady";
 import { useSelection, WIP } from "../features/graph/selection";
 import { usePalette } from "../features/palette/store";
 import { appInfo } from "../ipc/commands";
-import { getStatus } from "../ipc/repo";
+import { getStatus, openRepository, pickDirectory } from "../ipc/repo";
 import { summaryFor } from "../test/summary";
 import { initI18n } from "../i18n";
 import { AppShell } from "./AppShell";
 import { createQueryClient } from "./queryClient";
-import { useTabs } from "./store/tabs";
+import { NEW_TAB_ID, useTabs } from "./store/tabs";
 
 vi.mock("../design/platform", () => ({ isMac: vi.fn(() => false) }));
 vi.mock("../ipc/commands", () => ({
@@ -27,6 +27,9 @@ vi.mock("../ipc/commands", () => ({
   reprobeGit: vi.fn(),
 }));
 vi.mock("../ipc/repo", () => ({
+  openRepository: vi.fn(),
+  closeRepository: vi.fn(async () => {}),
+  pickDirectory: vi.fn(),
   getGraphPage: vi.fn(async () => ({ total: 0, maxLanes: 0, rows: [] })),
   getRefs: vi.fn(async () => ({
     head: { kind: "unborn", name: "main" },
@@ -92,7 +95,7 @@ describe("AppShell", () => {
   });
 
   beforeEach(() => {
-    useTabs.setState({ tabs: [], activeId: null, restoring: false });
+    useTabs.setState({ tabs: [], activeId: null, restoring: false, newTab: null });
     useCommandLog.setState({ entries: [], open: false });
     useDiffView.setState({ open: null });
     useSelection.setState({ selectedByTab: {} });
@@ -196,9 +199,93 @@ describe("AppShell", () => {
       within(palette)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["Show or Hide Command Log⌘J"]);
-    await user.keyboard("{Enter}");
+    ).toEqual(["Open Repository…⌘O", "Show or Hide Command Log⌘J"]);
+    await user.keyboard("{ArrowDown}{Enter}");
     expect(useCommandLog.getState().open).toBe(true);
+  });
+
+  describe("New Tab", () => {
+    beforeEach(() => {
+      vi.mocked(openRepository).mockReset();
+      vi.mocked(pickDirectory).mockReset();
+    });
+
+    it("+ shows the Welcome Screen in a New Tab; opening a repository there turns it into that tab", async () => {
+      const user = userEvent.setup();
+      const first = useTabs.getState().openTab(summaryFor("/work/one"));
+      renderShell();
+      await user.click(screen.getByRole("button", { name: "New Tab" }));
+
+      expect(screen.getByRole("heading", { name: "Welcome to ggit" })).toBeInTheDocument();
+      expect(screen.queryByTestId("graph-view")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("sidebar")).not.toBeInTheDocument();
+      expect(screen.getByTestId("main")).toHaveAttribute("role", "tabpanel");
+      expect(screen.getByTestId("main")).toHaveAccessibleName("New Tab");
+      expect(screen.getByRole("button", { name: /Open Repository/ })).toHaveFocus();
+
+      vi.mocked(pickDirectory).mockResolvedValue("/work/two");
+      vi.mocked(openRepository).mockResolvedValue(summaryFor("/work/two"));
+      await user.click(screen.getByRole("button", { name: /Open Repository/ }));
+
+      await waitFor(() =>
+        expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["one", "two"]),
+      );
+      expect(screen.getByRole("tab", { name: "two" })).toHaveAttribute("aria-selected", "true");
+      expect(useTabs.getState().tabs.map((tab) => tab.id)).toEqual([first, "tab:/work/two"]);
+      expect(screen.getByTestId("graph-view")).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Welcome to ggit" })).not.toBeInTheDocument();
+    });
+
+    it("opening a repository that is already open focuses its tab and closes the New Tab", async () => {
+      const user = userEvent.setup();
+      const first = useTabs.getState().openTab(summaryFor("/work/one"));
+      useTabs.getState().openTab(summaryFor("/work/two"));
+      renderShell();
+      await user.click(screen.getByRole("button", { name: "New Tab" }));
+      vi.mocked(pickDirectory).mockResolvedValue("/work/one");
+      vi.mocked(openRepository).mockResolvedValue(summaryFor("/work/one"));
+      await user.click(screen.getByRole("button", { name: /Open Repository/ }));
+
+      await waitFor(() => expect(useTabs.getState().activeId).toBe(first));
+      expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["one", "two"]);
+      expect(useTabs.getState().newTab).toBeNull();
+    });
+
+    it("opens with Ctrl+T off macOS and Cmd+T on macOS", async () => {
+      const user = userEvent.setup();
+      useTabs.getState().openTab(summaryFor("/work/one"));
+      renderShell();
+      await user.keyboard("{Control>}t{/Control}");
+      expect(useTabs.getState().activeId).toBe(NEW_TAB_ID);
+      act(() => useTabs.getState().closeNewTab());
+
+      vi.mocked(isMac).mockReturnValue(true);
+      await user.keyboard("{Meta>}t{/Meta}");
+      expect(useTabs.getState().activeId).toBe(NEW_TAB_ID);
+      expect(screen.getByRole("heading", { name: "Welcome to ggit" })).toBeInTheDocument();
+    });
+
+    it("Mod+O opens a repository with the folder picker from a Repository Tab", async () => {
+      vi.mocked(isMac).mockReturnValue(true);
+      const user = userEvent.setup();
+      useTabs.getState().openTab(summaryFor("/work/one"));
+      renderShell();
+      vi.mocked(pickDirectory).mockResolvedValue("/work/two");
+      vi.mocked(openRepository).mockResolvedValue(summaryFor("/work/two"));
+      await user.keyboard("{Meta>}o{/Meta}");
+      await waitFor(() => expect(useTabs.getState().activeId).toBe("tab:/work/two"));
+      expect(pickDirectory).toHaveBeenCalledTimes(1);
+      expect(useTabs.getState().tabs.map((tab) => tab.path)).toEqual(["/work/one", "/work/two"]);
+    });
+
+    it("Mod+O works on the Welcome Screen too", async () => {
+      const user = userEvent.setup();
+      renderShell();
+      vi.mocked(pickDirectory).mockResolvedValue("/work/one");
+      vi.mocked(openRepository).mockResolvedValue(summaryFor("/work/one"));
+      await user.keyboard("{Control>}o{/Control}");
+      await waitFor(() => expect(useTabs.getState().activeId).toBe("tab:/work/one"));
+    });
   });
 
   it("insets the toolbar for the traffic lights on macOS only", () => {

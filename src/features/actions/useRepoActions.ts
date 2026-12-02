@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { SHORTCUTS } from "../../app/shortcuts";
+import { useTabs } from "../../app/store/tabs";
 import type { RepoTab } from "../../app/store/tabs";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
@@ -19,7 +20,9 @@ import { useCommandLog } from "../command-log/store";
 import { useGitReady } from "../git/useGitReady";
 import { usePalette } from "../palette/store";
 import { invalidateRepo } from "../repo/invalidateRepo";
+import { useOpenRepository } from "../repo/useOpenRepository";
 import { useRefs } from "../repo/useRefs";
+import { showNewTab } from "../welcome/newTab";
 import { describeCommand, escapeHidden } from "./commandText";
 import type { WriteCommandKind } from "./commandText";
 import { useActionDialogs } from "./dialogs";
@@ -164,6 +167,7 @@ type ActionContext = ReturnType<typeof useActionContext>;
  */
 export function useRepoActions(tab: RepoTab): RepoAction[] {
   const { refs, repoId, build, write, dialog, toastError } = useActionContext(tab);
+  const windowActions = useWindowActions(true);
   const toggleCommandLog = useCommandLog((s) => s.toggle);
   const showPalette = usePalette((s) => s.show);
   // Unknown (still loading, or unreadable) is not "clean": git has the last word then.
@@ -205,6 +209,7 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
       },
       blocked: repoId === null ? reason("opening") : undefined,
     }),
+    ...windowActions,
   ];
   if (refs?.operation === "merging") {
     actions.splice(
@@ -216,16 +221,10 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
   return actions;
 }
 
-/**
- * The Actions that need no repository, in registry order: what the palette and the
- * shortcuts offer with no Repository Tab open (the Welcome Screen).
- */
-export function useAppActions(): RepoAction[] {
+/** An Action that needs no repository: never disabled, no git command. */
+function useAppAction(): (id: ActionId, perform: () => void) => RepoAction {
   const { t } = useTranslation();
-  const toggleCommandLog = useCommandLog((s) => s.toggle);
-  const showPalette = usePalette((s) => s.show);
-
-  const app = (id: ActionId, perform: () => void): RepoAction => {
+  return (id, perform) => {
     const { shortcut } = ACTION_SPECS[id];
     return {
       id,
@@ -238,8 +237,35 @@ export function useAppActions(): RepoAction[] {
       perform,
     };
   };
+}
 
-  return [app("commandPalette", () => showPalette()), app("toggleCommandLog", toggleCommandLog)];
+/**
+ * Open Repository… and New Tab: offered in every state. New Tab only once a Repository
+ * Tab is open (with none, the Welcome Screen is already showing).
+ */
+function useWindowActions(inRepoTab: boolean): RepoAction[] {
+  const app = useAppAction();
+  const openRepository = useOpenRepository();
+  const hasTabs = useTabs((s) => s.tabs.length > 0);
+  const actions = [app("openRepository", () => void openRepository())];
+  if (inRepoTab || hasTabs) actions.push(app("newTab", showNewTab));
+  return actions;
+}
+
+/**
+ * The Actions that need no repository: what the palette and the shortcuts offer with no
+ * Repository Tab active (the Welcome Screen, or the New Tab).
+ */
+export function useAppActions(): RepoAction[] {
+  const app = useAppAction();
+  const windowActions = useWindowActions(false);
+  const toggleCommandLog = useCommandLog((s) => s.toggle);
+  const showPalette = usePalette((s) => s.show);
+  return [
+    ...windowActions,
+    app("commandPalette", () => showPalette()),
+    app("toggleCommandLog", toggleCommandLog),
+  ];
 }
 
 /**

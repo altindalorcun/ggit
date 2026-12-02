@@ -1,6 +1,6 @@
 import { renderHook } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { useTabs } from "../../app/store/tabs";
+import { NEW_TAB_ID, TABS_STORAGE_KEY, useTabs } from "../../app/store/tabs";
 import { summaryFor } from "../../test/summary";
 import { initI18n } from "../../i18n";
 import { useRecentRepos } from "./recent";
@@ -26,7 +26,7 @@ describe("useOpenRepository", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     localStorage.clear();
-    useTabs.setState({ tabs: [], activeId: null, restoring: false });
+    useTabs.setState({ tabs: [], activeId: null, restoring: false, newTab: null });
     useRecentRepos.setState({ items: [] });
   });
 
@@ -77,6 +77,47 @@ describe("useOpenRepository", () => {
       kind: "error",
     });
     expect(useTabs.getState().tabs).toEqual([]);
+  });
+
+  it("an open started in the New Tab replaces it, even if the user switches tabs meanwhile", async () => {
+    const a = useTabs.getState().openTab(summaryFor("/w/a"));
+    const b = useTabs.getState().openTab(summaryFor("/w/b"));
+    useTabs.getState().openNewTab();
+    useTabs.setState({ newTab: { index: 1, returnTo: b } });
+    let resolvePick!: (v: string | null) => void;
+    repo.pickDirectory.mockImplementation(
+      () => new Promise<string | null>((r) => (resolvePick = r)),
+    );
+    repo.openRepository.mockResolvedValue(summaryFor("/w/c"));
+    const { result } = renderHook(() => useOpenRepository());
+    const done = result.current();
+    useTabs.getState().activate(a);
+    resolvePick("/w/c");
+    await done;
+    expect(useTabs.getState().tabs.map((t) => t.path)).toEqual(["/w/a", "/w/c", "/w/b"]);
+    expect(useTabs.getState().newTab).toBeNull();
+    expect(useTabs.getState().activeId).toBe("tab:/w/c");
+  });
+
+  it("an open started in a Repository Tab leaves the New Tab alone", async () => {
+    const a = useTabs.getState().openTab(summaryFor("/w/a"));
+    useTabs.getState().openNewTab();
+    useTabs.getState().activate(a);
+    repo.openRepository.mockResolvedValue(summaryFor("/w/c"));
+    const { result } = renderHook(() => useOpenRepository());
+    await result.current("/w/c");
+    expect(useTabs.getState().tabs.map((t) => t.path)).toEqual(["/w/a", "/w/c"]);
+    expect(useTabs.getState().newTab).not.toBeNull();
+  });
+
+  it("a failed open from the New Tab keeps it", async () => {
+    useTabs.getState().openTab(summaryFor("/w/a"));
+    useTabs.getState().openNewTab();
+    repo.openRepository.mockRejectedValue({ kind: "io", message: "nope" });
+    const { result } = renderHook(() => useOpenRepository());
+    await result.current("/w/x");
+    expect(useTabs.getState().activeId).toBe(NEW_TAB_ID);
+    expect(useTabs.getState().newTab).not.toBeNull();
   });
 
   it("maps notARepository to a friendlier message", async () => {
@@ -146,6 +187,44 @@ describe("restoreTabs", () => {
     repo.openRepository.mockImplementation(async (p: string) => summaryFor(p));
     await restoreTabs();
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("never brings back a New Tab across a restore cycle", async () => {
+    useTabs.setState({ tabs: [], activeId: null, restoring: false, newTab: null });
+    const a = useTabs.getState().openTab(summaryFor("/r/a"));
+    useTabs.getState().openNewTab();
+    const saved = localStorage.getItem(TABS_STORAGE_KEY) ?? "";
+    expect(saved).not.toContain(NEW_TAB_ID);
+    // Relaunch: fresh in-memory state, then rehydrate what was saved and restore.
+    useTabs.setState({ tabs: [], activeId: null, restoring: false, newTab: null });
+    localStorage.setItem(TABS_STORAGE_KEY, saved);
+    await useTabs.persist.rehydrate();
+    repo.openRepository.mockImplementation(async (p: string) => summaryFor(p));
+    await restoreTabs();
+    const s = useTabs.getState();
+    expect(s.tabs.map((t) => t.id)).toEqual([a]);
+    expect(s.newTab).toBeNull();
+    expect(s.activeId).toBe(a);
+  });
+
+  it("keeps a New Tab the user opened during restore", async () => {
+    useTabs.setState({
+      tabs: [persistedTab("/r/a"), persistedTab("/r/gone")],
+      activeId: "tab:/r/a",
+      newTab: null,
+    });
+    const open = deferred<ReturnType<typeof summaryFor>>();
+    repo.openRepository.mockImplementation((p: string) =>
+      p === "/r/a" ? open.promise : Promise.reject(new Error("gone")),
+    );
+    const restoring = restoreTabs();
+    useTabs.getState().openNewTab();
+    open.resolve(summaryFor("/r/a"));
+    await restoring;
+    const s = useTabs.getState();
+    expect(s.activeId).toBe(NEW_TAB_ID);
+    expect(s.newTab).toEqual({ index: 1, returnTo: "tab:/r/a" });
+    expect(s.tabs.map((t) => t.id)).toEqual(["tab:/r/a"]);
   });
 
   function persistedTab(path: string) {

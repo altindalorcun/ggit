@@ -18,6 +18,7 @@ import {
   planMerge,
   planStashDrop,
   planStashPop,
+  pickDirectory,
   runPlan,
 } from "../../ipc/repo";
 import { ActionDialogHost } from "../actions/ActionDialogHost";
@@ -33,6 +34,8 @@ import { usePalette } from "./store";
 
 vi.mock("../../design/platform", () => ({ isMac: vi.fn(() => false) }));
 vi.mock("../../ipc/repo", () => ({
+  openRepository: vi.fn(),
+  pickDirectory: vi.fn(),
   getRefs: vi.fn(),
   getStatus: vi.fn(),
   planCheckout: vi.fn(),
@@ -126,7 +129,7 @@ describe("CommandPalette", () => {
   beforeEach(() => {
     resetGitReadiness();
     usePalette.setState({ step: null, target: null, trail: [], canGoBack: false });
-    useTabs.setState({ tabs: [TAB], activeId: TAB.id, restoring: false });
+    useTabs.setState({ tabs: [TAB], activeId: TAB.id, restoring: false, newTab: null });
     useActionDialogs.setState({ current: null });
     useGitActionStore.setState({ pending: null, busy: false });
     useCommandLog.setState({ entries: [], open: false });
@@ -583,13 +586,36 @@ describe("CommandPalette", () => {
   });
 
   it("offers only app Actions with no repository open", async () => {
-    useTabs.setState({ tabs: [], activeId: null, restoring: false });
+    useTabs.setState({ tabs: [], activeId: null, restoring: false, newTab: null });
     const user = userEvent.setup();
     renderPalette();
     await user.keyboard("{Control>}k{/Control}");
     await screen.findByRole("combobox");
-    expect(optionNames()).toEqual(["Show or Hide Command Log"]);
-    await user.keyboard("{Enter}");
+    expect(optionNames()).toEqual(["Open Repository…", "Show or Hide Command Log"]);
+    await user.keyboard("{ArrowDown}{Enter}");
     expect(useCommandLog.getState().open).toBe(true);
+  });
+
+  it("lists Open Repository… and New Tab with their shortcuts in a Repository Tab", async () => {
+    const user = userEvent.setup();
+    renderPalette();
+    await openPalette(user);
+    const open = options().find((o) => o.textContent?.includes("Open Repository…"));
+    expect(open?.querySelector("kbd")).toHaveTextContent("Ctrl+O");
+    const newTab = options().find((o) => o.textContent?.includes("New Tab"));
+    expect(newTab?.querySelector("kbd")).toHaveTextContent("Ctrl+T");
+
+    vi.mocked(pickDirectory).mockResolvedValue(null);
+    await user.click(open as HTMLElement);
+    await waitFor(() => expect(pickDirectory).toHaveBeenCalledTimes(1));
+  });
+
+  it("offers New Tab and Open Repository… in the New Tab", async () => {
+    useTabs.getState().openNewTab();
+    const user = userEvent.setup();
+    renderPalette();
+    await user.keyboard("{Control>}k{/Control}");
+    await screen.findByRole("combobox");
+    expect(optionNames()).toEqual(["Open Repository…", "New Tab", "Show or Hide Command Log"]);
   });
 });

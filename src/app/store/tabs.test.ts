@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { summaryFor } from "../../test/summary";
-import { TABS_STORAGE_KEY, useTabs } from "./tabs";
+import { NEW_TAB_ID, TABS_STORAGE_KEY, useTabs } from "./tabs";
 
 describe("useTabs", () => {
   beforeEach(() => {
-    useTabs.setState({ tabs: [], activeId: null, restoring: false });
+    useTabs.setState({ tabs: [], activeId: null, restoring: false, newTab: null });
   });
 
   it("opens a tab named after the last path segment and activates it", () => {
@@ -85,6 +85,88 @@ describe("useTabs", () => {
     expect(useTabs.getState().tabs[0].repoId).toBe("backend-id");
   });
 
+  describe("New Tab", () => {
+    const ids = () => useTabs.getState().tabs.map((t) => t.id);
+
+    it("opens one New Tab after the open tabs and activates it; again just activates it", () => {
+      const a = useTabs.getState().openTab(summaryFor("/r/a"));
+      useTabs.getState().openNewTab();
+      expect(useTabs.getState().activeId).toBe(NEW_TAB_ID);
+      expect(useTabs.getState().newTab).toEqual({ index: 1, returnTo: a });
+      useTabs.getState().activate(a);
+      useTabs.getState().openNewTab();
+      expect(useTabs.getState().activeId).toBe(NEW_TAB_ID);
+      expect(useTabs.getState().newTab).toEqual({ index: 1, returnTo: a });
+      expect(ids()).toEqual([a]);
+    });
+
+    it("does nothing with no Repository Tab open: the Welcome Screen is already shown", () => {
+      useTabs.getState().openNewTab();
+      expect(useTabs.getState().newTab).toBeNull();
+      expect(useTabs.getState().activeId).toBeNull();
+    });
+
+    it("closing it activates the tab that was active before", () => {
+      const a = useTabs.getState().openTab(summaryFor("/r/a"));
+      useTabs.getState().openTab(summaryFor("/r/b"));
+      useTabs.getState().activate(a);
+      useTabs.getState().openNewTab();
+      useTabs.getState().closeNewTab();
+      expect(useTabs.getState().newTab).toBeNull();
+      expect(useTabs.getState().activeId).toBe(a);
+    });
+
+    it("closing it falls back to its left neighbour when the previous tab is gone", () => {
+      const a = useTabs.getState().openTab(summaryFor("/r/a"));
+      const b = useTabs.getState().openTab(summaryFor("/r/b"));
+      useTabs.getState().openNewTab();
+      useTabs.getState().closeTab(b);
+      expect(useTabs.getState().newTab?.index).toBe(1);
+      useTabs.getState().closeNewTab();
+      expect(useTabs.getState().activeId).toBe(a);
+    });
+
+    it("is replaced, in place, by the repository opened from it", () => {
+      const a = useTabs.getState().openTab(summaryFor("/r/a"));
+      const b = useTabs.getState().openTab(summaryFor("/r/b"));
+      useTabs.getState().openNewTab();
+      // Moved between a and b.
+      useTabs.setState({ newTab: { index: 1, returnTo: b } });
+      const c = useTabs.getState().openTab(summaryFor("/r/c"), { replaceNewTab: true });
+      expect(ids()).toEqual([a, c, b]);
+      expect(useTabs.getState().activeId).toBe(c);
+      expect(useTabs.getState().newTab).toBeNull();
+    });
+
+    it("opening an already-open repository from it focuses that tab and drops the New Tab", () => {
+      const a = useTabs.getState().openTab(summaryFor("/r/a"));
+      const b = useTabs.getState().openTab(summaryFor("/r/b"));
+      useTabs.getState().openNewTab();
+      const again = useTabs.getState().openTab(summaryFor("/r/a"), { replaceNewTab: true });
+      expect(again).toBe(a);
+      expect(ids()).toEqual([a, b]);
+      expect(useTabs.getState().activeId).toBe(a);
+      expect(useTabs.getState().newTab).toBeNull();
+    });
+
+    it("an open not started from it leaves the New Tab in place", () => {
+      const a = useTabs.getState().openTab(summaryFor("/r/a"));
+      useTabs.getState().openNewTab();
+      const b = useTabs.getState().openTab(summaryFor("/r/b"));
+      expect(ids()).toEqual([a, b]);
+      expect(useTabs.getState().newTab).toEqual({ index: 1, returnTo: a });
+      expect(useTabs.getState().activeId).toBe(b);
+    });
+
+    it("goes away with the last Repository Tab", () => {
+      const a = useTabs.getState().openTab(summaryFor("/r/a"));
+      useTabs.getState().openNewTab();
+      useTabs.getState().closeTab(a);
+      expect(useTabs.getState().newTab).toBeNull();
+      expect(useTabs.getState().activeId).toBeNull();
+    });
+  });
+
   describe("persistence", () => {
     beforeEach(() => localStorage.clear());
 
@@ -95,6 +177,20 @@ describe("useTabs", () => {
       expect(saved.state.tabs.map((t: { path: string }) => t.path)).toEqual(["/r/a", "/r/b"]);
       expect(saved.state.activeId).toBe("tab:/r/b");
       expect(saved.state).not.toHaveProperty("restoring");
+    });
+
+    it("never persists the New Tab, and restores the tab that was active before it", async () => {
+      const a = useTabs.getState().openTab(summaryFor("/r/a"));
+      useTabs.getState().openTab(summaryFor("/r/b"));
+      useTabs.getState().activate(a);
+      useTabs.getState().openNewTab();
+      const saved = JSON.parse(localStorage.getItem(TABS_STORAGE_KEY) ?? "null");
+      expect(saved.state).not.toHaveProperty("newTab");
+      expect(saved.state.activeId).toBe(a);
+      await useTabs.persist.rehydrate();
+      expect(useTabs.getState().newTab).toBeNull();
+      expect(useTabs.getState().activeId).toBe(a);
+      expect(useTabs.getState().tabs.map((t) => t.path)).toEqual(["/r/a", "/r/b"]);
     });
 
     it("rehydrates valid tabs and drops malformed entries", async () => {

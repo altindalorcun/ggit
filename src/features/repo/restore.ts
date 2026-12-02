@@ -1,5 +1,5 @@
 import i18n from "i18next";
-import { tabIdFor, useTabs } from "../../app/store/tabs";
+import { NEW_TAB_ID, tabIdFor, useTabs } from "../../app/store/tabs";
 import type { RepoTab } from "../../app/store/tabs";
 import { toast } from "../../design/primitives";
 import type { RepoSummary } from "../../ipc/bindings/RepoSummary";
@@ -62,11 +62,22 @@ export async function restoreTabs(): Promise<void> {
         next.push(tab);
       }
     }
-    const activeId =
-      current.activeId === null ? null : (idMap.get(current.activeId) ?? current.activeId);
+    const mapId = (id: string | null) => (id === null ? null : (idMap.get(id) ?? id));
+    // A New Tab opened meanwhile stays (and stays active), unless no tab is left beside it.
+    const newTab =
+      current.newTab && next.length > 0
+        ? {
+            index: Math.min(current.newTab.index, next.length),
+            returnTo: mapId(current.newTab.returnTo),
+          }
+        : null;
+    const activeId = mapId(current.activeId);
+    const keepActive =
+      next.some((t) => t.id === activeId) || (activeId === NEW_TAB_ID && newTab !== null);
     useTabs.setState({
       tabs: next,
-      activeId: next.some((t) => t.id === activeId) ? activeId : (next[0]?.id ?? null),
+      activeId: keepActive ? activeId : (next[0]?.id ?? null),
+      newTab,
     });
 
     // Closed by the user while we were opening it: release the session we just created,

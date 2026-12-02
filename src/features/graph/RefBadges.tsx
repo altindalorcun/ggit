@@ -15,7 +15,7 @@ const MAX_INLINE = 3;
 const SHOWN_WITH_OVERFLOW = 2;
 
 /** Ref names as shown: hidden and bidi characters spelled out. */
-function badgeLabel(badge: Badge, t: TFunction): string {
+export function badgeLabel(badge: Badge, t: TFunction): string {
   switch (badge.kind) {
     case "head":
       return "HEAD";

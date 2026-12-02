@@ -304,12 +304,16 @@ describe("useRepoActions", () => {
       "commandPalette",
       "toggleCommandLog",
       "refresh",
+      "openRepository",
+      "newTab",
     ]);
     expect(byId(result.current, "newBranch").shortcut).toBe("Mod+Shift+N");
     expect(byId(result.current, "stash").shortcut).toBe("Mod+Shift+S");
     expect(byId(result.current, "popStash").shortcut).toBe("Mod+Shift+P");
     expect(byId(result.current, "commandPalette").shortcut).toBe("Mod+K");
     expect(byId(result.current, "toggleCommandLog").shortcut).toBe("Mod+J");
+    expect(byId(result.current, "openRepository").shortcut).toBe("Mod+O");
+    expect(byId(result.current, "newTab").shortcut).toBe("Mod+T");
   });
 
   it("opens the palette at each picker's step", async () => {
