@@ -6,11 +6,18 @@ import { createQueryClient } from "../../app/queryClient";
 import type { RepoTab } from "../../app/store/tabs";
 import { toast, Toaster } from "../../design/primitives";
 import { initI18n } from "../../i18n";
+import type { BranchDivergence } from "../../ipc/bindings/BranchDivergence";
 import type { LocalBranch } from "../../ipc/bindings/LocalBranch";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import { appInfo } from "../../ipc/commands";
-import { getRefs, planCheckout, planDeleteBranch, runPlan } from "../../ipc/repo";
+import {
+  getBranchDivergence,
+  getRefs,
+  planCheckout,
+  planDeleteBranch,
+  runPlan,
+} from "../../ipc/repo";
 import { useActionDialogs } from "../actions/dialogs";
 import { GitActionHost } from "../actions/GitActionHost";
 import { useGitActionStore } from "../actions/useGitAction";
@@ -22,6 +29,7 @@ import { useSidebar } from "./store";
 
 vi.mock("../../ipc/repo", () => ({
   findCommitRow: vi.fn(),
+  getBranchDivergence: vi.fn(),
   getRefs: vi.fn(),
   planCheckout: vi.fn(),
   planDeleteBranch: vi.fn(),
@@ -35,7 +43,7 @@ const FEAT = "b".repeat(40);
 const OTHER = "c".repeat(40);
 
 function branch(name: string, target: string, over: Partial<LocalBranch> = {}): LocalBranch {
-  return { name, target, upstream: null, isHead: false, ahead: null, behind: null, ...over };
+  return { name, target, upstream: null, isHead: false, ...over };
 }
 
 function refs(over: Partial<RefsSnapshot> = {}): RefsSnapshot {
@@ -90,6 +98,8 @@ describe("RefsSidebar actions", () => {
     });
     vi.mocked(getRefs).mockReset();
     vi.mocked(getRefs).mockResolvedValue(refs());
+    vi.mocked(getBranchDivergence).mockReset();
+    vi.mocked(getBranchDivergence).mockResolvedValue([]);
     for (const fn of [planCheckout, planDeleteBranch]) {
       vi.mocked(fn).mockReset();
       vi.mocked(fn).mockResolvedValue(plan);
@@ -311,20 +321,29 @@ describe("RefsSidebar actions", () => {
   });
 
   describe("ahead/behind badge", () => {
-    const withCounts = (ahead: number | null, behind: number | null) =>
-      refs({
-        local: [
-          branch("main", MAIN, { isHead: true, upstream: "origin/main", ahead, behind }),
-          branch("feat", FEAT, { upstream: "origin/fe‮at", ahead: 0, behind: 4 }),
-        ],
-      });
+    const tracked = refs({
+      local: [
+        branch("main", MAIN, { isHead: true, upstream: "origin/main" }),
+        branch("feat", FEAT, { upstream: "origin/fe‮at" }),
+      ],
+    });
+    const counts = (ahead: number | null, behind: number | null): BranchDivergence[] => [
+      { name: "feat", upstream: "origin/fe‮at", ahead: 0, behind: 4 },
+      { name: "main", upstream: "origin/main", ahead, behind },
+    ];
+
+    beforeEach(() => {
+      vi.mocked(getRefs).mockResolvedValue(tracked);
+    });
 
     it("names the counts and the upstream", async () => {
-      vi.mocked(getRefs).mockResolvedValue(withCounts(2, 1));
+      vi.mocked(getBranchDivergence).mockResolvedValue(counts(2, 1));
       renderSidebar();
       const main = await localRow(/^main/);
-      expect(main).toHaveAccessibleName(
-        "main, current branch, 2 commits ahead, 1 behind origin/main",
+      await waitFor(() =>
+        expect(main).toHaveAccessibleName(
+          "main, current branch, 2 commits ahead, 1 behind origin/main",
+        ),
       );
       expect(main).toHaveTextContent("↑2↓1");
       // Only the side that differs, and the upstream escaped.
@@ -334,14 +353,40 @@ describe("RefsSidebar actions", () => {
       expect(feat).not.toHaveTextContent("↑");
     });
 
+    it("renders the rows before the counts arrive, then adds the badges", async () => {
+      let resolve: (d: BranchDivergence[]) => void = () => {};
+      vi.mocked(getBranchDivergence).mockReturnValue(
+        new Promise((r) => {
+          resolve = r;
+        }),
+      );
+      renderSidebar();
+      const main = await localRow(/^main/);
+      expect(main).toHaveAccessibleName("main, current branch");
+      expect(main).not.toHaveTextContent("↑");
+      expect(getBranchDivergence).toHaveBeenCalledWith("/r/a");
+      await act(async () => resolve(counts(2, 1)));
+      await waitFor(() => expect(main).toHaveTextContent("↑2↓1"));
+    });
+
+    it("ignores counts for an upstream the row no longer tracks", async () => {
+      vi.mocked(getBranchDivergence).mockResolvedValue([
+        { name: "main", upstream: "origin/old", ahead: 3, behind: 0 },
+      ]);
+      renderSidebar();
+      const main = await localRow(/^main/);
+      await act(async () => {});
+      expect(main).toHaveAccessibleName("main, current branch");
+    });
+
     it("stays with a focused row, and with its More menu open", async () => {
       const user = userEvent.setup();
-      vi.mocked(getRefs).mockResolvedValue(withCounts(2, 1));
+      vi.mocked(getBranchDivergence).mockResolvedValue(counts(2, 1));
       renderSidebar();
       const main = await localRow(/^main/);
       const label = "main, current branch, 2 commits ahead, 1 behind origin/main";
+      await waitFor(() => expect(main).toHaveAccessibleName(label));
       main.focus();
-      expect(main).toHaveAccessibleName(label);
       expect(main).toHaveTextContent("↑2↓1");
 
       await user.click(screen.getByRole("button", { name: "More actions for main" }));
@@ -351,12 +396,17 @@ describe("RefsSidebar actions", () => {
     });
 
     it("hides when in sync or not known", async () => {
-      vi.mocked(getRefs).mockResolvedValue(withCounts(0, 0));
+      vi.mocked(getBranchDivergence).mockResolvedValue(counts(0, 0));
       renderSidebar();
-      expect(await localRow(/^main/)).toHaveAccessibleName("main, current branch");
+      const main = await localRow(/^main/);
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: /^feat/ })).toHaveTextContent("↓4"),
+      );
+      expect(main).toHaveAccessibleName("main, current branch");
 
-      vi.mocked(getRefs).mockResolvedValue(withCounts(null, null));
+      vi.mocked(getBranchDivergence).mockResolvedValue(counts(null, null));
       renderSidebar();
+      await waitFor(() => expect(screen.getAllByRole("button", { name: /^feat/ })).toHaveLength(2));
       const mains = await screen.findAllByRole("button", { name: /^main/ });
       const last = mains[mains.length - 1];
       expect(last).toHaveAccessibleName("main, current branch");

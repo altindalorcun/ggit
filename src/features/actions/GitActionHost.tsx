@@ -41,7 +41,12 @@ export function describeConsequence(risky: RiskyConsequence, t: TFunction): stri
         message: escapeHidden(risky.message),
       });
     case "abortMerge":
-      return t("gitAction.abortMerge", { count: risky.conflicted });
+      return risky.conflicted > 0
+        ? t("gitAction.abortMergeConflicted", {
+            count: risky.changed,
+            conflicted: risky.conflicted,
+          })
+        : t("gitAction.abortMerge", { count: risky.changed });
     case "discardChanges":
       break;
   }

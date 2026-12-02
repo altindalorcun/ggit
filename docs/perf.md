@@ -101,3 +101,40 @@ target/release/examples/bench_status "$SCRATCH/bench-worktree"
 Result counts: 250 staged, 250 unstaged, 250 untracked, 0 conflicted (identical to `git status --porcelain=v2`,
 which takes about 109 ms wall on the same tree). Well under budget, so no optimization was needed; stat-cache
 "racy git" hashing is left enabled.
+
+## Refs read (Phase 3 final review)
+
+`get_refs` runs on every refs change (writes, watcher echoes, index changes during a merge), so it must not walk
+history. Ahead/behind used to be computed inside it: gix walks the whole hidden side before yielding, so the
+10,000 cap bounded the count but not the work. It is now a separate read, `get_branch_divergence`, memoized per
+session by `(tip, upstream)` and fetched by the UI in the background (the sidebar never waits for it).
+
+Repo: the 100k bench repo with diverged upstreams: every `bN` tracks `origin/bN` = `main`'s tip (about 95k commits
+behind, 5 to 31 ahead), and `main` sits at the root commit tracking the old tip (99,596 behind):
+
+```sh
+scripts/make-bench-repo.sh "$SCRATCH/bench-repo" && cd "$SCRATCH/bench-repo"
+git config remote.origin.url /nonexistent
+git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+tip=$(git rev-parse main); root=$(git rev-list --max-parents=0 main)
+git update-ref refs/remotes/origin/main "$tip"; git update-ref refs/heads/main "$root"
+for b in $(seq -f "b%g" 1 19); do
+  git update-ref "refs/remotes/origin/$b" "$tip"
+  git config "branch.$b.remote" origin; git config "branch.$b.merge" "refs/heads/$b"
+done
+git config branch.main.remote origin; git config branch.main.merge refs/heads/main
+```
+
+Measured with a throwaway release-build example (not committed) calling `Repo::refs` and
+`Repo::branch_divergence`, 3 runs each, same machine as above:
+
+| Metric | Median (ms) | Runs |
+| --- | --- | --- |
+| refs read, before (ahead/behind inside `refs()`) | 5,662.7 | 5,761.5, 5,661.0, 5,662.7 |
+| **refs read, after** | **3.1** | 5.5, 3.1, 2.6 |
+| `branch_divergence`, cold cache | 5,657.2 | 5,703.8, 5,643.0, 5,657.2 |
+| `branch_divergence`, warm cache (same tips) | 1.1 | 1.1, 1.1, 1.1 |
+
+The cold divergence read costs what the old refs read did, but once per `(tip, upstream)` pair per session, off the
+refs path and in `spawn_blocking`; the badges appear when it resolves. The stash and merge-abort plan checks under
+the write lock no longer read refs at all.

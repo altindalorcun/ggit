@@ -262,8 +262,11 @@
     "leaveCommits_other": "{{count}} commits on the detached HEAD ({{head}}) are not on any branch and will be left behind.",
     "dropStash_one": "The stash “{{message}}” with {{count}} changed file will be deleted.",
     "dropStash_other": "The stash “{{message}}” with {{count}} changed files will be deleted.",
-    "abortMerge_one": "The merge will be stopped and {{count}} conflicted file reset to its pre-merge state.",
-    "abortMerge_other": "The merge will be stopped and {{count}} conflicted files reset to their pre-merge state.",
+    "abortMerge_zero": "The merge will be stopped. No files have changes to reset.",
+    "abortMerge_one": "Your changes in {{count}} file will be reset to the state before the merge.",
+    "abortMerge_other": "Your changes in {{count}} files will be reset to the state before the merge.",
+    "abortMergeConflicted_one": "Your changes in {{count}} file ({{conflicted}} still conflicted) will be reset to the state before the merge.",
+    "abortMergeConflicted_other": "Your changes in {{count}} files ({{conflicted}} still conflicted) will be reset to the state before the merge.",
     "details": "Details",
     "errors": {
       "notARepository": "This folder is no longer a Git repository.",
@@ -309,7 +312,8 @@
       "invalidSequence": "The name contains a sequence Git doesn't allow, such as \"..\", \"@{\" or a segment starting with a dot.",
       "invalidCharacter": "The name contains a space, control character or one of ~ ^ : ? * [ \\.",
       "trailingSlashOrDot": "The name can't end with a slash or a dot.",
-      "lockSuffix": "The name can't end with \".lock\"."
+      "lockSuffix": "The name can't end with \".lock\".",
+      "pathClash": "“{{clash}}” already exists, so “{{name}}” can't be used: one name can't be a folder of another."
     }
   },
   "git": {

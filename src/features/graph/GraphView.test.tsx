@@ -76,8 +76,6 @@ function mockRepo(total: number) {
               target: row(0).commit.id,
               upstream: null,
               isHead: true,
-              ahead: null,
-              behind: null,
             },
           ]
         : [],
@@ -647,8 +645,6 @@ describe("GraphView", () => {
             target: row(headRow).commit.id,
             upstream: null,
             isHead: true,
-            ahead: null,
-            behind: null,
           },
         ],
         remotes: [],

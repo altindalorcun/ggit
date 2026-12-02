@@ -2,7 +2,9 @@
 
 use super::branch::{ensure_idle, ref_exists, resolve_commit};
 use super::{invocation, OpKind, OpPlan, RiskyConsequence};
-use crate::repo::{conflicted_count, operation, Repo, RepoError, RepoOperation};
+use crate::repo::{operation, Repo, RepoError, RepoOperation};
+use crate::status::status_without_upstream;
+use std::collections::HashSet;
 
 /// `git -c i18n.commitEncoding=UTF-8 merge --no-edit <source>`. `source` is an
 /// existing full ref name under `refs/heads/` or `refs/remotes/`. Git names the merge
@@ -31,16 +33,25 @@ pub fn plan_merge(repo: &Repo, source: &str) -> Result<OpPlan, RepoError> {
     Ok(OpPlan::single(OpKind::Merge, inv))
 }
 
-/// `git merge --abort`, risky: the conflicted files go back to their pre-merge state.
+/// `git merge --abort`, risky: every tracked file that differs from HEAD (staged,
+/// unstaged or conflicted, resolved ones included) goes back to its pre-merge state.
 /// `notMerging` when no merge is in progress.
 pub fn plan_merge_abort(repo: &Repo) -> Result<OpPlan, RepoError> {
     let git = repo.gix();
     if operation(&git) != RepoOperation::Merging {
         return Err(RepoError::NotMerging);
     }
+    let st = status_without_upstream(repo)?;
+    let changed: HashSet<&str> = [&st.staged, &st.unstaged, &st.conflicted]
+        .into_iter()
+        .flatten()
+        .map(|e| e.path.as_str())
+        .collect();
     let mut plan = OpPlan::single(OpKind::Merge, invocation(&["merge", "--abort"], None));
     plan.risky = Some(RiskyConsequence::AbortMerge {
-        conflicted: conflicted_count(&git)?,
+        changed: u32::try_from(changed.len()).map_err(|e| RepoError::Git(e.to_string()))?,
+        conflicted: u32::try_from(st.conflicted.len())
+            .map_err(|e| RepoError::Git(e.to_string()))?,
     });
     Ok(plan)
 }

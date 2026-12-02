@@ -1,6 +1,6 @@
 //! Tag creation and deletion.
 
-use super::branch::{ensure_idle, ref_exists, resolve_commit};
+use super::branch::{ensure_idle, ensure_new, ref_exists, resolve_commit};
 use super::{invocation, OpKind, OpPlan};
 use crate::refs::{check_ref_name, RefKind};
 use crate::repo::{Repo, RepoError};
@@ -17,9 +17,7 @@ pub fn plan_create_tag(
     let git = repo.gix();
     ensure_idle(&git)?;
     check_ref_name(RefKind::Tag, name)?;
-    if ref_exists(&git, &format!("refs/tags/{name}"))? {
-        return Err(RepoError::RefExists(name.to_string()));
-    }
+    ensure_new(repo, RefKind::Tag, name)?;
     let oid = resolve_commit(&git, target)?.to_string();
     match message.filter(|m| !m.trim().is_empty()) {
         None => Ok(OpPlan::single(

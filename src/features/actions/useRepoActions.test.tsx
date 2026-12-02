@@ -50,14 +50,12 @@ function refs(over: Partial<RefsSnapshot> = {}): RefsSnapshot {
   return {
     head: { kind: "branch", name: "main", target: MAIN },
     local: [
-      { name: "main", target: MAIN, upstream: null, isHead: true, ahead: null, behind: null },
+      { name: "main", target: MAIN, upstream: null, isHead: true },
       {
         name: "feat",
         target: "b".repeat(40),
         upstream: null,
         isHead: false,
-        ahead: null,
-        behind: null,
       },
     ],
     remotes: [],
@@ -190,7 +188,7 @@ describe("useTargetActions", () => {
     vi.mocked(getRefs).mockResolvedValue(
       refs({
         head: { kind: "branch", name, target: MAIN },
-        local: [{ name, target: MAIN, upstream: null, isHead: true, ahead: null, behind: null }],
+        local: [{ name, target: MAIN, upstream: null, isHead: true }],
       }),
     );
     const { result } = await targetActions({ kind: "local", name });

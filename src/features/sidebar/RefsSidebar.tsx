@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import type { RepoTab } from "../../app/store/tabs";
 import { spring, useReducedMotionSafe } from "../../design/motion";
 import { Button, ContextMenu, DropdownMenu, TextField } from "../../design/primitives";
+import type { BranchDivergence } from "../../ipc/bindings/BranchDivergence";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import { toIpcError } from "../../ipc/errors";
 import { TargetActionItems } from "../actions/ActionMenu";
@@ -16,7 +17,7 @@ import { escapeHidden } from "../actions/commandText";
 import type { RefTarget } from "../actions/registry";
 import { useTargetActionsResolver } from "../actions/useRepoActions";
 import { useSelectedCommit, useSelection } from "../graph/selection";
-import { useRefs } from "../repo/useRefs";
+import { useDivergence, useRefs } from "../repo/useRefs";
 import { parseStashMessage } from "./stash";
 import { useSidebar } from "./store";
 import styles from "./RefsSidebar.module.css";
@@ -42,8 +43,8 @@ interface RefItem {
   /** What its menus act on. */
   ref: RefTarget;
   isHead?: boolean;
-  /** A local branch's upstream and how far it is ahead/behind it (`null`: not known). */
-  tracking?: { upstream: string; ahead: number | null; behind: number | null };
+  /** A local branch's upstream. */
+  upstream?: string;
 }
 
 interface RemoteItems {
@@ -71,10 +72,7 @@ function buildSections(refs: RefsSnapshot, filter: string): Sections {
       target: b.target,
       ref: { kind: "local", name: b.name },
       isHead: b.isHead,
-      tracking:
-        b.upstream === null
-          ? undefined
-          : { upstream: b.upstream, ahead: b.ahead, behind: b.behind },
+      upstream: b.upstream ?? undefined,
     }));
 
   const remotes = refs.remotes
@@ -186,7 +184,7 @@ const countText = (n: number) => (n >= COUNT_CAP ? `${COUNT_CAP}+` : String(n));
  * only when it isn't 0; nothing shows when both are 0 or not known. Read out as
  * "2 commits ahead, 1 behind origin/main".
  */
-function AheadBehind({ tracking }: { tracking: NonNullable<RefItem["tracking"]> }) {
+function AheadBehind({ tracking }: { tracking: BranchDivergence & { upstream: string } }) {
   const { t } = useTranslation();
   const ahead = tracking.ahead ?? 0;
   const behind = tracking.behind ?? 0;
@@ -214,6 +212,8 @@ interface RefRowProps {
   item: RefItem;
   icon: LucideIcon;
   current: boolean;
+  /** Its ahead/behind counts, once known. */
+  divergence?: BranchDivergence;
   onSelect(item: RefItem): void;
   /** A local branch's double-click or Enter. */
   onCheckout(item: RefItem): void;
@@ -223,9 +223,14 @@ interface RefRowProps {
  * One ref: click selects its commit; a local branch checks out on double-click or Enter.
  * Its Actions are in the context menu and the More menu that appears on hover or focus.
  */
-function RefRow({ tab, item, icon: Icon, current, onSelect, onCheckout }: RefRowProps) {
+function RefRow({ tab, item, icon: Icon, current, divergence, onSelect, onCheckout }: RefRowProps) {
   const { t } = useTranslation();
   const local = item.ref.kind === "local";
+  // Counts for another upstream (refs and divergence read at different moments) don't count.
+  const tracking =
+    item.upstream !== undefined && divergence?.upstream === item.upstream
+      ? { ...divergence, upstream: item.upstream }
+      : undefined;
   const items = <TargetActionItems tab={tab} target={item.ref} />;
   return (
     <li className={styles.item} data-menu-row="">
@@ -255,7 +260,7 @@ function RefRow({ tab, item, icon: Icon, current, onSelect, onCheckout }: RefRow
               <span className={styles.srOnly}>, {t("sidebar.currentBranch")}</span>
             </>
           )}
-          {item.tracking && <AheadBehind tracking={item.tracking} />}
+          {tracking && <AheadBehind tracking={tracking} />}
           {item.secondary && (
             <span className={styles.secondary}>{escapeHidden(item.secondary)}</span>
           )}
@@ -337,6 +342,7 @@ export interface RefsSidebarProps {
 export function RefsSidebar({ tab }: RefsSidebarProps) {
   const { t } = useTranslation();
   const refs = useRefs(tab.repoId);
+  const divergence = useDivergence(tab.repoId).data;
   const filter = useSidebar((s) => s.filterByTab[tab.id] ?? "");
   const setFilter = useSidebar((s) => s.setFilter);
   const select = useSelection((s) => s.select);
@@ -388,6 +394,7 @@ export function RefsSidebar({ tab }: RefsSidebarProps) {
           item={item}
           icon={icon}
           current={item.key === activeKey && item.target === selectedId}
+          divergence={item.ref.kind === "local" ? divergence?.get(item.ref.name) : undefined}
           onSelect={onSelect}
           onCheckout={onCheckout}
         />

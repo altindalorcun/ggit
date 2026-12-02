@@ -1,7 +1,6 @@
 //! Snapshot of a repository's references, read with gitoxide.
 
 use super::{head_state, HeadState, RepoError};
-use crate::refs::count_exclusive;
 use gix::bstr::ByteSlice;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -46,18 +45,7 @@ pub struct LocalBranch {
     /// Short name of the upstream remote-tracking branch, e.g. `origin/main`.
     pub upstream: Option<String>,
     pub is_head: bool,
-    /// Commits on this branch not on its upstream, capped at 10,000 (a capped value
-    /// means "at least 10,000"). `None` when there is no upstream, the upstream ref is
-    /// missing, or the repository has more than 200 local branches with upstreams and
-    /// this is not HEAD's branch (counting every branch on every refs read would be too
-    /// slow).
-    pub ahead: Option<u32>,
-    /// Commits on the upstream not on this branch; same cap and `None` rules as `ahead`.
-    pub behind: Option<u32>,
 }
-
-/// Above this many local branches with upstreams, ahead/behind is computed only for HEAD's branch.
-const AHEAD_BEHIND_BRANCH_LIMIT: usize = 200;
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "camelCase")]
@@ -109,49 +97,15 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
         .map(|n| n.as_bstr().to_string());
     let platform = repo.references().map_err(git_err)?;
 
-    let mut local = Vec::new();
-    let mut upstream_ids = Vec::new();
-    for r in platform.local_branches().map_err(git_err)? {
-        let Ok(mut r) = r else { continue };
-        let full = r.name().as_bstr().to_string();
-        let name = r.name().shorten().to_string();
-        let Ok(target) = r.peel_to_id() else { continue };
-        let tracking = repo
-            .branch_remote_tracking_ref_name(r.name(), gix::remote::Direction::Fetch)
-            .and_then(Result::ok);
-        let upstream = tracking.as_ref().map(|n| n.shorten().to_string());
-        let upstream_id = tracking
-            .and_then(|n| repo.try_find_reference(n.as_ref()).ok().flatten())
-            .and_then(|mut u| u.peel_to_id().ok())
-            .map(gix::Id::detach);
-        upstream_ids.push((target.detach(), upstream_id));
-        local.push(LocalBranch {
-            name,
-            target: target.to_string(),
-            upstream,
-            is_head: head_name.as_deref() == Some(full.as_str()),
-            ahead: None,
-            behind: None,
-        });
-    }
-    let limited =
-        upstream_ids.iter().filter(|(_, u)| u.is_some()).count() > AHEAD_BEHIND_BRANCH_LIMIT;
-    for (branch, (target, upstream_id)) in local.iter_mut().zip(upstream_ids) {
-        let Some(upstream_id) = upstream_id else {
-            continue;
-        };
-        if limited && !branch.is_head {
-            continue;
-        }
-        // Decoration only: a walk error (e.g. a missing upstream object) leaves both `None`.
-        if let (Ok(ahead), Ok(behind)) = (
-            count_exclusive(repo, target, [upstream_id]),
-            count_exclusive(repo, upstream_id, [target]),
-        ) {
-            branch.ahead = Some(ahead);
-            branch.behind = Some(behind);
-        }
-    }
+    let mut local: Vec<LocalBranch> = local_branches(repo, &platform)?
+        .into_iter()
+        .map(|b| LocalBranch {
+            is_head: head_name.as_deref() == Some(b.full_name.as_str()),
+            name: b.name,
+            target: b.target.to_string(),
+            upstream: b.upstream,
+        })
+        .collect();
     local.sort_by(|a, b| a.name.cmp(&b.name));
 
     let remote_names = remote_names_longest_first(repo);
@@ -212,6 +166,48 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
         operation: operation(repo),
         conflicted_count: conflicted_count(repo)?,
     })
+}
+
+/// A readable local branch and its configured upstream.
+pub(super) struct BranchTip {
+    pub full_name: String,
+    pub name: String,
+    pub target: gix::ObjectId,
+    /// Short name of the upstream, e.g. `origin/main`.
+    pub upstream: Option<String>,
+    /// What the upstream ref peels to; `None` when it is missing or unreadable.
+    pub upstream_id: Option<gix::ObjectId>,
+}
+
+/// Local branches that peel, with their upstreams; reads refs only, never history.
+pub(super) fn local_branches(
+    repo: &gix::Repository,
+    platform: &gix::reference::iter::Platform<'_>,
+) -> Result<Vec<BranchTip>, RepoError> {
+    let mut out = Vec::new();
+    for r in platform.local_branches().map_err(git_err)? {
+        let Ok(mut r) = r else { continue };
+        let full_name = r.name().as_bstr().to_string();
+        let name = r.name().shorten().to_string();
+        let Ok(target) = r.peel_to_id() else { continue };
+        let target = target.detach();
+        let tracking = repo
+            .branch_remote_tracking_ref_name(r.name(), gix::remote::Direction::Fetch)
+            .and_then(Result::ok);
+        let upstream = tracking.as_ref().map(|n| n.shorten().to_string());
+        let upstream_id = tracking
+            .and_then(|n| repo.try_find_reference(n.as_ref()).ok().flatten())
+            .and_then(|mut u| u.peel_to_id().ok())
+            .map(gix::Id::detach);
+        out.push(BranchTip {
+            full_name,
+            name,
+            target,
+            upstream,
+            upstream_id,
+        });
+    }
+    Ok(out)
 }
 
 /// Configured remote names, longest first, so `team/alpha` wins over `team`.

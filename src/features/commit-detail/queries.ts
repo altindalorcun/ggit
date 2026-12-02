@@ -3,7 +3,14 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { DiffSide } from "../../ipc/bindings/DiffSide";
 import { toIpcError } from "../../ipc/errors";
-import { getCommitDetail, getFileDiff, getWorktreeDiff } from "../../ipc/repo";
+import {
+  getCommitDetail,
+  getFileDiff,
+  getStashDetail,
+  getStashFileDiff,
+  getWorktreeDiff,
+} from "../../ipc/repo";
+import { useRefs } from "../repo/useRefs";
 
 const commitDetailKey = (repoId: string | null, commitId: string | null) =>
   ["commitDetail", repoId, commitId] as const;
@@ -24,6 +31,12 @@ export function fetchCommitDetail(client: QueryClient, repoId: string, commitId:
   });
 }
 
+/** `commitId` is one of the repository's stashes (as the cached refs know them). */
+function useIsStash(repoId: string | null, commitId: string | null): boolean {
+  const stashes = useRefs(repoId).data?.stashes;
+  return commitId !== null && (stashes?.some((s) => s.target === commitId) ?? false);
+}
+
 /** Selection changes are coalesced this long before a commit's detail is fetched. */
 export const SELECTION_DEBOUNCE_MS = 100;
 
@@ -42,7 +55,7 @@ function useSettled<T>(value: T, ms: number): T {
  * Commit detail, cached per commit (commits are immutable). With `debounce`, a commit
  * already in the cache shows at once, but fetching waits until the selection has held
  * still for `SELECTION_DEBOUNCE_MS`: arrowing through the graph fetches only where it
- * stops.
+ * stops. A stash's detail also lists the untracked files it saved (`get_stash_detail`).
  */
 export function useCommitDetail(
   repoId: string | null,
@@ -50,20 +63,32 @@ export function useCommitDetail(
   { debounce = false }: { debounce?: boolean } = {},
 ) {
   const settledId = useSettled(commitId, debounce ? SELECTION_DEBOUNCE_MS : 0);
+  const stash = useIsStash(repoId, commitId);
   return useQuery({
-    queryKey: commitDetailKey(repoId, commitId),
-    queryFn: () => loadCommitDetail(repoId, commitId),
+    queryKey: stash ? ["stashDetail", repoId, commitId] : commitDetailKey(repoId, commitId),
+    queryFn: stash
+      ? async () => {
+          try {
+            return await getStashDetail(repoId ?? "", commitId ?? "");
+          } catch (e) {
+            throw toIpcError(e);
+          }
+        }
+      : () => loadCommitDetail(repoId, commitId),
     enabled: repoId !== null && commitId !== null && commitId === settledId,
   });
 }
 
-/** One file's diff within a commit. */
+/** One file's diff within a commit (or a stash, its untracked files included). */
 export function useFileDiff(repoId: string | null, commitId: string, path: string) {
+  const stash = useIsStash(repoId, commitId);
   return useQuery({
-    queryKey: ["fileDiff", repoId, commitId, path],
+    queryKey: [stash ? "stashFileDiff" : "fileDiff", repoId, commitId, path],
     queryFn: async () => {
       try {
-        return await getFileDiff(repoId ?? "", commitId, path);
+        return stash
+          ? await getStashFileDiff(repoId ?? "", commitId, path)
+          : await getFileDiff(repoId ?? "", commitId, path);
       } catch (e) {
         throw toIpcError(e);
       }

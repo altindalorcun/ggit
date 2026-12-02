@@ -14,7 +14,8 @@ export const REF_NAME_DEBOUNCE_MS = 150;
  * Where the check of one name stands:
  * - `idle`: nothing to check (nothing typed yet, or the name is unchanged);
  * - `pending`: waiting for the debounce or `check_ref_name`;
- * - `valid`, `invalid` (with git's rule as a `refName.reasons` code) or `exists`;
+ * - `valid`, `invalid` (with git's rule as a `refName.reasons` code) or `exists` (with
+ *   `clash`: an existing name it can't sit next to, `a` for `a/b` or the other way round);
  * - `unknown`: the check itself failed; the backend validates again when planning.
  */
 export type RefNameState =
@@ -22,7 +23,7 @@ export type RefNameState =
   | { status: "pending" }
   | { status: "valid" }
   | { status: "invalid"; reason: string }
-  | { status: "exists" }
+  | { status: "exists"; clash?: string }
   | { status: "unknown" };
 
 interface Answer {
@@ -44,6 +45,7 @@ const keyOf = (repoId: string | null, kind: RefNameKind, name: string) =>
 function stateOf(check: RefNameCheck | null): RefNameState {
   if (check === null) return { status: "unknown" };
   if (!check.ok) return { status: "invalid", reason: check.reason ?? "" };
+  if (check.clash !== null) return { status: "exists", clash: check.clash };
   return check.exists ? { status: "exists" } : { status: "valid" };
 }
 
@@ -101,8 +103,12 @@ function messageOf(
       return t(`refName.reasons.${state.reason}`, {
         defaultValue: t("gitAction.errors.invalidRefName"),
       });
-    case "exists":
-      return t(`branches.exists.${kind}`, { name: escapeHidden(checked?.name ?? "") });
+    case "exists": {
+      const name = escapeHidden(checked?.name ?? "");
+      return state.clash === undefined
+        ? t(`branches.exists.${kind}`, { name })
+        : t("refName.reasons.pathClash", { name, clash: escapeHidden(state.clash) });
+    }
     default:
       return undefined;
   }

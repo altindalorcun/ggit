@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { queryClient } from "../../app/queryClient";
-import { noteGraphGeneration } from "./generation";
+import { noteGraphGeneration, noteRefsChanged, refsFreshThrough } from "./generation";
 
 /** What changed in a repository (the scopes of a `repo-changed` event). */
 export interface RepoChangeScope {
@@ -9,6 +9,8 @@ export interface RepoChangeScope {
   config?: boolean;
   /** Graph generation after the change; absent means "drop every graph page". */
   graphGeneration?: number;
+  /** The change's generation (from `repo-changed`); absent for other refreshes. */
+  generation?: number;
 }
 
 /**
@@ -16,12 +18,15 @@ export interface RepoChangeScope {
  * (closing a tab uses `forgetRepo`, which drops everything instead):
  * - every change: working-copy status and diffs (`['status', repoId]`,
  *   `['worktreeDiff', repoId, …]`);
- * - refs or config: also the refs (`['refs', repoId]`), and graph pages of a generation
+ * - refs or config: also the refs (`['refs', repoId]`) and the branch divergence
+ *   (`['divergence', repoId]`), and graph pages of a generation
  *   older than the newest seen are removed. Pages are keyed
  *   `['graph', repoId, graphGeneration, page]`, so the graph refetches under the new key.
  *
  * Worktree-only changes never touch graph queries; an out-of-order event older than the
- * pages already loaded removes nothing.
+ * pages already loaded removes nothing. A refs change whose `generation` the cached refs
+ * are already fresh through (a write read them right after it returned, see
+ * `useTabWrite`) leaves them as they are.
  */
 export function invalidateRepo(
   repoId: string,
@@ -39,7 +44,10 @@ export function invalidateRepo(
         predicate: (q) => typeof q.queryKey[2] === "number" && q.queryKey[2] < current,
       });
     }
-    void client.invalidateQueries({ queryKey: ["refs", repoId] });
+    const covered = scope.generation !== undefined && scope.generation <= refsFreshThrough(repoId);
+    if (scope.generation !== undefined) noteRefsChanged(repoId, scope.generation);
+    if (!covered) void client.invalidateQueries({ queryKey: ["refs", repoId] });
+    void client.invalidateQueries({ queryKey: ["divergence", repoId] });
   }
   if (graphChanged || scope.worktree === true) {
     void client.invalidateQueries({ queryKey: ["status", repoId] });

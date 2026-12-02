@@ -22,6 +22,8 @@ import type { RepoAction } from "../actions/registry";
 import { useGitActionStore } from "../actions/useGitAction";
 import { useTargetActions } from "../actions/useRepoActions";
 import { resetGitReadiness } from "../git/useGitReady";
+import { resetRepoGenerations } from "../repo/generation";
+import { invalidateRepo } from "../repo/invalidateRepo";
 import { useSettings } from "../settings/store";
 
 vi.mock("../../ipc/repo", () => ({
@@ -44,8 +46,8 @@ function refs(over: Partial<RefsSnapshot> = {}): RefsSnapshot {
   return {
     head: { kind: "branch", name: "main", target: MAIN },
     local: [
-      { name: "main", target: MAIN, upstream: null, isHead: true, ahead: null, behind: null },
-      { name: "feat", target: FEAT, upstream: null, isHead: false, ahead: null, behind: null },
+      { name: "main", target: MAIN, upstream: null, isHead: true },
+      { name: "feat", target: FEAT, upstream: null, isHead: false },
     ],
     remotes: [],
     tags: [],
@@ -76,9 +78,12 @@ const plan: OpPlanView = { planId: "p", commands: [], risky: null };
 /** What `get_refs` answers; a run moves it to `after` (as git and `repo-changed` would). */
 let current: RefsSnapshot;
 
+/** The query client of the latest `wrapper`, which `repo-changed` refreshes. */
+let client = createQueryClient();
+
 function wrapper({ children }: { children: ReactNode }) {
   return (
-    <QueryClientProvider client={createQueryClient()}>
+    <QueryClientProvider client={client}>
       {children}
       <Toaster dismissLabel="Dismiss" />
     </QueryClientProvider>
@@ -116,6 +121,8 @@ describe("merge and stash outcomes", () => {
       gitVersion: "2.47.0",
       platform: "macos",
     });
+    client = createQueryClient();
+    resetRepoGenerations();
     current = refs();
     vi.mocked(getRefs).mockReset();
     vi.mocked(getRefs).mockImplementation(async () => current);
@@ -176,8 +183,8 @@ describe("merge and stash outcomes", () => {
     const name = "fe‮at";
     current = refs({
       local: [
-        { name: "main", target: MAIN, upstream: null, isHead: true, ahead: null, behind: null },
-        { name, target: FEAT, upstream: null, isHead: false, ahead: null, behind: null },
+        { name: "main", target: MAIN, upstream: null, isHead: true },
+        { name, target: FEAT, upstream: null, isHead: false },
       ],
     });
     vi.mocked(runPlan).mockImplementation(async () => {
@@ -208,6 +215,58 @@ describe("merge and stash outcomes", () => {
     await mergeFeat();
     expect(await screen.findByText("Merge stopped with conflicts.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  describe("reads the refs at most once before and once after a merge", () => {
+    /** `repo-changed` for the merge's own invalidation (generation 2). */
+    const repoChanged = () =>
+      invalidateRepo("/r/a", { refs: true, worktree: true, generation: 2 }, client);
+
+    /** Performs Merge feat, counting `get_refs` calls from the click on. */
+    async function mergeAndCountReads() {
+      const hook = renderHook(() => useTargetActions(TAB, { kind: "local", name: "feat" }), {
+        wrapper,
+      });
+      await waitFor(() => expect(byId(hook.result.current, "merge").disabled).toBe(false));
+      vi.mocked(getRefs).mockClear();
+      await act(async () => byId(hook.result.current, "merge").perform());
+    }
+
+    it("shares the refresh repo-changed started when it arrives before the run returns", async () => {
+      vi.mocked(getCommitDetail).mockResolvedValue(detail(FEAT, [MAIN]));
+      vi.mocked(runPlan).mockImplementation(async () => {
+        current = refs({ head: { kind: "branch", name: "main", target: FEAT } });
+        repoChanged();
+        return { generation: 2 };
+      });
+      await mergeAndCountReads();
+      expect(await screen.findByText("Fast-forwarded to bbbbbbb")).toBeInTheDocument();
+      expect(getRefs).toHaveBeenCalledTimes(2);
+    });
+
+    it("skips the refresh repo-changed asks for when the read after already covers it", async () => {
+      vi.mocked(getCommitDetail).mockResolvedValue(detail(FEAT, [MAIN]));
+      runMovesHeadTo(FEAT);
+      await mergeAndCountReads();
+      expect(await screen.findByText("Fast-forwarded to bbbbbbb")).toBeInTheDocument();
+      await act(async () => repoChanged());
+      expect(getRefs).toHaveBeenCalledTimes(2);
+      // The cache already holds the refs read after the merge.
+      expect(client.getQueryData(["refs", "/r/a"])).toEqual(current);
+    });
+
+    it("counts a conflict from the refresh repo-changed started", async () => {
+      vi.mocked(runPlan).mockImplementation(async () => {
+        current = refs({ operation: "merging", conflictedCount: 3 });
+        repoChanged();
+        throw { kind: "mergeConflict", message: "CONFLICT (content): Merge conflict in a.txt" };
+      });
+      await mergeAndCountReads();
+      expect(
+        await screen.findByText("Merge stopped with conflicts in 3 files."),
+      ).toBeInTheDocument();
+      expect(getRefs).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("says a conflicting stash was kept and its conflicts are in the working tree", async () => {

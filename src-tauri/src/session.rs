@@ -19,7 +19,9 @@ use crate::watcher::{self, RepoWatcher, WatchTargets};
 use ggit_core::diff::{self, CommitDetail, FileDiff};
 use ggit_core::error::{serialize_error, ErrorKind, GitError};
 use ggit_core::graph::{self, CommitInfo, GraphLayout, GraphRow};
-use ggit_core::repo::{self, RefsSnapshot, Repo, RepoError, RepoId, RepoSummary};
+use ggit_core::repo::{
+    self, BranchDivergence, DivergenceCache, RefsSnapshot, Repo, RepoError, RepoId, RepoSummary,
+};
 use serde::{Serialize, Serializer};
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -282,6 +284,9 @@ pub struct RepoSession {
     pub(crate) plans: PlanRegistry,
     /// Throttle and backoff of the background `git update-index --refresh`.
     pub(crate) index_refresh: Mutex<RefreshBackoff>,
+    /// Memoized ahead/behind counts; locked only inside blocking tasks (a count can take
+    /// seconds) and cleared on close.
+    divergence: Mutex<DivergenceCache>,
     events: Arc<dyn SessionEvents>,
     /// Dropped on close, which stops it.
     watcher: Mutex<Option<RepoWatcher>>,
@@ -309,6 +314,7 @@ impl RepoSession {
             write_lock: tokio::sync::Mutex::new(()),
             plans: PlanRegistry::default(),
             index_refresh: Mutex::new(RefreshBackoff::default()),
+            divergence: Mutex::new(DivergenceCache::default()),
             events,
             watcher: Mutex::new(None),
             watch_failed: AtomicBool::new(false),
@@ -582,8 +588,19 @@ impl RepoSession {
         delay
     }
 
+    pub(crate) fn divergence_cache(&self) -> MutexGuard<'_, DivergenceCache> {
+        self.divergence
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn stop_watching(&self) {
         self.closed.store(true, SeqCst);
+        // A count in progress holds the lock; it clears the cache itself once it sees
+        // `closed`, so close never waits for it.
+        if let Ok(mut cache) = self.divergence.try_lock() {
+            cache.clear();
+        }
         let watcher = self
             .watcher
             .lock()
@@ -787,6 +804,22 @@ impl Sessions {
         blocking(move || repo.refs()).await
     }
 
+    /// Ahead/behind of every local branch against its upstream, memoized per session by
+    /// `(tip, upstream)`. Kept out of [`Sessions::refs`]: a count can take seconds.
+    pub async fn branch_divergence(&self, id: &str) -> Result<Vec<BranchDivergence>, AppError> {
+        let session = self.get(id)?;
+        let repo = session.repo()?;
+        blocking(move || {
+            let mut cache = session.divergence_cache();
+            let out = repo.branch_divergence(&mut cache);
+            if session.closed.load(SeqCst) {
+                cache.clear();
+            }
+            out
+        })
+        .await
+    }
+
     pub async fn graph_page(
         &self,
         id: &str,
@@ -814,6 +847,22 @@ impl Sessions {
     ) -> Result<FileDiff, AppError> {
         let repo = self.get(id)?.repo()?;
         blocking(move || diff::file_diff(&repo, &commit_id, &path)).await
+    }
+
+    /// [`Sessions::commit_detail`] for a stash: its untracked files are listed too.
+    pub async fn stash_detail(&self, id: &str, stash_id: String) -> Result<CommitDetail, AppError> {
+        let repo = self.get(id)?.repo()?;
+        blocking(move || diff::stash_detail(&repo, &stash_id)).await
+    }
+
+    pub async fn stash_file_diff(
+        &self,
+        id: &str,
+        stash_id: String,
+        path: String,
+    ) -> Result<FileDiff, AppError> {
+        let repo = self.get(id)?.repo()?;
+        blocking(move || diff::stash_file_diff(&repo, &stash_id, &path)).await
     }
 
     pub async fn find_commit_row(&self, id: &str, commit_id: &str) -> Result<CommitRow, AppError> {
@@ -889,6 +938,28 @@ mod tests {
         assert_eq!(p.total as usize, n);
         assert_eq!(g.page(2_400, u32::MAX).rows.len(), 100);
         assert_eq!(g.page(0, 0).rows.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn branch_divergence_is_memoized_until_close() {
+        let origin = TestRepo::new();
+        origin.commit("a.txt", "a", "base");
+        let t = origin.clone_to();
+        t.commit("b.txt", "b", "local");
+        let s = Sessions::new();
+        let id = open(&s, &t).await;
+        let walks = |s: &Sessions| s.get(&id).unwrap().divergence_cache().walks();
+        let d = s.branch_divergence(&id).await.unwrap();
+        assert_eq!((d[0].ahead, d[0].behind), (Some(1), Some(0)));
+        assert_eq!(walks(&s), 2);
+        assert_eq!(s.branch_divergence(&id).await.unwrap(), d);
+        assert_eq!(walks(&s), 2, "the second read is a cache hit");
+        let session = s.get(&id).unwrap();
+        s.close(&id);
+        assert!(
+            session.divergence_cache().is_empty(),
+            "close clears the cache"
+        );
     }
 
     #[tokio::test]

@@ -337,6 +337,40 @@ async fn checkout_with_a_conflicting_edit_fails_and_keeps_the_edit() {
 }
 
 #[tokio::test]
+async fn checkout_of_a_branch_used_by_another_worktree_is_branch_checked_out() {
+    let t = test_repo();
+    t.commit("a.txt", "base\n", "base");
+    t.branch("other");
+    let wt = tempfile::tempdir().unwrap();
+    let wt_path = wt.path().join("wt").to_string_lossy().into_owned();
+    t.git(&["worktree", "add", "-q", &wt_path, "other"]);
+    let repo = open(t.path()).unwrap();
+    let plan = plan_checkout(
+        &repo,
+        CheckoutTarget::Local {
+            name: "other".into(),
+        },
+    )
+    .unwrap();
+    let Err(GitError::Failed { stderr, .. }) = run(&t, &plan).await else {
+        panic!("checkout should fail");
+    };
+    assert_eq!(
+        classify_error(plan.kind, &stderr),
+        Some(ErrorKind::BranchCheckedOut),
+        "{stderr}"
+    );
+    // Older git words it differently; both are anchored to git's own `fatal:` line.
+    let older = "fatal: 'other' is already checked out at '/tmp/wt'\n";
+    assert_eq!(
+        classify_error(OpKind::Checkout, older),
+        Some(ErrorKind::BranchCheckedOut)
+    );
+    let hook = "hook: 'x' is already used by worktree at '/tmp'\n";
+    assert_eq!(classify_error(OpKind::Checkout, hook), None);
+}
+
+#[tokio::test]
 async fn checkout_carries_a_non_conflicting_edit() {
     let t = test_repo();
     t.commit("a.txt", "a\n", "base");
@@ -404,8 +438,16 @@ fn leave_commits_serializes_with_camel_case_fields() {
     .unwrap();
     assert_eq!(v["kind"], "deleteBranch");
     assert_eq!(v["uniqueCommits"], 3);
-    let v = serde_json::to_value(RiskyConsequence::AbortMerge { conflicted: 2 }).unwrap();
+    let v = serde_json::to_value(RiskyConsequence::AbortMerge {
+        changed: 5,
+        conflicted: 2,
+    })
+    .unwrap();
     assert_eq!(v["kind"], "abortMerge");
+    assert_eq!(
+        (v["changed"].as_u64(), v["conflicted"].as_u64()),
+        (Some(5), Some(2))
+    );
     let v = serde_json::to_value(RiskyConsequence::DropStash {
         index: 0,
         message: "m".into(),

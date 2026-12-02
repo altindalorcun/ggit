@@ -10,10 +10,8 @@ const refs: RefsSnapshot = {
       target: "B",
       upstream: "origin/feature",
       isHead: false,
-      ahead: null,
-      behind: null,
     },
-    { name: "main", target: "A", upstream: "origin/main", isHead: true, ahead: null, behind: null },
+    { name: "main", target: "A", upstream: "origin/main", isHead: true },
   ],
   remotes: [
     {

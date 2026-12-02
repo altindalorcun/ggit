@@ -1,10 +1,10 @@
 //! Repository access (reads via gitoxide).
 
+mod divergence;
 mod refs;
 
-pub(crate) use refs::{
-    conflicted_count, operation, remote_names_longest_first, split_remote_branch, stash_log,
-};
+pub use divergence::{BranchDivergence, DivergenceCache, DIVERGENCE_CACHE_CAP};
+pub(crate) use refs::{operation, remote_names_longest_first, split_remote_branch, stash_log};
 pub use refs::{
     LocalBranch, RefsSnapshot, RemoteBranch, RemoteGroup, RepoOperation, StashEntry, TagRef,
 };

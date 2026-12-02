@@ -5,7 +5,10 @@
 //! id here, so nothing user-supplied that could parse as an option reaches git.
 
 use super::{invocation, OpKind, OpPlan, RiskyConsequence};
-use crate::refs::{check_ref_name, unique_commit_count, unique_commit_count_keeping, RefKind};
+use crate::refs::{
+    check_ref_name, ref_path_clash, ref_path_clash_except, unique_commit_count,
+    unique_commit_count_keeping, RefKind,
+};
 use crate::repo::{
     operation, remote_names_longest_first, split_remote_branch, Repo, RepoError, RepoOperation,
 };
@@ -75,6 +78,18 @@ fn local_exists(repo: &gix::Repository, name: &str) -> Result<bool, RepoError> {
     ref_exists(repo, &format!("refs/heads/{name}"))
 }
 
+/// A new branch or tag `name` must not exist, nor clash with one by path.
+pub(super) fn ensure_new(repo: &Repo, kind: RefKind, name: &str) -> Result<(), RepoError> {
+    let full = match kind {
+        RefKind::Branch => format!("refs/heads/{name}"),
+        RefKind::Tag => format!("refs/tags/{name}"),
+    };
+    if ref_exists(&repo.gix(), &full)? || ref_path_clash(repo, kind, name)?.is_some() {
+        return Err(RepoError::RefExists(name.to_string()));
+    }
+    Ok(())
+}
+
 fn require_local(repo: &gix::Repository, name: &str) -> Result<(), RepoError> {
     check_ref_name(RefKind::Branch, name)?;
     if local_exists(repo, name)? {
@@ -127,9 +142,7 @@ pub fn plan_create_branch(
     let git = repo.gix();
     ensure_idle(&git)?;
     check_ref_name(RefKind::Branch, name)?;
-    if local_exists(&git, name)? {
-        return Err(RepoError::RefExists(name.to_string()));
-    }
+    ensure_new(repo, RefKind::Branch, name)?;
     let oid = resolve_commit(&git, start)?.to_string();
     if !checkout {
         let inv = invocation(&["branch", name, &oid], None);
@@ -193,7 +206,9 @@ pub fn plan_rename_branch(repo: &Repo, old: &str, new: &str) -> Result<OpPlan, R
     ensure_idle(&git)?;
     require_local(&git, old)?;
     check_ref_name(RefKind::Branch, new)?;
-    if local_exists(&git, new)? {
+    // Renaming `a` to `a/b` is fine for git: it moves the ref out of the way first.
+    let clash = ref_path_clash_except(repo, RefKind::Branch, new, Some(old))?;
+    if local_exists(&git, new)? || clash.is_some() {
         return Err(RepoError::RefExists(new.to_string()));
     }
     Ok(OpPlan::single(

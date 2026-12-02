@@ -262,8 +262,11 @@
     "leaveCommits_other": "Detached HEAD ({{head}}) üzerindeki {{count}} commit hiçbir branch'te yok ve geride kalacak.",
     "dropStash_one": "“{{message}}” stash'i ve içindeki {{count}} değişen dosya silinecek.",
     "dropStash_other": "“{{message}}” stash'i ve içindeki {{count}} değişen dosya silinecek.",
-    "abortMerge_one": "Merge durdurulacak ve {{count}} çakışmalı dosya merge öncesi haline döndürülecek.",
-    "abortMerge_other": "Merge durdurulacak ve {{count}} çakışmalı dosya merge öncesi haline döndürülecek.",
+    "abortMerge_zero": "Merge durdurulacak. Sıfırlanacak değişiklik yok.",
+    "abortMerge_one": "{{count}} dosyadaki değişiklikleriniz merge öncesi haline sıfırlanacak.",
+    "abortMerge_other": "{{count}} dosyadaki değişiklikleriniz merge öncesi haline sıfırlanacak.",
+    "abortMergeConflicted_one": "{{count}} dosyadaki değişiklikleriniz ({{conflicted}} tanesi hâlâ çakışmalı) merge öncesi haline sıfırlanacak.",
+    "abortMergeConflicted_other": "{{count}} dosyadaki değişiklikleriniz ({{conflicted}} tanesi hâlâ çakışmalı) merge öncesi haline sıfırlanacak.",
     "details": "Ayrıntılar",
     "errors": {
       "notARepository": "Bu klasör artık bir Git reposu değil.",
@@ -309,7 +312,8 @@
       "invalidSequence": "İsim, Git'in izin vermediği bir dizi içeriyor: \"..\", \"@{\" ya da noktayla başlayan bir bölüm gibi.",
       "invalidCharacter": "İsim boşluk, kontrol karakteri ya da ~ ^ : ? * [ \\ karakterlerinden birini içeriyor.",
       "trailingSlashOrDot": "İsim eğik çizgi ya da nokta ile bitemez.",
-      "lockSuffix": "İsim \".lock\" ile bitemez."
+      "lockSuffix": "İsim \".lock\" ile bitemez.",
+      "pathClash": "“{{clash}}” zaten var, bu yüzden “{{name}}” kullanılamaz: bir ad başka bir adın klasörü olamaz."
     }
   },
   "git": {

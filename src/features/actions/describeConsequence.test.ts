@@ -18,8 +18,18 @@ describe("describeConsequence", () => {
     expect(describeConsequence({ kind: "dropStash", index: 0, message: "wip", files: 4 }, t)).toBe(
       "The stash “wip” with 4 changed files will be deleted.",
     );
-    expect(describeConsequence({ kind: "abortMerge", conflicted: 2 }, t)).toBe(
-      "The merge will be stopped and 2 conflicted files reset to their pre-merge state.",
+    // Every change since the merge started is reset, resolved files included.
+    expect(describeConsequence({ kind: "abortMerge", changed: 5, conflicted: 2 }, t)).toBe(
+      "Your changes in 5 files (2 still conflicted) will be reset to the state before the merge.",
+    );
+    expect(describeConsequence({ kind: "abortMerge", changed: 3, conflicted: 0 }, t)).toBe(
+      "Your changes in 3 files will be reset to the state before the merge.",
+    );
+    expect(describeConsequence({ kind: "abortMerge", changed: 1, conflicted: 1 }, t)).toBe(
+      "Your changes in 1 file (1 still conflicted) will be reset to the state before the merge.",
+    );
+    expect(describeConsequence({ kind: "abortMerge", changed: 0, conflicted: 0 }, t)).toBe(
+      "The merge will be stopped. No files have changes to reset.",
     );
   });
 });

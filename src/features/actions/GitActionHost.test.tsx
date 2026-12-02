@@ -57,7 +57,7 @@ describe("GitActionHost risky dialog", () => {
         "Check out anyway",
       ],
       [{ kind: "dropStash", index: 0, message: "wip", files: 1 }, "Drop stash?", "Drop stash"],
-      [{ kind: "abortMerge", conflicted: 1 }, "Abort merge?", "Abort merge"],
+      [{ kind: "abortMerge", changed: 1, conflicted: 1 }, "Abort merge?", "Abort merge"],
     ];
     for (const [risky, title, confirm] of cases) {
       const { unmount } = render(<GitActionHost />);

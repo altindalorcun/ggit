@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import type { BranchDivergence } from "./bindings/BranchDivergence";
 import type { CheckoutTargetDto } from "./bindings/CheckoutTargetDto";
 import type { CommitDetail } from "./bindings/CommitDetail";
 import type { CommitRow } from "./bindings/CommitRow";
@@ -26,6 +27,11 @@ export function getRefs(id: string): Promise<RefsSnapshot> {
   return invoke<RefsSnapshot>("get_refs", { id });
 }
 
+/** Ahead/behind of each local branch against its upstream; slow on far-apart branches. */
+export function getBranchDivergence(id: string): Promise<BranchDivergence[]> {
+  return invoke<BranchDivergence[]>("get_branch_divergence", { id });
+}
+
 export function getGraphPage(id: string, start: number, count: number): Promise<GraphPage> {
   return invoke<GraphPage>("get_graph_page", { id, start, count });
 }
@@ -36,6 +42,16 @@ export function getCommitDetail(id: string, commitId: string): Promise<CommitDet
 
 export function getFileDiff(id: string, commitId: string, path: string): Promise<FileDiff> {
   return invoke<FileDiff>("get_file_diff", { id, commitId, path });
+}
+
+/** Commit detail of a stash, with the untracked files it saved listed as added. */
+export function getStashDetail(id: string, stashId: string): Promise<CommitDetail> {
+  return invoke<CommitDetail>("get_stash_detail", { id, stashId });
+}
+
+/** A file of `getStashDetail`, untracked ones included. */
+export function getStashFileDiff(id: string, stashId: string, path: string): Promise<FileDiff> {
+  return invoke<FileDiff>("get_stash_file_diff", { id, stashId, path });
 }
 
 /** Row of `commitId` in the graph (`row: null` when absent), tagged with its graph generation. */

@@ -8,9 +8,12 @@ import {
   closeRepository,
   findCommitRow,
   getCommitDetail,
+  getBranchDivergence,
   getFileDiff,
   getGraphPage,
   getRefs,
+  getStashDetail,
+  getStashFileDiff,
   getStatus,
   getWorktreeDiff,
   openRepository,
@@ -77,6 +80,18 @@ describe("repo ipc wrappers", () => {
     await getFileDiff("/r", "abc", "a.txt");
     expect(calls).toEqual([
       { cmd: "get_file_diff", args: { id: "/r", commitId: "abc", path: "a.txt" } },
+    ]);
+  });
+
+  it("getBranchDivergence, getStashDetail and getStashFileDiff", async () => {
+    const calls = record([]);
+    await getBranchDivergence("/r");
+    await getStashDetail("/r", "s1");
+    await getStashFileDiff("/r", "s1", "new.txt");
+    expect(calls).toEqual([
+      { cmd: "get_branch_divergence", args: { id: "/r" } },
+      { cmd: "get_stash_detail", args: { id: "/r", stashId: "s1" } },
+      { cmd: "get_stash_file_diff", args: { id: "/r", stashId: "s1", path: "new.txt" } },
     ]);
   });
 

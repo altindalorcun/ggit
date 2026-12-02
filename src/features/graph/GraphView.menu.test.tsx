@@ -48,9 +48,7 @@ function row(index: number): GraphPageRow {
 
 const REFS: RefsSnapshot = {
   head: { kind: "branch", name: "main", target: sha(0) },
-  local: [
-    { name: "main", target: sha(0), upstream: null, isHead: true, ahead: null, behind: null },
-  ],
+  local: [{ name: "main", target: sha(0), upstream: null, isHead: true }],
   remotes: [
     { remote: "origin", branches: [{ name: "dev", fullName: "origin/dev", target: sha(1) }] },
   ],

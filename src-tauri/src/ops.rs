@@ -14,8 +14,8 @@ use ggit_core::error::GitError;
 use ggit_core::ops::{
     self, classify_error, CheckoutTarget, CommandView, OpKind, OpPlan, RiskyConsequence,
 };
-use ggit_core::refs::{check_ref_name, RefKind};
-use ggit_core::repo::{Repo, RepoError, RepoOperation};
+use ggit_core::refs::{check_ref_name, ref_path_clash, RefKind};
+use ggit_core::repo::{Repo, RepoError};
 use ggit_core::status::{self, WorkingStatus};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -101,8 +101,11 @@ pub struct RefNameCheck {
     pub ok: bool,
     /// Why not (a stable code such as `leadingDash`).
     pub reason: Option<String>,
-    /// A branch (or tag) of that name already exists.
+    /// A branch (or tag) of that name already exists, or one clashes with it by path
+    /// (`reason` is then `pathClash`).
     pub exists: bool,
+    /// The existing name it clashes with: `a` for `a/b`, or `a/b` for `a`.
+    pub clash: Option<String>,
 }
 
 /// A whole-file index or working-tree operation.
@@ -164,13 +167,17 @@ enum Fingerprint {
         head: String,
         action: RefsAction,
     },
-    /// The stash at `index` must still be `id`: another push shifts every index.
+    /// The stash plan is rebuilt and must be the same: the stash at `index` must still
+    /// be `id` (another push shifts every index) and no merge, rebase, ... may have
+    /// started.
     Stash {
+        op: StashOp,
         index: u32,
         id: String,
     },
-    /// A merge must still be in progress.
-    Merging,
+    /// The abort plan is rebuilt and must be the same: a merge is still in progress and
+    /// the files it would reset are as many as the preview said.
+    MergeAbort,
 }
 
 /// The parameters of an Action whose plan depends on refs; [`build_refs_plan`] builds it.
@@ -621,24 +628,30 @@ fn verify(repo: &Repo, fingerprint: &Fingerprint, stored: &OpPlan) -> Result<(),
                 _ => Err(plan_changed()),
             }
         }
-        Fingerprint::Stash { index, id } => match repo.refs() {
-            Ok(r)
-                if r.stashes
-                    .iter()
-                    .any(|s| s.index == *index && s.target == *id) =>
-            {
-                Ok(())
-            }
+        Fingerprint::Stash { op, index, id } => match build_stash_plan(repo, *op, *index, id) {
+            Ok(r) if r.invocations == stored.invocations && r.risky == stored.risky => Ok(()),
+            Err(e @ RepoError::OperationInProgress(_)) => Err(e.into()),
             _ => Err(AppError::PlanExpired(
                 "the stash list changed since the preview; review it again".into(),
             )),
         },
-        Fingerprint::Merging => match repo.refs() {
-            Ok(r) if r.operation == RepoOperation::Merging => Ok(()),
-            _ => Err(AppError::PlanExpired(
+        Fingerprint::MergeAbort => match ops::plan_merge_abort(repo) {
+            Ok(r) if r.invocations == stored.invocations && r.risky == stored.risky => Ok(()),
+            Ok(_) => Err(AppError::PlanExpired(
+                "the merge's changes differ from the preview; review it again".into(),
+            )),
+            Err(_) => Err(AppError::PlanExpired(
                 "no merge is in progress any more; review it again".into(),
             )),
         },
+    }
+}
+
+fn build_stash_plan(repo: &Repo, op: StashOp, index: u32, id: &str) -> Result<OpPlan, RepoError> {
+    match op {
+        StashOp::Apply => ops::plan_stash_apply(repo, index, id),
+        StashOp::Pop => ops::plan_stash_pop(repo, index, id),
+        StashOp::Drop => ops::plan_stash_drop(repo, index, id),
     }
 }
 
@@ -961,13 +974,9 @@ impl Sessions {
         expected_id: String,
     ) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
-            let plan = match op {
-                StashOp::Apply => ops::plan_stash_apply(repo, index, &expected_id)?,
-                StashOp::Pop => ops::plan_stash_pop(repo, index, &expected_id)?,
-                StashOp::Drop => ops::plan_stash_drop(repo, index, &expected_id)?,
-            };
+            let plan = build_stash_plan(repo, op, index, &expected_id)?;
             let id = expected_id.to_ascii_lowercase();
-            Ok((plan, Fingerprint::Stash { index, id }))
+            Ok((plan, Fingerprint::Stash { op, index, id }))
         })
         .await
     }
@@ -983,7 +992,7 @@ impl Sessions {
 
     pub async fn plan_merge_abort(&self, id: &str) -> Result<OpPlanView, AppError> {
         self.plan_with(id, |repo| {
-            Ok((ops::plan_merge_abort(repo)?, Fingerprint::Merging))
+            Ok((ops::plan_merge_abort(repo)?, Fingerprint::MergeAbort))
         })
         .await
     }
@@ -1003,15 +1012,24 @@ impl Sessions {
                 RefNameKind::Tag => (RefKind::Tag, "refs/tags/"),
             };
             Ok(match check_ref_name(core, &name) {
-                Ok(()) => RefNameCheck {
-                    ok: true,
-                    reason: None,
-                    exists: ref_value(&repo, &format!("{prefix}{name}"))?.is_some(),
-                },
+                Ok(()) => {
+                    let exists = ref_value(&repo, &format!("{prefix}{name}"))?.is_some();
+                    let clash = match exists {
+                        true => None,
+                        false => ref_path_clash(&repo, core, &name)?,
+                    };
+                    RefNameCheck {
+                        ok: true,
+                        reason: clash.as_ref().map(|_| "pathClash".to_string()),
+                        exists: exists || clash.is_some(),
+                        clash,
+                    }
+                }
                 Err(RepoError::InvalidRefName { reason }) => RefNameCheck {
                     ok: false,
                     reason: Some(reason),
                     exists: false,
+                    clash: None,
                 },
                 Err(e) => return Err(e),
             })
@@ -2119,6 +2137,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stash_plans_are_refused_once_a_merge_starts_after_the_preview() {
+        let f = fixture().await;
+        f.write("a.txt", "stashed\n");
+        f.t.git(&["stash", "push", "-q", "-m", "s"]);
+        let st = f.s.refs(&f.id).await.unwrap().stashes[0].target.clone();
+        let mut plans = Vec::new();
+        for op in [StashOp::Apply, StashOp::Pop, StashOp::Drop] {
+            plans.push(f.s.plan_stash_op(&f.id, op, 0, st.clone()).await.unwrap());
+        }
+        f.conflicting_branches();
+        assert!(f.t.try_git(&["merge", "feat"]).is_err());
+        for plan in &plans {
+            let k = kind(f.run(plan).await);
+            assert!(
+                matches!(k, K::OperationInProgress | K::PlanExpired),
+                "{k:?}"
+            );
+        }
+        assert!(f.log.with("stash").is_empty());
+        assert_eq!(f.t.git(&["stash", "list"]).lines().count(), 1);
+    }
+
+    #[tokio::test]
     async fn merge_plan_runs_and_conflict_invalidates_refs_and_worktree() {
         let f = fixture().await;
         let base = f.head_branch();
@@ -2178,6 +2219,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn merge_abort_plan_expires_when_a_conflict_is_resolved_after_the_preview() {
+        let f = fixture().await;
+        f.conflicting_branches();
+        assert!(f.t.try_git(&["merge", "feat"]).is_err());
+        let abort = f.s.plan_merge_abort(&f.id).await.unwrap();
+        assert_eq!(
+            abort.risky,
+            Some(RiskyConsequence::AbortMerge {
+                changed: 1,
+                conflicted: 1
+            })
+        );
+        std::fs::write(f.t.path().join("a.txt"), "resolved\n").unwrap();
+        f.t.git(&["add", "a.txt"]);
+        assert_eq!(kind(f.run(&abort).await), K::PlanExpired);
+        assert!(f.log.with("merge").is_empty());
+        let again = f.s.plan_merge_abort(&f.id).await.unwrap();
+        assert_eq!(
+            again.risky,
+            Some(RiskyConsequence::AbortMerge {
+                changed: 1,
+                conflicted: 0
+            })
+        );
+    }
+
+    #[tokio::test]
     async fn merge_plan_expires_when_the_source_moves() {
         let f = fixture().await;
         f.t.branch("side");
@@ -2216,6 +2284,17 @@ mod tests {
                 .as_deref(),
             Some("invalidCharacter")
         );
+        // A name that is a folder of an existing one, or the other way round.
+        f.t.branch("deep/er");
+        let r = check(RefNameKind::Branch, "topic/sub").await.unwrap();
+        assert_eq!((r.ok, r.exists), (true, true));
+        assert_eq!(r.reason.as_deref(), Some("pathClash"));
+        assert_eq!(r.clash.as_deref(), Some("topic"));
+        let r = check(RefNameKind::Branch, "deep").await.unwrap();
+        assert_eq!((r.exists, r.reason.as_deref()), (true, Some("pathClash")));
+        assert_eq!(r.clash.as_deref(), Some("deep/er"));
+        let r = check(RefNameKind::Branch, "topic").await.unwrap();
+        assert_eq!((r.reason, r.clash), (None, None));
         // A read: no write lock, no event.
         let before = f.rec.changed().len();
         check(RefNameKind::Branch, "topic").await.unwrap();

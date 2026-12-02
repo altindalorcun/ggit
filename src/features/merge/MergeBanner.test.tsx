@@ -32,9 +32,7 @@ const MAIN = "a".repeat(40);
 function refs(operation: RepoOperation, conflictedCount = 0): RefsSnapshot {
   return {
     head: { kind: "branch", name: "main", target: MAIN },
-    local: [
-      { name: "main", target: MAIN, upstream: null, isHead: true, ahead: null, behind: null },
-    ],
+    local: [{ name: "main", target: MAIN, upstream: null, isHead: true }],
     remotes: [],
     tags: [],
     stashes: [],
@@ -100,7 +98,7 @@ describe("MergeBanner", () => {
     vi.mocked(planMergeAbort).mockResolvedValue({
       planId: "abort",
       commands: [{ args: ["merge", "--abort"], stdinPreview: null }],
-      risky: { kind: "abortMerge", conflicted: 2 },
+      risky: { kind: "abortMerge", changed: 2, conflicted: 2 },
     });
     vi.mocked(runPlan).mockReset();
   });
@@ -131,7 +129,7 @@ describe("MergeBanner", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveAccessibleName("Abort merge?");
     expect(dialog).toHaveTextContent(
-      "The merge will be stopped and 2 conflicted files reset to their pre-merge state.",
+      "Your changes in 2 files (2 still conflicted) will be reset to the state before the merge.",
     );
     expect(dialog).toHaveTextContent("git merge --abort");
     expect(planMergeAbort).toHaveBeenCalledWith("/r/a");

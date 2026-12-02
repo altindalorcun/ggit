@@ -13,6 +13,8 @@ import {
   findCommitRow,
   getCommitDetail,
   getRefs,
+  getStashDetail,
+  getStashFileDiff,
   planStashApply,
   planStashDrop,
   planStashPop,
@@ -27,10 +29,14 @@ import { useSettings } from "../settings/store";
 import { RefsSidebar } from "../sidebar/RefsSidebar";
 import { useSidebar } from "../sidebar/store";
 import { CommitDetailPanel } from "./CommitDetailPanel";
+import { useDiffView } from "./diffStore";
+import { DiffView } from "./DiffView";
 
 vi.mock("../../ipc/repo", () => ({
   findCommitRow: vi.fn(),
   getCommitDetail: vi.fn(),
+  getStashDetail: vi.fn(),
+  getStashFileDiff: vi.fn(),
   getRefs: vi.fn(),
   planStashApply: vi.fn(),
   planStashDrop: vi.fn(),
@@ -46,7 +52,7 @@ const STASH1 = "6".repeat(40);
 
 const REFS: RefsSnapshot = {
   head: { kind: "branch", name: "main", target: MAIN },
-  local: [{ name: "main", target: MAIN, upstream: null, isHead: true, ahead: null, behind: null }],
+  local: [{ name: "main", target: MAIN, upstream: null, isHead: true }],
   remotes: [],
   tags: [],
   stashes: [
@@ -82,6 +88,20 @@ function detail(id: string, message: string): CommitDetail {
   };
 }
 
+/** A stash's detail as `get_stash_detail` gives it: its untracked files listed as added. */
+function withUntracked(d: CommitDetail): CommitDetail {
+  const added = (path: string) => ({
+    path,
+    oldPath: null,
+    status: "added" as const,
+    additions: 2,
+    deletions: 0,
+    binary: false,
+    tooLarge: false,
+  });
+  return { ...d, files: [...d.files, added("notes/new.md"), added("todo.txt")] };
+}
+
 /** What `get_refs` answers; a run that removes a stash drops it from here. */
 let current: RefsSnapshot;
 
@@ -108,6 +128,13 @@ function PopNewest() {
   );
 }
 
+/** The diff the detail's file list opened, as AppShell shows it. */
+function OpenDiff() {
+  const open = useDiffView((s) => s.open);
+  if (open === null) return null;
+  return <DiffView tab={TAB} commitId={open.commitId} path={open.path} onClose={() => {}} />;
+}
+
 function renderPanels() {
   render(
     <QueryClientProvider client={createQueryClient()}>
@@ -116,6 +143,7 @@ function renderPanels() {
         <aside id="detail-region">
           <CommitDetailPanel tab={TAB} />
         </aside>
+        <OpenDiff />
         <PopNewest />
         <GitActionHost />
         <Toaster dismissLabel="Dismiss" />
@@ -140,6 +168,7 @@ describe("stash detail", () => {
     act(() => toast.dismiss());
     useSidebar.setState({ collapsed: {}, filterByTab: {} });
     useSelection.setState({ selectedByTab: {} });
+    act(() => useDiffView.getState().close());
     useGitActionStore.setState({ pending: null, busy: false });
     useSettings.setState({ showCommandPreview: false });
     vi.mocked(appInfo).mockResolvedValue({
@@ -158,6 +187,11 @@ describe("stash detail", () => {
     vi.mocked(getCommitDetail).mockImplementation(async (_repo, id) =>
       detail(id, id === MAIN ? "Initial commit" : "On main: try the sidebar"),
     );
+    vi.mocked(getStashDetail).mockReset();
+    vi.mocked(getStashDetail).mockImplementation(async (_repo, id) =>
+      withUntracked(detail(id, "On main: try the sidebar")),
+    );
+    vi.mocked(getStashFileDiff).mockReset();
     for (const fn of [planStashApply, planStashPop]) {
       vi.mocked(fn).mockReset();
       vi.mocked(fn).mockResolvedValue({ planId: "p", commands: [], risky: null });
@@ -179,7 +213,7 @@ describe("stash detail", () => {
     expect(useSelection.getState().selectedByTab[TAB.id]).toBe(STASH0);
 
     const header = await screen.findByRole("region", { name: "Stash · try the sidebar" });
-    await waitFor(() => expect(getCommitDetail).toHaveBeenCalledWith("/r/a", STASH0));
+    await waitFor(() => expect(getStashDetail).toHaveBeenCalledWith("/r/a", STASH0));
     const apply = within(header).getByRole("button", { name: "Apply Stash" });
     const pop = within(header).getByRole("button", { name: "Pop Stash" });
     expect(within(header).getByRole("button", { name: "Drop Stash…" })).toBeInTheDocument();
@@ -192,6 +226,46 @@ describe("stash detail", () => {
     await waitFor(() => expect(runPlan).toHaveBeenCalledTimes(1));
     await user.click(pop);
     await waitFor(() => expect(planStashPop).toHaveBeenCalledWith("/r/a", 0, STASH0));
+  });
+
+  it("lists a stash's untracked files with their diffs, as many as Drop names", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getStashFileDiff).mockResolvedValue({
+      path: "todo.txt",
+      binary: false,
+      tooLarge: false,
+      truncated: false,
+      submodule: false,
+      noNewlineAtEof: { old: false, new: false },
+      hunks: [
+        {
+          header: "@@ -0,0 +1,2 @@",
+          oldStart: 0,
+          oldLines: 0,
+          newStart: 1,
+          newLines: 2,
+          lines: [
+            { kind: "add", oldNo: null, newNo: 1, text: "buy milk", highlights: [] },
+            { kind: "add", oldNo: null, newNo: 2, text: "ship it", highlights: [] },
+          ],
+        },
+      ],
+    });
+    renderPanels();
+    await user.click(await stashRow(/^try the sidebar/));
+    expect(await screen.findByRole("heading", { name: "3 changed files" })).toBeInTheDocument();
+    expect(getStashDetail).toHaveBeenCalledWith("/r/a", STASH0);
+    expect(getCommitDetail).not.toHaveBeenCalledWith("/r/a", STASH0);
+    await user.click(await screen.findByRole("button", { name: /todo\.txt/ }));
+    await waitFor(() => expect(getStashFileDiff).toHaveBeenCalledWith("/r/a", STASH0, "todo.txt"));
+    expect(await screen.findByText("buy milk")).toBeInTheDocument();
+
+    // The Drop dialog counts the same three files.
+    const header = screen.getByRole("region", { name: "Stash · try the sidebar" });
+    const drop = within(header).getByRole("button", { name: "Drop Stash…" });
+    await waitFor(() => expect(drop).not.toHaveAttribute("aria-disabled"));
+    await user.click(drop);
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("with 3 changed files");
   });
 
   it("asks before dropping, naming the stash and how many files it holds", async () => {

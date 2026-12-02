@@ -71,8 +71,10 @@ pub enum RiskyConsequence {
         message: String,
         files: u32,
     },
-    /// Aborting a merge: `conflicted` files go back to their pre-merge state.
-    AbortMerge { conflicted: u32 },
+    /// Aborting a merge: the `changed` files that differ from HEAD (staged, unstaged
+    /// and conflicted; `conflicted` of them still unresolved) go back to their
+    /// pre-merge state.
+    AbortMerge { changed: u32, conflicted: u32 },
 }
 
 /// One git invocation as the Command Preview shows it.
@@ -199,9 +201,17 @@ fn failure_text(out: &CommandOutput) -> String {
 }
 
 /// `needle` occurs in `output`; with a leading `^`, at the start of one of its lines.
+/// An anchored needle may hold one `*`: the line starts with the text before it and
+/// contains the text after it further on (`^fatal: '*' is already used by`).
 fn matches_needle(output: &str, needle: &str) -> bool {
     match needle.strip_prefix('^') {
-        Some(prefix) => output.lines().any(|l| l.starts_with(prefix)),
+        Some(anchored) => match anchored.split_once('*') {
+            Some((start, rest)) => output.lines().any(|l| {
+                l.strip_prefix(start)
+                    .is_some_and(|tail| tail.contains(rest))
+            }),
+            None => output.lines().any(|l| l.starts_with(anchored)),
+        },
         None => output.contains(needle),
     }
 }
@@ -257,7 +267,15 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
         &["^fatal: a branch named '", "^fatal: A branch named '"],
         ErrorKind::RefExists,
     );
-    const CHECKOUT: &[(&[&str], ErrorKind)] = &[OVERWRITTEN, BRANCH_EXISTS];
+    // `git switch <branch>` when another worktree has it (newer and older wording).
+    const IN_OTHER_WORKTREE: (&[&str], ErrorKind) = (
+        &[
+            "^fatal: '*' is already used by worktree at '",
+            "^fatal: '*' is already checked out at '",
+        ],
+        ErrorKind::BranchCheckedOut,
+    );
+    const CHECKOUT: &[(&[&str], ErrorKind)] = &[OVERWRITTEN, BRANCH_EXISTS, IN_OTHER_WORKTREE];
     const BRANCH: &[(&[&str], ErrorKind)] = &[
         BRANCH_EXISTS,
         (

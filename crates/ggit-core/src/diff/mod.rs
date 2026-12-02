@@ -501,22 +501,33 @@ fn build_hunks(old: &[u8], new: &[u8]) -> (Vec<Hunk>, bool) {
     (hunks, truncated)
 }
 
-/// Distinct paths a stash commit changes against its first parent, plus the paths in
-/// its third (untracked-files) parent when present.
+/// A stash's changes: its diff against the first parent, plus the files of its third
+/// (untracked-files) parent when present, as additions. A path in both keeps the first.
+fn stash_changes(
+    repo: &gix::Repository,
+    commit: &gix::Commit<'_>,
+) -> Result<Vec<Change>, RepoError> {
+    let mut out = changes_of(repo, commit)?;
+    if let Some(untracked) = commit.parent_ids().nth(2) {
+        let untracked = repo.find_commit(untracked).map_err(|e| git_err(&e))?;
+        let seen: std::collections::HashSet<String> = out.iter().map(|c| c.path.clone()).collect();
+        out.extend(
+            changes_of(repo, &untracked)?
+                .into_iter()
+                .filter(|c| !seen.contains(&c.path)),
+        );
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+    }
+    Ok(out)
+}
+
+/// Files a stash holds: as many as [`stash_detail`] lists.
 pub(crate) fn stash_file_count(
     repo: &gix::Repository,
     id: gix::ObjectId,
 ) -> Result<u32, RepoError> {
     let commit = repo.find_commit(id).map_err(|e| git_err(&e))?;
-    let mut paths: std::collections::HashSet<String> = changes_of(repo, &commit)?
-        .into_iter()
-        .map(|c| c.path)
-        .collect();
-    if let Some(untracked) = commit.parent_ids().nth(2) {
-        let untracked = repo.find_commit(untracked).map_err(|e| git_err(&e))?;
-        paths.extend(changes_of(repo, &untracked)?.into_iter().map(|c| c.path));
-    }
-    u32::try_from(paths.len()).map_err(|e| git_err(&e))
+    u32::try_from(stash_changes(repo, &commit)?.len()).map_err(|e| git_err(&e))
 }
 
 /// Details of `id` (any rev resolving to a commit) and its changed files,
@@ -525,12 +536,28 @@ pub fn commit_detail(repo: &Repo, id: &str) -> Result<CommitDetail, RepoError> {
     let g = repo.gix();
     let commit = resolve_commit(&g, id)?;
     let changes = changes_of(&g, &commit)?;
+    detail_of(&g, &commit, &changes)
+}
 
+/// Like [`commit_detail`] for a stash commit: the untracked files it saved (`-u`) are
+/// listed as added files.
+pub fn stash_detail(repo: &Repo, id: &str) -> Result<CommitDetail, RepoError> {
+    let g = repo.gix();
+    let commit = resolve_commit(&g, id)?;
+    let changes = stash_changes(&g, &commit)?;
+    detail_of(&g, &commit, &changes)
+}
+
+fn detail_of(
+    g: &gix::Repository,
+    commit: &gix::Commit<'_>,
+    changes: &[Change],
+) -> Result<CommitDetail, RepoError> {
     let mut files = Vec::with_capacity(changes.len());
-    for ch in &changes {
+    for ch in changes {
         let (mut additions, mut deletions, mut binary, mut too_large) = (0, 0, false, false);
         if !ch.is_gitlink() {
-            match load_sides(&g, ch)? {
+            match load_sides(g, ch)? {
                 None => too_large = true,
                 Some((old, new)) => {
                     binary = is_binary(&old) || is_binary(&new);
@@ -577,7 +604,23 @@ pub fn commit_detail(repo: &Repo, id: &str) -> Result<CommitDetail, RepoError> {
 pub fn file_diff(repo: &Repo, id: &str, path: &str) -> Result<FileDiff, RepoError> {
     let g = repo.gix();
     let commit = resolve_commit(&g, id)?;
-    let ch = changes_of(&g, &commit)?
+    diff_of(&g, changes_of(&g, &commit)?, id, path)
+}
+
+/// Like [`file_diff`] for a file [`stash_detail`] lists, untracked ones included.
+pub fn stash_file_diff(repo: &Repo, id: &str, path: &str) -> Result<FileDiff, RepoError> {
+    let g = repo.gix();
+    let commit = resolve_commit(&g, id)?;
+    diff_of(&g, stash_changes(&g, &commit)?, id, path)
+}
+
+fn diff_of(
+    g: &gix::Repository,
+    changes: Vec<Change>,
+    id: &str,
+    path: &str,
+) -> Result<FileDiff, RepoError> {
+    let ch = changes
         .into_iter()
         .find(|c| c.path == path)
         .ok_or_else(|| RepoError::Git(format!("{path} is not changed in {id}")))?;
@@ -587,7 +630,7 @@ pub fn file_diff(repo: &Repo, id: &str, path: &str) -> Result<FileDiff, RepoErro
             ..FileDiff::empty(ch.path)
         });
     }
-    let Some((old, new)) = load_sides(&g, &ch)? else {
+    let Some((old, new)) = load_sides(g, &ch)? else {
         return Ok(FileDiff {
             too_large: true,
             ..FileDiff::empty(ch.path)

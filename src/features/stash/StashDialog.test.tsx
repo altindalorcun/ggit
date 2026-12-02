@@ -28,7 +28,7 @@ const MAIN = "a".repeat(40);
 
 const REFS: RefsSnapshot = {
   head: { kind: "branch", name: "main", target: MAIN },
-  local: [{ name: "main", target: MAIN, upstream: null, isHead: true, ahead: null, behind: null }],
+  local: [{ name: "main", target: MAIN, upstream: null, isHead: true }],
   remotes: [],
   tags: [],
   stashes: [],

@@ -1,6 +1,10 @@
 use ggit_core::error::ErrorKind;
-use ggit_core::refs::{check_ref_name, unique_commit_count, RefKind};
-use ggit_core::repo::{open, RemoteBranch, RepoError, RepoOperation};
+use ggit_core::refs::{
+    check_ref_name, ref_path_clash, unique_commit_count, walks_on_this_thread, RefKind,
+};
+use ggit_core::repo::{
+    open, BranchDivergence, DivergenceCache, RemoteBranch, RepoError, RepoOperation,
+};
 use ggit_core::testing::TestRepo;
 
 fn oid(s: &str) -> gix::ObjectId {
@@ -61,8 +65,12 @@ fn conflicting_merge_reports_merging_and_one_conflicted_path() {
     assert_eq!(v["conflictedCount"], 1);
 }
 
+fn divergence_of<'a>(d: &'a [BranchDivergence], name: &str) -> &'a BranchDivergence {
+    d.iter().find(|b| b.name == name).unwrap()
+}
+
 #[test]
-fn ahead_behind_against_upstream() {
+fn branch_divergence_against_upstream() {
     let origin = TestRepo::new();
     origin.commit("a.txt", "a", "base");
     let t = origin.clone_to();
@@ -71,27 +79,124 @@ fn ahead_behind_against_upstream() {
     origin.commit("d.txt", "d", "remote 2");
     t.git(&["fetch", "-q"]);
     t.branch("loose");
-    let refs = open(t.path()).unwrap().refs().unwrap();
+    let repo = open(t.path()).unwrap();
+    let refs = repo.refs().unwrap();
     let main = refs.local.iter().find(|b| b.name == "main").unwrap();
     assert_eq!(main.upstream.as_deref(), Some("origin/main"));
+    let v = serde_json::to_value(main).unwrap();
+    assert!(v.get("ahead").is_none() && v.get("behind").is_none());
+
+    let mut cache = DivergenceCache::default();
+    let d = repo.branch_divergence(&mut cache).unwrap();
+    let main = divergence_of(&d, "main");
+    assert_eq!(main.upstream.as_deref(), Some("origin/main"));
     assert_eq!((main.ahead, main.behind), (Some(1), Some(2)));
-    let loose = refs.local.iter().find(|b| b.name == "loose").unwrap();
+    let loose = divergence_of(&d, "loose");
+    assert_eq!(loose.upstream, None);
     assert_eq!((loose.ahead, loose.behind), (None, None));
+    let v = serde_json::to_value(main).unwrap();
+    assert_eq!(v["ahead"], 1);
+    assert_eq!(v["behind"], 2);
 }
 
 #[test]
-fn ahead_behind_is_limited_to_head_with_many_branches() {
+fn refs_read_walks_no_history() {
+    let origin = TestRepo::new();
+    origin.commit("a.txt", "a", "base");
+    let t = origin.clone_to();
+    t.commit("b.txt", "b", "local 1");
+    origin.commit("c.txt", "c", "remote 1");
+    t.git(&["fetch", "-q"]);
+    let repo = open(t.path()).unwrap();
+    let before = walks_on_this_thread();
+    repo.refs().unwrap();
+    assert_eq!(
+        walks_on_this_thread(),
+        before,
+        "refs() must not walk history"
+    );
+    repo.branch_divergence(&mut DivergenceCache::default())
+        .unwrap();
+    assert_eq!(walks_on_this_thread(), before + 2, "the seam counts walks");
+}
+
+#[test]
+fn branch_divergence_is_memoized_per_tip_and_upstream() {
+    let origin = TestRepo::new();
+    origin.commit("a.txt", "a", "base");
+    let t = origin.clone_to();
+    t.commit("b.txt", "b", "local 1");
+    let repo = open(t.path()).unwrap();
+    let mut cache = DivergenceCache::default();
+    let first = repo.branch_divergence(&mut cache).unwrap();
+    assert_eq!(cache.walks(), 2);
+    let second = repo.branch_divergence(&mut cache).unwrap();
+    assert_eq!(second, first);
+    assert_eq!(cache.walks(), 2, "a cache hit walks nothing");
+    // A new tip is a new key.
+    t.commit("c.txt", "c", "local 2");
+    let third = repo.branch_divergence(&mut cache).unwrap();
+    assert_eq!(divergence_of(&third, "main").ahead, Some(2));
+    assert_eq!(cache.walks(), 4);
+    cache.clear();
+    repo.branch_divergence(&mut cache).unwrap();
+    assert_eq!(cache.walks(), 6);
+}
+
+#[test]
+fn branch_divergence_is_limited_to_head_with_many_branches() {
     let origin = TestRepo::new();
     origin.commit("a.txt", "a", "base");
     let t = origin.clone_to();
     for i in 0..201 {
         t.git(&["branch", "--track", &format!("b{i}"), "origin/main"]);
     }
-    let refs = open(t.path()).unwrap().refs().unwrap();
-    let main = refs.local.iter().find(|b| b.name == "main").unwrap();
+    let d = open(t.path())
+        .unwrap()
+        .branch_divergence(&mut DivergenceCache::default())
+        .unwrap();
+    let main = divergence_of(&d, "main");
     assert_eq!((main.ahead, main.behind), (Some(0), Some(0)));
-    let b0 = refs.local.iter().find(|b| b.name == "b0").unwrap();
+    let b0 = divergence_of(&d, "b0");
+    assert_eq!(b0.upstream.as_deref(), Some("origin/main"));
     assert_eq!((b0.ahead, b0.behind), (None, None));
+}
+
+#[test]
+fn path_clashes_with_existing_refs_are_ref_exists() {
+    let t = TestRepo::new();
+    let head = t.commit("a.txt", "a", "first");
+    t.branch("a");
+    t.branch("deep/er");
+    t.tag("v1", false);
+    let repo = open(t.path()).unwrap();
+    let clash = |k, n: &str| ref_path_clash(&repo, k, n).unwrap();
+    assert_eq!(clash(RefKind::Branch, "a/b").as_deref(), Some("a"));
+    assert_eq!(clash(RefKind::Branch, "a/b/c").as_deref(), Some("a"));
+    assert_eq!(clash(RefKind::Branch, "deep").as_deref(), Some("deep/er"));
+    assert_eq!(clash(RefKind::Branch, "ab"), None);
+    assert_eq!(
+        clash(RefKind::Branch, "a"),
+        None,
+        "the same name is not a clash"
+    );
+    assert_eq!(clash(RefKind::Branch, "deep/other"), None);
+    assert_eq!(clash(RefKind::Tag, "v1/x").as_deref(), Some("v1"));
+    assert_eq!(
+        clash(RefKind::Tag, "a/b"),
+        None,
+        "branches do not clash with tags"
+    );
+
+    let refused = |r: Result<ggit_core::ops::OpPlan, RepoError>| r.unwrap_err();
+    let e = refused(ggit_core::ops::plan_create_branch(
+        &repo, "a/b", &head, false,
+    ));
+    assert_eq!(e.kind(), ErrorKind::RefExists);
+    let e = refused(ggit_core::ops::plan_rename_branch(&repo, "a", "deep"));
+    assert_eq!(e.kind(), ErrorKind::RefExists);
+    let e = refused(ggit_core::ops::plan_create_tag(&repo, "v1/x", &head, None));
+    assert_eq!(e.kind(), ErrorKind::RefExists);
 }
 
 #[test]
@@ -223,7 +328,7 @@ fn rebase_apply_dir_reports_applying_mailbox() {
 }
 
 #[test]
-fn walk_error_leaves_ahead_behind_none_and_refs_still_read() {
+fn walk_error_leaves_divergence_none_and_refs_still_read() {
     let t = TestRepo::new();
     let a = t.commit("a.txt", "a", "A");
     let b = t.commit("a.txt", "b", "B");
@@ -247,8 +352,13 @@ fn walk_error_leaves_ahead_behind_none_and_refs_still_read() {
     assert!(loose.is_file(), "A must be loose");
     std::fs::remove_file(loose).unwrap();
 
-    let refs = open(t.path()).unwrap().refs().unwrap();
+    let repo = open(t.path()).unwrap();
+    let refs = repo.refs().unwrap();
     let main = refs.local.iter().find(|b| b.name == "main").unwrap();
+    assert_eq!(main.upstream.as_deref(), Some("origin/main"));
+    let mut cache = DivergenceCache::default();
+    let d = repo.branch_divergence(&mut cache).unwrap();
+    let main = divergence_of(&d, "main");
     assert_eq!(main.upstream.as_deref(), Some("origin/main"));
     assert_eq!((main.ahead, main.behind), (None, None));
     assert!(refs.local.iter().any(|b| b.name == "other"));

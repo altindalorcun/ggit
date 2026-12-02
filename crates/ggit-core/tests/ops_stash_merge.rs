@@ -1,6 +1,7 @@
 //! Stash and merge plans, executed against real repositories. The oracle is git itself.
 
 use ggit_core::cli::{CommandLogEntry, CommandSink, GitCli};
+use ggit_core::diff::{stash_detail, stash_file_diff, FileStatus};
 use ggit_core::error::{ErrorKind, GitError};
 use ggit_core::ops::{
     classify_error, execute, plan_merge, plan_merge_abort, plan_stash_apply, plan_stash_drop,
@@ -203,6 +204,58 @@ async fn drop_is_risky_with_the_changed_path_count() {
     assert_eq!(files, 3);
     run(&t, &plan).await.unwrap();
     assert!(open(t.path()).unwrap().refs().unwrap().stashes.is_empty());
+}
+
+#[test]
+fn stash_detail_shows_untracked_files_and_agrees_with_the_drop_count() {
+    let t = test_repo();
+    t.commit("a.txt", "a\n", "first");
+    t.write("a.txt", "a2\n");
+    t.write("new.txt", "one\ntwo\n");
+    t.write("dir/deep.txt", "d\n");
+    t.git(&["stash", "push", "-q", "-u", "-m", "with untracked"]);
+    let id = stash_id(&t, 0);
+    let repo = open(t.path()).unwrap();
+
+    let d = stash_detail(&repo, &id).unwrap();
+    let files: Vec<(&str, FileStatus)> = d
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.status))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("a.txt", FileStatus::Modified),
+            ("dir/deep.txt", FileStatus::Added),
+            ("new.txt", FileStatus::Added),
+        ]
+    );
+    let new = d.files.iter().find(|f| f.path == "new.txt").unwrap();
+    assert_eq!((new.additions, new.deletions), (2, 0));
+
+    let Some(RiskyConsequence::DropStash { files, .. }) =
+        plan_stash_drop(&repo, 0, &id).unwrap().risky
+    else {
+        panic!("expected DropStash");
+    };
+    assert_eq!(files as usize, d.files.len());
+
+    let diff = stash_file_diff(&repo, &id, "new.txt").unwrap();
+    let added: Vec<&str> = diff.hunks[0]
+        .lines
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect();
+    assert_eq!(added, ["one", "two"]);
+    assert_eq!(stash_file_diff(&repo, &id, "a.txt").unwrap().hunks.len(), 1);
+    assert!(stash_file_diff(&repo, &id, "missing.txt").is_err());
+
+    // A stash without untracked files is its first-parent diff.
+    t.write("a.txt", "a3\n");
+    t.git(&["stash", "push", "-q", "-m", "tracked only"]);
+    let plain = stash_detail(&repo, &stash_id(&t, 0)).unwrap();
+    assert_eq!(plain.files.len(), 1);
 }
 
 #[test]
@@ -526,11 +579,44 @@ async fn abort_restores_head_and_a_clean_status() {
     assert_eq!(args(&plan), [["merge", "--abort"]]);
     assert_eq!(
         plan.risky,
-        Some(RiskyConsequence::AbortMerge { conflicted: 1 })
+        Some(RiskyConsequence::AbortMerge {
+            changed: 1,
+            conflicted: 1
+        })
     );
     run(&t, &plan).await.unwrap();
     assert_eq!(t.git(&["rev-parse", "HEAD"]), head);
     assert_eq!(porcelain(&t), "");
+}
+
+#[tokio::test]
+async fn abort_counts_resolved_and_merged_files_too() {
+    let t = test_repo();
+    t.commit("a.txt", "base\n", "base");
+    t.branch("feat");
+    t.commit("a.txt", "main\n", "on main");
+    t.checkout("feat");
+    t.commit("a.txt", "feat\n", "on feat");
+    t.commit("c.txt", "c\n", "clean file on feat");
+    t.checkout("main");
+    let repo = open(t.path()).unwrap();
+    run_failing(&t, &plan_merge(&repo, "refs/heads/feat").unwrap()).await;
+    // Resolve every conflict, and edit one more tracked file.
+    std::fs::write(t.path().join("a.txt"), "resolved\n").unwrap();
+    t.git(&["add", "a.txt"]);
+    std::fs::write(t.path().join("c.txt"), "edited\n").unwrap();
+    std::fs::write(t.path().join("untracked.txt"), "u\n").unwrap();
+
+    let plan = plan_merge_abort(&open(t.path()).unwrap()).unwrap();
+    // a.txt (resolved) and c.txt (merged, then edited) differ from HEAD; the
+    // untracked file is not touched by `git merge --abort`.
+    assert_eq!(
+        plan.risky,
+        Some(RiskyConsequence::AbortMerge {
+            changed: 2,
+            conflicted: 0
+        })
+    );
 }
 
 #[test]

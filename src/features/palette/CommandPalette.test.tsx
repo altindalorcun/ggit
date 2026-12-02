@@ -48,8 +48,6 @@ function refs(over: Partial<RefsSnapshot> = {}): RefsSnapshot {
     target,
     upstream: null,
     isHead: name === "main",
-    ahead: null,
-    behind: null,
   });
   return {
     head: { kind: "branch", name: "main", target: MAIN },
@@ -327,8 +325,8 @@ describe("CommandPalette", () => {
     vi.mocked(getRefs).mockResolvedValue(
       refs({
         local: [
-          { name: "main", target: MAIN, upstream: null, isHead: true, ahead: null, behind: null },
-          { name, target: MAIN, upstream: null, isHead: false, ahead: null, behind: null },
+          { name: "main", target: MAIN, upstream: null, isHead: true },
+          { name, target: MAIN, upstream: null, isHead: false },
         ],
       }),
     );

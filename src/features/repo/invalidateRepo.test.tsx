@@ -9,7 +9,7 @@ import type { GraphPageRow } from "../../ipc/bindings/GraphPageRow";
 import { getGraphPage, getRefs } from "../../ipc/repo";
 import { GraphView } from "../graph/GraphView";
 import { useSelection } from "../graph/selection";
-import { graphGenerationOf, resetRepoGenerations } from "./generation";
+import { graphGenerationOf, markRefsFresh, resetRepoGenerations } from "./generation";
 import { invalidateRepo } from "./invalidateRepo";
 
 vi.mock("../../ipc/repo", () => ({
@@ -160,6 +160,25 @@ describe("invalidateRepo and graph generations", () => {
     expect(queryClient.getQueryState(["refs", REPO])?.isInvalidated).toBe(false);
     expect(cachedGenerations()).toEqual([1]);
     expect(firstPageFetches()).toBe(1);
+  });
+
+  it("refreshes the branch divergence with the refs, and skips refs already read fresh", () => {
+    queryClient.setQueryData(["refs", REPO], { local: [] });
+    queryClient.setQueryData(["divergence", REPO], new Map());
+    act(() => invalidateRepo(REPO, { worktree: true }));
+    expect(queryClient.getQueryState(["divergence", REPO])?.isInvalidated).toBe(false);
+
+    act(() => invalidateRepo(REPO, { refs: true, generation: 4 }));
+    expect(queryClient.getQueryState(["refs", REPO])?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(["divergence", REPO])?.isInvalidated).toBe(true);
+
+    // A write read the refs right after its generation-6 run returned.
+    queryClient.setQueryData(["refs", REPO], { local: [] });
+    markRefsFresh(REPO, 6);
+    act(() => invalidateRepo(REPO, { refs: true, generation: 6 }));
+    expect(queryClient.getQueryState(["refs", REPO])?.isInvalidated).toBe(false);
+    act(() => invalidateRepo(REPO, { refs: true, generation: 7 }));
+    expect(queryClient.getQueryState(["refs", REPO])?.isInvalidated).toBe(true);
   });
 
   it("ignores an out-of-order refs event older than the pages", async () => {

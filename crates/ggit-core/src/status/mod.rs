@@ -52,6 +52,13 @@ pub struct WorkingStatus {
 /// (unstaged), untracked files (one per file) and conflicts, plus ahead/behind
 /// against the upstream. Matches `git status --porcelain=v2 --untracked-files=all`.
 pub fn status(repo: &Repo) -> Result<WorkingStatus, RepoError> {
+    let mut st = status_without_upstream(repo)?;
+    (st.upstream, st.ahead, st.behind) = upstream_counts(&repo.gix(), &st.head)?;
+    Ok(st)
+}
+
+/// [`status`] without the upstream and its counts (which walk history).
+pub(crate) fn status_without_upstream(repo: &Repo) -> Result<WorkingStatus, RepoError> {
     let git = |e: &dyn std::fmt::Display| RepoError::Git(e.to_string());
     let gix = repo.gix();
     if gix.is_bare() {
@@ -134,14 +141,13 @@ pub fn status(repo: &Repo) -> Result<WorkingStatus, RepoError> {
         list.dedup_by(|a, b| a.path == b.path && a.kind == b.kind);
     }
 
-    let (upstream, ahead, behind) = upstream_counts(&gix, &head)?;
     let is_clean =
         staged.is_empty() && unstaged.is_empty() && untracked.is_empty() && conflicted.is_empty();
     Ok(WorkingStatus {
         head,
-        upstream,
-        ahead,
-        behind,
+        upstream: None,
+        ahead: 0,
+        behind: 0,
         staged,
         unstaged,
         untracked,

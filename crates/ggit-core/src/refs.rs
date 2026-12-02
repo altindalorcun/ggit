@@ -61,13 +61,72 @@ fn git_err(e: impl std::fmt::Display) -> RepoError {
     RepoError::Git(e.to_string())
 }
 
+/// An existing branch (or tag) whose name `name` cannot coexist with, because git
+/// stores refs as paths: `a` when `name` is `a/b`, or `a/b` when `name` is `a`. Returns
+/// its short name; `None` when nothing clashes (`name` itself existing is not a clash).
+pub fn ref_path_clash(repo: &Repo, kind: RefKind, name: &str) -> Result<Option<String>, RepoError> {
+    ref_path_clash_except(repo, kind, name, None)
+}
+
+/// [`ref_path_clash`], not counting the ref named `except` (a rename's old name, which
+/// git moves out of the way first).
+pub(crate) fn ref_path_clash_except(
+    repo: &Repo,
+    kind: RefKind,
+    name: &str,
+    except: Option<&str>,
+) -> Result<Option<String>, RepoError> {
+    let git = repo.gix();
+    let prefix = match kind {
+        RefKind::Branch => "refs/heads/",
+        RefKind::Tag => "refs/tags/",
+    };
+    let mut end = 0;
+    while let Some(slash) = name[end..].find('/') {
+        end += slash;
+        let parent = &name[..end];
+        if except != Some(parent)
+            && git
+                .try_find_reference(format!("{prefix}{parent}").as_str())
+                .map_err(git_err)?
+                .is_some()
+        {
+            return Ok(Some(parent.to_string()));
+        }
+        end += 1;
+    }
+    let below = format!("{prefix}{name}/");
+    let platform = git.references().map_err(git_err)?;
+    let child = platform
+        .prefixed(below.as_bytes())
+        .map_err(git_err)?
+        .filter_map(Result::ok)
+        .map(|r| r.name().as_bstr().to_string()[prefix.len()..].to_string())
+        .find(|short| except != Some(short.as_str()));
+    Ok(child)
+}
+
+#[cfg(any(test, feature = "testing"))]
+thread_local! {
+    static WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Test seam: history walks [`count_exclusive`] started on this thread.
+#[cfg(any(test, feature = "testing"))]
+pub fn walks_on_this_thread() -> u64 {
+    WALKS.with(std::cell::Cell::get)
+}
+
 /// Number of commits reachable from `tip` but not from any `hidden` id, capped at
-/// [`COUNT_CAP`].
+/// [`COUNT_CAP`]. The cap bounds the result, not the work: gix walks the whole hidden
+/// side first, so this can take seconds on a branch far from `hidden`.
 pub(crate) fn count_exclusive(
     repo: &gix::Repository,
     tip: ObjectId,
     hidden: impl IntoIterator<Item = ObjectId>,
 ) -> Result<u32, RepoError> {
+    #[cfg(any(test, feature = "testing"))]
+    WALKS.with(|w| w.set(w.get() + 1));
     let walk = repo
         .rev_walk([tip])
         .with_hidden(hidden)

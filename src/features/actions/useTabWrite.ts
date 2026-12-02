@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { RepoTab } from "../../app/store/tabs";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
@@ -13,9 +14,41 @@ import {
   toastStashConflict,
 } from "../merge/outcome";
 import { useSelection } from "../graph/selection";
+import { markRefsFresh, refsChangedThrough } from "../repo/generation";
 import { headCommitId, useRefs } from "../repo/useRefs";
 import { useActionDialogs } from "./dialogs";
 import { isExecuted, useGitAction } from "./useGitAction";
+
+/**
+ * The refs as of right after a write, read once and shared with the refresh `repo-changed`
+ * asks for: when that event (generation `seen` or newer) was already handled, its refresh
+ * is joined (or its result used); otherwise they are read now, put in the cache, and, with
+ * the write's `generation`, the event that follows leaves them as they are. `null` when
+ * they can't be read.
+ */
+async function refsAfterWrite(
+  client: QueryClient,
+  repoId: string,
+  seen: number,
+  generation: number | null,
+): Promise<RefsSnapshot | null> {
+  const queryKey = ["refs", repoId];
+  try {
+    if (refsChangedThrough(repoId) >= seen) {
+      return await client.fetchQuery({
+        queryKey,
+        queryFn: () => getRefs(repoId),
+        staleTime: Infinity,
+      });
+    }
+    const fresh = await getRefs(repoId);
+    client.setQueryData(queryKey, fresh);
+    if (generation !== null) markRefsFresh(repoId, generation);
+    return fresh;
+  } catch {
+    return null;
+  }
+}
 
 export interface TabWriteOptions {
   /** The write may move HEAD (a checkout): the graph selection follows it, see `useTabWrite`. */
@@ -49,13 +82,13 @@ export function useTabWrite(tab: RepoTab) {
 
   const client = useQueryClient();
 
-  function onError(repoId: string, error: IpcError): boolean {
+  function onError(error: IpcError): boolean {
     switch (error.kind) {
       case "checkoutConflict":
         toastCheckoutConflict(error, t, () => openDialog({ kind: "stash" }, tab.id));
         return true;
       case "mergeConflict":
-        void toastMergeConflict(repoId, t);
+        // Toasted once the refs are read after the run (see `write`).
         return true;
       case "stashConflict":
         toastStashConflict(t);
@@ -81,6 +114,9 @@ export function useTabWrite(tab: RepoTab) {
     // A merge's outcome is judged against HEAD as git sees it, not the cached refs (HEAD
     // may have moved outside ggit). The plan pins HEAD, so it can't move before the run.
     let before = headCommitId(refs?.head);
+    // Refs events up to here may predate the write; only a newer one refreshes after it.
+    const baseline = refsChangedThrough(repoId);
+    let conflicted = false;
     const plan =
       mergeSource === undefined
         ? () => makePlan(repoId)
@@ -92,15 +128,20 @@ export function useTabWrite(tab: RepoTab) {
             }
             return makePlan(repoId);
           };
-    void run(plan, { onError: (e) => onError(repoId, e) }).then(async (outcome) => {
-      if (!isExecuted(outcome) || (!follow && !onStash && mergeSource === undefined)) return;
-      let fresh: RefsSnapshot | null;
-      try {
-        fresh = await getRefs(repoId);
-      } catch {
-        // The refs will refresh on their own; the selection just stays where it was.
-        fresh = null;
+    const handle = (e: IpcError) => {
+      if (e.kind === "mergeConflict") conflicted = true;
+      return onError(e);
+    };
+    void run(plan, { onError: handle }).then(async (outcome) => {
+      if (conflicted) {
+        // The conflicted state is reached as git returns; its event is newer than `baseline`.
+        const fresh = await refsAfterWrite(client, repoId, baseline + 1, null);
+        toastMergeConflict(fresh?.conflictedCount ?? null, t);
+        return;
       }
+      if (!isExecuted(outcome) || (!follow && !onStash && mergeSource === undefined)) return;
+      // On failure the refs will refresh on their own; the selection stays where it was.
+      const fresh = await refsAfterWrite(client, repoId, outcome.generation, outcome.generation);
       const head = fresh ? headCommitId(fresh.head) : null;
       if (mergeSource !== undefined) {
         void toastMergeResult({ repoId, source: mergeSource, before, after: head }, client, t);

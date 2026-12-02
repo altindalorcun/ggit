@@ -43,7 +43,7 @@ const COMMIT = "c0ffee1".padEnd(40, "0");
 
 const REFS: RefsSnapshot = {
   head: { kind: "branch", name: "main", target: MAIN },
-  local: [{ name: "main", target: MAIN, upstream: null, isHead: true, ahead: null, behind: null }],
+  local: [{ name: "main", target: MAIN, upstream: null, isHead: true }],
   remotes: [],
   tags: [],
   stashes: [],
@@ -55,10 +55,14 @@ const plan: OpPlanView = { planId: "p", commands: [], risky: null };
 
 /** `check_ref_name`'s answers for the names the tests type. */
 function answer(name: string): RefNameCheck {
-  if (name === "") return { ok: false, reason: "empty", exists: false };
-  if (name.includes("..")) return { ok: false, reason: "invalidSequence", exists: false };
-  if (name === "main" || name === "v1") return { ok: true, reason: null, exists: true };
-  return { ok: true, reason: null, exists: false };
+  if (name === "") return { ok: false, reason: "empty", exists: false, clash: null };
+  if (name.includes(".."))
+    return { ok: false, reason: "invalidSequence", exists: false, clash: null };
+  if (name === "main" || name === "v1")
+    return { ok: true, reason: null, exists: true, clash: null };
+  if (name.startsWith("main/"))
+    return { ok: true, reason: "pathClash", exists: true, clash: "main" };
+  return { ok: true, reason: null, exists: false, clash: null };
 }
 
 function show(dialog: ActionDialog) {
@@ -140,6 +144,18 @@ describe("branch and tag dialogs", () => {
       expect(screen.getByRole("button", { name: "Create Branch" })).toBeDisabled();
     });
 
+    it("says a name that would be a folder of an existing one can't be used", async () => {
+      const user = userEvent.setup();
+      show({ kind: "createBranch", from: { kind: "local", name: "main" } });
+      await user.type(screen.getByRole("textbox", { name: "Branch name" }), "main/x");
+      expect(
+        await screen.findByText(
+          "“main” already exists, so “main/x” can't be used: one name can't be a folder of another.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Create Branch" })).toBeDisabled();
+    });
+
     it("creates and checks out a valid name from the start point on Enter", async () => {
       const user = userEvent.setup();
       show({ kind: "createBranch", from: { kind: "local", name: "main" } });
@@ -181,8 +197,10 @@ describe("branch and tag dialogs", () => {
       // Typed in one burst: debounced, never checked letter by letter.
       expect(pending.has("a.")).toBe(false);
 
-      act(() => pending.get("a..b")?.({ ok: true, reason: null, exists: false }));
-      act(() => pending.get("a..")?.({ ok: false, reason: "invalidSequence", exists: false }));
+      act(() => pending.get("a..b")?.({ ok: true, reason: null, exists: false, clash: null }));
+      act(() =>
+        pending.get("a..")?.({ ok: false, reason: "invalidSequence", exists: false, clash: null }),
+      );
       await waitFor(() =>
         expect(screen.getByRole("button", { name: "Create Branch" })).toBeEnabled(),
       );

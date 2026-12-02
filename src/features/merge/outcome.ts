@@ -2,7 +2,6 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { toast } from "../../design/primitives";
 import type { IpcError } from "../../ipc/errors";
-import { getRefs } from "../../ipc/repo";
 import { escapeHidden } from "../actions/commandText";
 import { displayOutput, overwrittenList } from "../branches/checkoutConflict";
 import { fetchCommitDetail } from "../commit-detail/queries";
@@ -47,16 +46,10 @@ export async function toastMergeResult(
 
 /**
  * A merge that stopped on conflicts is a state the repository is now in, not a failure:
- * the merge banner takes over, and a calm toast says how many files conflict (read
- * fresh; left out when the refs can't be read).
+ * the merge banner takes over, and a calm toast says how many files conflict (`count`,
+ * read fresh by the caller; left out when `null`).
  */
-export async function toastMergeConflict(repoId: string, t: TFunction): Promise<void> {
-  let count: number | null;
-  try {
-    count = (await getRefs(repoId)).conflictedCount;
-  } catch {
-    count = null;
-  }
+export function toastMergeConflict(count: number | null, t: TFunction): void {
   toast(count === null ? t("merge.conflictsNoCount") : t("merge.conflicts", { count }), {
     kind: "info",
   });

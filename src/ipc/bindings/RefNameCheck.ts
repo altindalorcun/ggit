@@ -13,6 +13,11 @@ ok: boolean,
  */
 reason: string | null, 
 /**
- * A branch (or tag) of that name already exists.
+ * A branch (or tag) of that name already exists, or one clashes with it by path
+ * (`reason` is then `pathClash`).
  */
-exists: boolean, };
+exists: boolean, 
+/**
+ * The existing name it clashes with: `a` for `a/b`, or `a/b` for `a`.
+ */
+clash: string | null, };
