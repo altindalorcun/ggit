@@ -1,0 +1,477 @@
+import * as RadixDialog from "@radix-ui/react-dialog";
+import { Cloud, GitBranch, Search, Tag } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import type { Variants } from "motion/react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { useTabs } from "../../app/store/tabs";
+import type { RepoTab } from "../../app/store/tabs";
+import { spring, useReducedMotionSafe } from "../../design/motion";
+import { Kbd } from "../../design/primitives";
+import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
+import { escapeHidden } from "../actions/commandText";
+import type { ActionId, RefTarget, RepoAction } from "../actions/registry";
+import {
+  headLabel,
+  useAppActions,
+  useRepoActions,
+  useTargetActionsResolver,
+} from "../actions/useRepoActions";
+import { useRefs } from "../repo/useRefs";
+import { rank } from "./match";
+import { usePalette } from "./store";
+import type { PaletteStep, RefStep } from "./store";
+import { usePaletteShortcut } from "./usePaletteShortcut";
+import styles from "./CommandPalette.module.css";
+
+/**
+ * Grows down from the top centre, where it sits, and settles without overshoot; leaves
+ * along the same path, a little quicker. Reduced motion keeps only the fade.
+ */
+const panelVariants: Variants = {
+  hidden: { opacity: 0, scale: 0.96 },
+  visible: { opacity: 1, scale: 1, transition: spring.default },
+  exit: { opacity: 0, scale: 0.96, transition: spring.snappy },
+};
+
+const scrimVariants: Variants = {
+  hidden: { opacity: 0 },
+  visible: { opacity: 1, transition: { duration: 0.2, ease: "easeOut" } },
+  exit: { opacity: 0, transition: { duration: 0.15, ease: "easeOut" } },
+};
+
+/** Actions that open a picker step instead of running: the palette stays open for them. */
+const PICKERS: ReadonlySet<ActionId> = new Set<ActionId>([
+  "newBranchFrom",
+  "checkoutBranch",
+  "mergeInto",
+]);
+
+/** The Action a picked ref runs, per step (from `useTargetActions`, guards and all). */
+const STEP_ACTION: Record<RefStep, ActionId> = {
+  checkout: "checkout",
+  merge: "merge",
+  createBranch: "newBranchHere",
+};
+
+/** One palette row. */
+interface PaletteItem {
+  key: string;
+  title: string;
+  /** Under the title: why the row can't run. */
+  description?: string;
+  /** The git command, muted monospace; empty for none. */
+  command: string;
+  shortcut?: string;
+  disabled: boolean;
+  icon?: LucideIcon;
+  /** What the row is, for assistive tech (sighted users read the icon). */
+  kind?: string;
+  run(): void;
+}
+
+interface PaletteBodyProps {
+  query: string;
+  onQueryChange(query: string): void;
+  /** Already matched, ranked and capped. */
+  items: PaletteItem[];
+  placeholder: string;
+  listLabel: string;
+  /** Shown when there are no rows. */
+  empty: string;
+  /** The picker's name, shown in the search field. */
+  chip?: string;
+  /** Backspace on an empty query goes back; absent when there is nowhere to go. */
+  onBack?: () => void;
+}
+
+/**
+ * The search field (a combobox) and the listbox under it. Focus stays in the field; ↑/↓
+ * move the active row (`aria-activedescendant`), Enter runs it. A disabled row is listed,
+ * says why, and does nothing.
+ */
+function PaletteBody({
+  query,
+  onQueryChange,
+  items,
+  placeholder,
+  listLabel,
+  empty,
+  chip,
+  onBack,
+}: PaletteBodyProps) {
+  const listId = useId();
+  const chipId = useId();
+  // The row the user moved to, for the query it was chosen under; otherwise the first
+  // runnable row is active, so Enter does the obvious thing as the results change.
+  const [cursor, setCursor] = useState<{ query: string; index: number } | null>(null);
+  const firstRunnable = Math.max(
+    0,
+    items.findIndex((item) => !item.disabled),
+  );
+  const active =
+    items.length === 0
+      ? -1
+      : Math.min(cursor?.query === query ? cursor.index : firstRunnable, items.length - 1);
+  const optionId = (index: number) => `${listId}-option-${index}`;
+  const activeId = active >= 0 ? optionId(active) : undefined;
+
+  useEffect(() => {
+    if (activeId === undefined) return;
+    document.getElementById(activeId)?.scrollIntoView?.({ block: "nearest" });
+  }, [activeId]);
+
+  function run(index: number) {
+    const item = items[index];
+    if (item && !item.disabled) item.run();
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.nativeEvent.isComposing) return;
+    switch (e.key) {
+      case "ArrowDown":
+      case "ArrowUp": {
+        e.preventDefault();
+        if (items.length === 0) return;
+        const next = active + (e.key === "ArrowDown" ? 1 : -1);
+        setCursor({ query, index: Math.max(0, Math.min(items.length - 1, next)) });
+        return;
+      }
+      case "Enter":
+        e.preventDefault();
+        run(active);
+        return;
+      case "Backspace":
+        if (query === "" && onBack) {
+          e.preventDefault();
+          onBack();
+        }
+        return;
+    }
+  }
+
+  return (
+    <>
+      <div className={styles.field}>
+        <Search aria-hidden="true" size={16} strokeWidth={2} className={styles.searchIcon} />
+        {chip && (
+          <span id={chipId} className={styles.chip}>
+            {chip}
+          </span>
+        )}
+        <input
+          className={styles.input}
+          role="combobox"
+          aria-expanded={items.length > 0}
+          aria-controls={listId}
+          aria-activedescendant={activeId}
+          aria-autocomplete="list"
+          aria-label={placeholder}
+          aria-describedby={chip ? chipId : undefined}
+          placeholder={placeholder}
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+          onKeyDown={onKeyDown}
+          // A new step gets a fresh field; it takes focus as it mounts.
+          autoFocus
+          spellCheck={false}
+          autoCorrect="off"
+          autoCapitalize="off"
+          autoComplete="off"
+        />
+      </div>
+      <div role="listbox" id={listId} aria-label={listLabel} className={styles.list}>
+        {items.map((item, index) => {
+          const Icon = item.icon;
+          return (
+            <div
+              key={item.key}
+              id={optionId(index)}
+              role="option"
+              aria-selected={index === active}
+              aria-disabled={item.disabled || undefined}
+              className={styles.option}
+              data-active={index === active || undefined}
+              // Hover follows the pointer, not the list scrolling under a still pointer.
+              onPointerMove={() => {
+                if (index !== active) setCursor({ query, index });
+              }}
+              // Keep focus (and the caret) in the search field.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => run(index)}
+            >
+              {Icon && (
+                <Icon aria-hidden="true" size={14} strokeWidth={2} className={styles.icon} />
+              )}
+              <span className={styles.text}>
+                <span className={styles.title} data-title="">
+                  {item.title}
+                </span>
+                {item.kind && <span className={styles.srOnly}>{item.kind}</span>}
+                {item.description && <span className={styles.description}>{item.description}</span>}
+              </span>
+              {item.command && <code className={styles.command}>{item.command}</code>}
+              {item.shortcut && <Kbd keys={item.shortcut.split("+")} className={styles.kbd} />}
+            </div>
+          );
+        })}
+      </div>
+      {items.length === 0 && (
+        <p role="status" className={styles.empty}>
+          {empty}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Step 1: the Actions, matched by title. */
+function ActionStep({ actions }: { actions: readonly RepoAction[] }) {
+  const { t } = useTranslation();
+  const close = usePalette((s) => s.close);
+  const [query, setQuery] = useState("");
+
+  const items = rank(
+    actions.filter((a) => a.id !== "commandPalette"),
+    query,
+    (a) => a.title,
+  ).map((a): PaletteItem => ({
+    key: a.id,
+    title: a.title,
+    description: a.disabledReason,
+    command: a.command,
+    shortcut: a.shortcut,
+    disabled: a.disabled,
+    // A picker moves the palette to its step; anything else closes it, then runs.
+    run: PICKERS.has(a.id)
+      ? a.perform
+      : () => {
+          close();
+          a.perform();
+        },
+  }));
+
+  return (
+    <PaletteBody
+      query={query}
+      onQueryChange={setQuery}
+      items={items}
+      placeholder={t("palette.placeholder")}
+      listLabel={t("palette.list")}
+      empty={t("palette.noResults")}
+    />
+  );
+}
+
+/** A ref a picker can list. */
+interface RefCandidate {
+  target: RefTarget;
+  /** As git names it: `main`, `origin/main`, `v1.0`. */
+  name: string;
+  kind: "local" | "remote" | "tag";
+}
+
+const KIND_ICONS: Record<RefCandidate["kind"], LucideIcon> = {
+  local: GitBranch,
+  remote: Cloud,
+  tag: Tag,
+};
+
+/** The refs a step lists: branches (local, then remote), plus tags to branch from. */
+function refCandidates(refs: RefsSnapshot, step: RefStep): RefCandidate[] {
+  const out: RefCandidate[] = refs.local.map((b) => ({
+    target: { kind: "local", name: b.name },
+    name: b.name,
+    kind: "local",
+  }));
+  for (const group of refs.remotes) {
+    for (const b of group.branches) {
+      out.push({
+        target: { kind: "remote", fullName: b.fullName },
+        name: b.fullName,
+        kind: "remote",
+      });
+    }
+  }
+  if (step === "createBranch") {
+    for (const tag of refs.tags) {
+      out.push({ target: { kind: "tag", name: tag.name }, name: tag.name, kind: "tag" });
+    }
+  }
+  return out;
+}
+
+/**
+ * Step 2: a ref picker. Picking a ref runs its Action from `useTargetActions` (check out,
+ * merge into the current branch, or the new-branch dialog), so its guards, Command Preview
+ * and dialogs are the ones the sidebar uses. Only the visible rows are resolved.
+ */
+function RefPicker({ step, tab }: { step: RefStep; tab: RepoTab }) {
+  const { t } = useTranslation();
+  const close = usePalette((s) => s.close);
+  const back = usePalette((s) => s.back);
+  const canGoBack = usePalette((s) => s.canGoBack);
+  const refs = useRefs(tab.repoId).data;
+  const resolve = useTargetActionsResolver(tab);
+  const [query, setQuery] = useState("");
+
+  const candidates = useMemo(() => (refs ? refCandidates(refs, step) : []), [refs, step]);
+  const items = rank(candidates, query, (c) => c.name).flatMap((c): PaletteItem[] => {
+    const action = resolve(c.target).find((a) => a.id === STEP_ACTION[step]);
+    if (action === undefined) return [];
+    return [
+      {
+        key: `${c.kind}:${c.name}`,
+        title: escapeHidden(c.name),
+        description: action.disabledReason,
+        command: action.command,
+        disabled: action.disabled,
+        icon: KIND_ICONS[c.kind],
+        kind: t(`palette.kind.${c.kind}`),
+        run: () => {
+          close();
+          action.perform();
+        },
+      },
+    ];
+  });
+
+  return (
+    <PaletteBody
+      query={query}
+      onQueryChange={setQuery}
+      items={items}
+      chip={t(`palette.steps.${step}.label`, { current: escapeHidden(headLabel(refs)) })}
+      placeholder={t(`palette.steps.${step}.placeholder`)}
+      listLabel={t(`palette.steps.${step}.list`)}
+      empty={refs ? t(`palette.steps.${step}.noResults`) : t("palette.loading")}
+      onBack={canGoBack ? back : undefined}
+    />
+  );
+}
+
+interface CommandPaletteProps {
+  actions: readonly RepoAction[];
+  /** The active Repository Tab; `null` on the Welcome Screen (no pickers then). */
+  tab: RepoTab | null;
+}
+
+/**
+ * The command palette (⌘K): a search field over the Actions, and pickers for refs. Esc
+ * goes back a step or closes; closing gives focus back to whatever had it, unless what
+ * the palette ran (a dialog) took it.
+ */
+export function CommandPalette({ actions, tab }: CommandPaletteProps) {
+  const { t } = useTranslation();
+  const step = usePalette((s) => s.step);
+  const back = usePalette((s) => s.back);
+  const close = usePalette((s) => s.close);
+  const panel = useReducedMotionSafe(panelVariants);
+  const scrim = useReducedMotionSafe(scrimVariants);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const open = step !== null;
+  const shown: PaletteStep | null = tab === null && step !== null ? "actions" : step;
+
+  // Before the palette's field takes focus (it mounts a render later, in the portal).
+  useLayoutEffect(() => {
+    if (!open) return;
+    const focused = document.activeElement;
+    returnFocus.current =
+      focused instanceof HTMLElement && focused !== document.body ? focused : null;
+  }, [open]);
+
+  // Once closed, and once the palette's focus trap has let go (a passive effect too), but
+  // before a dialog the palette opened mounts and takes focus (and remembers this one).
+  useEffect(() => {
+    if (open) return;
+    const target = returnFocus.current;
+    returnFocus.current = null;
+    const focused = document.activeElement;
+    const inPalette =
+      focused === null ||
+      focused === document.body ||
+      (contentRef.current?.contains(focused) ?? false);
+    if (target?.isConnected && inPalette) target.focus();
+  }, [open]);
+
+  return (
+    <RadixDialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) close();
+      }}
+    >
+      <AnimatePresence>
+        {shown !== null && (
+          <RadixDialog.Portal forceMount>
+            <RadixDialog.Overlay asChild forceMount>
+              <motion.div
+                className={styles.scrim}
+                variants={scrim}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+              />
+            </RadixDialog.Overlay>
+            <div className={styles.positioner}>
+              <RadixDialog.Content
+                asChild
+                forceMount
+                ref={contentRef}
+                aria-describedby={undefined}
+                onEscapeKeyDown={(e) => {
+                  e.preventDefault();
+                  // Esc first cancels an IME composition, never the palette.
+                  if (!e.isComposing) back();
+                }}
+                // Focus is given back on close (see above), immediately, not after the exit.
+                onCloseAutoFocus={(e) => e.preventDefault()}
+              >
+                <motion.div
+                  className={styles.panel}
+                  variants={panel}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                >
+                  <RadixDialog.Title className={styles.srOnly}>
+                    {t("actions.commandPalette.title")}
+                  </RadixDialog.Title>
+                  {shown === "actions" || tab === null ? (
+                    <ActionStep key="actions" actions={actions} />
+                  ) : (
+                    <RefPicker key={shown} step={shown} tab={tab} />
+                  )}
+                </motion.div>
+              </RadixDialog.Content>
+            </div>
+          </RadixDialog.Portal>
+        )}
+      </AnimatePresence>
+    </RadixDialog.Root>
+  );
+}
+
+function RepoPalette({ tab }: { tab: RepoTab }) {
+  const actions = useRepoActions(tab);
+  usePaletteShortcut(actions);
+  return <CommandPalette actions={actions} tab={tab} />;
+}
+
+function AppPalette() {
+  const actions = useAppActions();
+  usePaletteShortcut(actions);
+  return <CommandPalette actions={actions} tab={null} />;
+}
+
+/**
+ * The palette and the window's keyboard shortcuts, for the active Repository Tab (or the
+ * app alone on the Welcome Screen). Mount once.
+ */
+export function PaletteHost() {
+  const activeTab = useTabs((s) => s.tabs.find((tab) => tab.id === s.activeId) ?? null);
+  return activeTab ? <RepoPalette tab={activeTab} /> : <AppPalette />;
+}

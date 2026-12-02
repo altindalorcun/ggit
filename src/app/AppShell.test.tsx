@@ -7,6 +7,7 @@ import { useCommandLog } from "../features/command-log/store";
 import { useDiffView } from "../features/commit-detail/diffStore";
 import { resetGitReadiness } from "../features/git/useGitReady";
 import { useSelection, WIP } from "../features/graph/selection";
+import { usePalette } from "../features/palette/store";
 import { appInfo } from "../ipc/commands";
 import { getStatus } from "../ipc/repo";
 import { summaryFor } from "../test/summary";
@@ -97,6 +98,7 @@ describe("AppShell", () => {
     useCommandLog.setState({ entries: [], open: false });
     useDiffView.setState({ open: null });
     useSelection.setState({ selectedByTab: {} });
+    usePalette.setState({ step: null, canGoBack: false });
     resetGitReadiness();
   });
 
@@ -183,6 +185,22 @@ describe("AppShell", () => {
     expect(useCommandLog.getState().open).toBe(true);
     await user.keyboard("{Meta>}j{/Meta}");
     expect(useCommandLog.getState().open).toBe(false);
+  });
+
+  it("opens the command palette with Cmd+K on the Welcome Screen", async () => {
+    vi.mocked(isMac).mockReturnValue(true);
+    const user = userEvent.setup();
+    renderShell();
+    await user.keyboard("{Meta>}k{/Meta}");
+    const palette = await screen.findByRole("dialog", { name: "Command Palette" });
+    expect(within(palette).getByRole("combobox")).toHaveFocus();
+    expect(
+      within(palette)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Show or Hide Command Log⌘J"]);
+    await user.keyboard("{Enter}");
+    expect(useCommandLog.getState().open).toBe(true);
   });
 
   it("insets the toolbar for the traffic lights on macOS only", () => {

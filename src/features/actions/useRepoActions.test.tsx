@@ -22,6 +22,7 @@ import { resetGitReadiness } from "../git/useGitReady";
 import { useSettings } from "../settings/store";
 import { useActionDialogs } from "./dialogs";
 import type { RefTarget, RepoAction } from "./registry";
+import { usePalette } from "../palette/store";
 import { useGitActionStore } from "./useGitAction";
 import { useRepoActions, useTargetActions } from "./useRepoActions";
 
@@ -296,6 +297,8 @@ describe("useRepoActions", () => {
     const { result } = await repoActions();
     expect(ids(result.current)).toEqual([
       "newBranch",
+      "newBranchFrom",
+      "checkoutBranch",
       "stash",
       "popStash",
       "mergeInto",
@@ -308,6 +311,22 @@ describe("useRepoActions", () => {
     expect(byId(result.current, "popStash").shortcut).toBe("Mod+Shift+P");
     expect(byId(result.current, "commandPalette").shortcut).toBe("Mod+K");
     expect(byId(result.current, "toggleCommandLog").shortcut).toBe("Mod+J");
+  });
+
+  it("opens the palette at each picker's step", async () => {
+    const { result } = await repoActions();
+    const cases = [
+      ["newBranchFrom", "createBranch"],
+      ["checkoutBranch", "checkout"],
+      ["mergeInto", "merge"],
+    ] as const;
+    for (const [id, step] of cases) {
+      act(() => usePalette.getState().close());
+      act(() => byId(result.current, id).perform());
+      expect(usePalette.getState().step, id).toBe(step);
+    }
+    expect(byId(result.current, "checkoutBranch").command).toBe("git switch <branch>");
+    act(() => usePalette.getState().close());
   });
 
   it("pops the newest stash by index 0 and its commit id", async () => {
@@ -340,6 +359,8 @@ describe("useRepoActions", () => {
     const { result } = renderHook(() => useRepoActions(TAB), { wrapper });
     await waitFor(() => expect(ids(result.current)).toContain("abortMerge"));
     await waitFor(() => expect(byId(result.current, "abortMerge").disabled).toBe(false));
+    const order = ids(result.current);
+    expect(order.indexOf("abortMerge")).toBe(order.indexOf("mergeInto") + 1);
     expect(byId(result.current, "abortMerge").command).toBe("git merge --abort");
     for (const id of ["newBranch", "stash", "popStash", "mergeInto"]) {
       expect(byId(result.current, id).disabledReason, id).toMatch(/merge is in progress/);

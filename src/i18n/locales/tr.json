@@ -325,6 +325,14 @@
       "title": "Yeni Branch…",
       "description": "HEAD'de bir branch oluştur ve ona geç."
     },
+    "newBranchFrom": {
+      "title": "Bir Ref'ten Branch Oluştur…",
+      "description": "Bir branch ya da tag seç ve yeni branch'i oradan başlat."
+    },
+    "checkoutBranch": {
+      "title": "Bir Branch'i Checkout Et…",
+      "description": "Bir branch seç ve ona geç."
+    },
     "stash": {
       "title": "Değişiklikleri Stash'le…",
       "description": "Commit edilmemiş değişikliklerini kenara koy ve çalışma dizinini temizle."
@@ -488,6 +496,37 @@
       "bisecting": "Bisect sürüyor",
       "applyingMailbox": "Patch'ler uygulanıyor (git am)",
       "otherHint": "ggit bunu henüz sürdüremiyor ya da durduramıyor. Terminalde bitirin (git status nerede kaldığını gösterir)."
+    }
+  },
+  "palette": {
+    "placeholder": "Eylem ara",
+    "list": "Eylemler",
+    "noResults": "Eşleşen eylem yok",
+    "loading": "Branch'ler yükleniyor…",
+    "steps": {
+      "checkout": {
+        "label": "Checkout",
+        "placeholder": "Branch ara",
+        "list": "Branch'ler",
+        "noResults": "Eşleşen branch yok"
+      },
+      "merge": {
+        "label": "Merge → {{current}}",
+        "placeholder": "Branch ara",
+        "list": "Branch'ler",
+        "noResults": "Eşleşen branch yok"
+      },
+      "createBranch": {
+        "label": "Branch Başlangıcı",
+        "placeholder": "Branch ya da tag ara",
+        "list": "Branch'ler ve tag'ler",
+        "noResults": "Eşleşen branch ya da tag yok"
+      }
+    },
+    "kind": {
+      "local": "Branch",
+      "remote": "Remote branch",
+      "tag": "Tag"
     }
   }
 }

@@ -138,6 +138,56 @@ raw git error.
 Expected: the script passes, and the WIP row and Changes list update within 1 second for
 each change, with idle CPU near zero afterwards.
 
+## Branches, tags, stash and merge
+
+### M16. Command palette in the native window
+1. Press Cmd+K (Ctrl+K on Linux) with focus on a graph row, then again with focus in the
+   commit message field.
+2. Type a query, move with the arrow keys and run an Action with Enter. Open the palette
+   again and press Esc.
+3. Choose Check Out Branch…, then press Esc, and once more Backspace on an empty query.
+4. Switch to an input method that composes text (Japanese or Pinyin, for example) and
+   type in the palette. Press Enter and Esc while a composition is still open.
+5. With focus in a text field, press Cmd+J, Cmd+Shift+N, Cmd+Shift+S and Cmd+Shift+P.
+
+Expected: the palette opens at the top centre with focus in its search field, and the
+results update as you type. Esc and Backspace go back one step from the picker. Closing
+the palette returns focus to the element that had it. During a composition, Enter and Esc
+only confirm or cancel the composition: they never run an Action or close the palette.
+Shortcuts other than Cmd+K do nothing while focus is in a text field or a dialog is open.
+
+### M17. Context menu from the Menu key (Linux)
+1. On Linux, focus a branch in the sidebar and press the Menu key, then Shift+F10.
+2. Repeat on a graph row.
+
+Expected: the context menu opens at the focused row. The arrow keys move through its
+items, and Esc closes it and returns focus to the row.
+
+### M18. Checkout with conflicting changes
+1. Change a file that differs between the current branch and another branch, without
+   committing.
+2. Check out the other branch from the sidebar or the palette.
+
+Expected: git refuses the checkout. ggit shows a translated message that lists the files
+git named, with a "Stash changes" action, and the working copy is unchanged. Local changes
+that don't conflict carry over silently, as they do in git.
+
+### M19. Merge conflict banner and Abort
+1. Make two branches that change the same line, then merge one into the other.
+2. Choose Abort Merge in the banner and confirm.
+
+Expected: a Merge in progress banner shows the number of conflicted files, and other write
+Actions are disabled with the reason. Abort asks first, then restores the state from
+before the merge. The graph, status and refs refresh, and no control is left disabled.
+
+### M20. Remote with a `/` in its name
+1. Add a remote named `team/alpha` and fetch it, or create a ref by hand with
+   `git update-ref refs/remotes/team/alpha/feature/x HEAD`.
+2. Check out `team/alpha/feature/x`, then merge it from another branch.
+
+Expected: the sidebar lists `feature/x` under `team/alpha`. Checking it out creates a
+local `feature/x` that tracks `team/alpha/feature/x`, and the merge names the right branch.
+
 ## Known behaviour
 
 - When a status read finds stat-only changes, ggit runs `git update-index -q --refresh`
@@ -165,3 +215,8 @@ each change, with idle CPU near zero afterwards.
 | M13 | Command Preview collapsed form for Stage All on a large tree | macOS | | |
 | M14 | Commit composer: Cmd+Enter, amend, identity help | macOS | | |
 | M15 | Linux watcher on Debian (`scripts/linux-check.sh` + manual) | Linux | | |
+| M16 | Command palette in the native window: focus return, IME, shortcuts in text fields | macOS, Linux | | |
+| M17 | Context menu from the Menu key and Shift+F10 | Linux | | |
+| M18 | Checkout with conflicting changes: files listed, nothing lost | macOS | | |
+| M19 | Merge conflict banner and Abort | macOS | | |
+| M20 | Remote with a `/` in its name: grouping, checkout, merge | macOS | | |

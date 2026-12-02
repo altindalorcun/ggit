@@ -1,0 +1,226 @@
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--bg-scrim);
+}
+
+/* Top centre, clear of the toolbar: where the eye already is */
+.positioner {
+  position: fixed;
+  inset: 0;
+  z-index: 41;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: max(12vh, 64px) var(--space-4) var(--space-4);
+  /* Clicks outside the panel fall through to the scrim (which dismisses) */
+  pointer-events: none;
+}
+
+.panel {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  width: min(600px, 100%);
+  max-height: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  /* A floating material: the dimmed window shows through, blurred */
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  -webkit-backdrop-filter: var(--material-blur);
+  backdrop-filter: var(--material-blur);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-dialog);
+  transform-origin: top center;
+  will-change: transform, opacity;
+}
+
+/* While exiting, never swallow input meant for what is underneath */
+.scrim[data-state="closed"],
+.panel[data-state="closed"] {
+  pointer-events: none;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  height: 48px;
+  padding: 0 var(--space-4);
+}
+
+.searchIcon {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.chip {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-selected);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-lg);
+  letter-spacing: var(--tracking-lg);
+  line-height: var(--leading-lg);
+}
+
+/*
+ * The field is the palette's only control and always has focus while it is open: the caret
+ * and the open panel say so, and a ring around the whole row would only add noise.
+ */
+.input:focus-visible {
+  outline: none;
+}
+
+.input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.list {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 352px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-1) 6px 6px;
+  scroll-padding: 6px;
+}
+
+/* A hairline only where there are rows to separate from the field */
+.list:not(:empty),
+.empty {
+  border-top: 0.5px solid var(--separator);
+}
+
+.list:empty {
+  display: none;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  cursor: default;
+  user-select: none;
+}
+
+.option[data-active] {
+  background: var(--bg-selected);
+}
+
+.icon {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.title {
+  overflow: hidden;
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: var(--leading-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.option[aria-disabled="true"] .title {
+  color: var(--text-tertiary);
+}
+
+.description {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+}
+
+.command {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: 0;
+  line-height: var(--leading-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kbd {
+  flex-shrink: 0;
+}
+
+.empty {
+  margin: 0;
+  padding: var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: var(--leading-md);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .panel {
+    background: var(--bg-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .panel {
+    background: var(--bg-elevated);
+    box-shadow:
+      0 0 0 1px var(--border-control),
+      var(--shadow-dialog);
+  }
+
+  .option[data-active] {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+}

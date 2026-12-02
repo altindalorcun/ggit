@@ -15,6 +15,7 @@ import { DiffView } from "../features/commit-detail/DiffView";
 import { GraphView } from "../features/graph/GraphView";
 import { useSelectedCommit, WIP } from "../features/graph/selection";
 import { MergeBanner } from "../features/merge/MergeBanner";
+import { PaletteHost } from "../features/palette/CommandPalette";
 import { useCommandLog } from "../features/command-log/store";
 import { RefsSidebar } from "../features/sidebar/RefsSidebar";
 import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
@@ -36,19 +37,6 @@ const dock: Variants = {
   closed: { height: 0, opacity: 0, transition: spring.default },
   open: { height: "auto", opacity: 1, transition: spring.default },
 };
-
-function useToggleShortcut(toggle: () => void) {
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-      if (!mod || e.shiftKey || e.altKey || e.key.toLowerCase() !== "j") return;
-      e.preventDefault();
-      if (!e.repeat) toggle();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggle]);
-}
 
 /** Keeps panel sizes inside the window: on mount (covers rehydrated sizes) and on resize. */
 function useFitLayoutToWindow() {
@@ -155,12 +143,10 @@ export function AppShell() {
   const activeTab = useTabs((s) => s.tabs.find((tab) => tab.id === s.activeId) ?? null);
   const sidebarWidth = useLayout((s) => s.sidebar);
   const detailWidth = useLayout((s) => s.detail);
-  const toggleLog = useCommandLog((s) => s.toggle);
   const diffOpen = useDiffView((s) => s.open !== null);
   const [scrolled, setScrolled] = useState(false);
   const mac = isMac();
 
-  useToggleShortcut(toggleLog);
   useFitLayoutToWindow();
 
   function onMainScroll(e: UIEvent<HTMLElement>) {
@@ -218,6 +204,7 @@ export function AppShell() {
         )}
       </div>
       <CommandLogDock />
+      <PaletteHost />
       <ActionDialogHost />
     </div>
   );

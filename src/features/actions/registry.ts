@@ -18,6 +18,10 @@ export type RefTarget =
 export type ActionId =
   // Global (toolbar, palette, shortcuts)
   | "newBranch"
+  /** Palette: pick a ref, then create a branch from it. */
+  | "newBranchFrom"
+  /** Palette: pick a branch, then check it out. */
+  | "checkoutBranch"
   | "stash"
   | "popStash"
   | "mergeInto"
@@ -51,6 +55,8 @@ export interface ActionSpec {
 /** The registry: one definition per Action, shared by the toolbar, menus and palette. */
 export const ACTION_SPECS: Record<ActionId, ActionSpec> = {
   newBranch: { git: true, command: "createBranchCheckout", shortcut: "newBranch" },
+  newBranchFrom: { git: true, command: "createBranchCheckout" },
+  checkoutBranch: { git: true, command: "checkout" },
   stash: { git: true, command: "stash", shortcut: "stash" },
   popStash: { git: true, command: "stashPop", shortcut: "popStash" },
   mergeInto: { git: true, command: "merge" },

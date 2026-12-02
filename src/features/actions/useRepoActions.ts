@@ -82,7 +82,7 @@ function headTarget(refs: RefsSnapshot): RefTarget | null {
 }
 
 /** The plain-language name of what HEAD is on, for titles such as "Merge x into main". */
-function headLabel(refs: RefsSnapshot | undefined): string {
+export function headLabel(refs: RefsSnapshot | undefined): string {
   if (refs?.head.kind === "detached") return refs.head.target.slice(0, 7);
   return refs?.head.name ?? "HEAD";
 }
@@ -158,7 +158,9 @@ type ActionContext = ReturnType<typeof useActionContext>;
 
 /**
  * The repository-wide Actions of a tab, in registry order: what the toolbar, the palette
- * and the shortcuts run. Abort Merge is listed only while a merge is in progress.
+ * and the shortcuts run. Abort Merge is listed only while a merge is in progress. The
+ * pickers (Create Branch From…, Check Out Branch…, Merge a Branch into…) open the palette
+ * at that step.
  */
 export function useRepoActions(tab: RepoTab): RepoAction[] {
   const { refs, repoId, build, write, dialog, toastError } = useActionContext(tab);
@@ -174,6 +176,8 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
       perform: head ? dialog({ kind: "createBranch", from: head }) : () => {},
       blocked: head ? undefined : reason("noCommits"),
     }),
+    build("newBranchFrom", { perform: () => showPalette("createBranch") }),
+    build("checkoutBranch", { perform: () => showPalette("checkout") }),
     build("stash", {
       perform: dialog({ kind: "stash" }),
       blocked: clean ? reason("clean") : undefined,
@@ -201,12 +205,38 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
   ];
   if (refs?.operation === "merging") {
     actions.splice(
-      4,
+      actions.findIndex((a) => a.id === "mergeInto") + 1,
       0,
       build("abortMerge", { perform: write(planMergeAbort), duringOperation: true }),
     );
   }
   return actions;
+}
+
+/**
+ * The Actions that need no repository, in registry order: what the palette and the
+ * shortcuts offer with no Repository Tab open (the Welcome Screen).
+ */
+export function useAppActions(): RepoAction[] {
+  const { t } = useTranslation();
+  const toggleCommandLog = useCommandLog((s) => s.toggle);
+  const showPalette = usePalette((s) => s.show);
+
+  const app = (id: ActionId, perform: () => void): RepoAction => {
+    const { shortcut } = ACTION_SPECS[id];
+    return {
+      id,
+      title: t(`actions.${id}.title`),
+      description: t(`actions.${id}.description`),
+      command: "",
+      shortcut: shortcut && SHORTCUTS[shortcut],
+      destructive: false,
+      disabled: false,
+      perform,
+    };
+  };
+
+  return [app("commandPalette", () => showPalette()), app("toggleCommandLog", toggleCommandLog)];
 }
 
 /**

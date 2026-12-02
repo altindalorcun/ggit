@@ -325,6 +325,14 @@
       "title": "New Branch…",
       "description": "Create a branch at HEAD and check it out."
     },
+    "newBranchFrom": {
+      "title": "Create Branch From…",
+      "description": "Pick a branch or tag and start a new branch there."
+    },
+    "checkoutBranch": {
+      "title": "Check Out Branch…",
+      "description": "Pick a branch and switch to it."
+    },
     "stash": {
       "title": "Stash Changes…",
       "description": "Set your uncommitted changes aside and clean the working tree."
@@ -488,6 +496,37 @@
       "bisecting": "Bisect in progress",
       "applyingMailbox": "Applying patches (git am) in progress",
       "otherHint": "ggit can't continue or stop it yet. Finish it in the terminal (git status shows where it stands)."
+    }
+  },
+  "palette": {
+    "placeholder": "Search actions",
+    "list": "Actions",
+    "noResults": "No matching actions",
+    "loading": "Loading branches…",
+    "steps": {
+      "checkout": {
+        "label": "Check Out",
+        "placeholder": "Search branches",
+        "list": "Branches",
+        "noResults": "No matching branches"
+      },
+      "merge": {
+        "label": "Merge into {{current}}",
+        "placeholder": "Search branches",
+        "list": "Branches",
+        "noResults": "No matching branches"
+      },
+      "createBranch": {
+        "label": "Branch From",
+        "placeholder": "Search branches and tags",
+        "list": "Branches and tags",
+        "noResults": "No matching branches or tags"
+      }
+    },
+    "kind": {
+      "local": "Branch",
+      "remote": "Remote branch",
+      "tag": "Tag"
     }
   }
 }
