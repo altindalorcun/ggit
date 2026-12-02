@@ -82,7 +82,9 @@ export function riskyCopy(
 
 /**
  * Shows the dialog for the action `useGitAction` is waiting on: the Risky Action dialog
- * for a destructive plan, else the Command Preview. Mount once near the app root.
+ * for a destructive plan, else the Command Preview. Either stays up, showing progress,
+ * while the plan runs, and closes once the action settles, giving focus to where the
+ * action's `returnFocus` says (else back to where it was). Mount once near the app root.
  */
 export function GitActionHost() {
   const { t } = useTranslation();
@@ -114,7 +116,9 @@ export function GitActionHost() {
   return (
     <>
       <RiskyActionDialog
-        open={open && risky !== null && !running}
+        open={open && risky !== null}
+        running={running}
+        returnFocus={shown?.returnFocus}
         title={copy?.title ?? ""}
         consequence={risky ? describeConsequence(risky, t) : ""}
         confirmLabel={copy?.confirm ?? ""}
@@ -131,6 +135,7 @@ export function GitActionHost() {
         open={open && risky === null}
         commands={commands}
         running={running}
+        returnFocus={shown?.returnFocus}
         onRun={(dontShowAgain) => {
           suppressPreview(dontShowAgain);
           if (shown) start(shown);

@@ -237,6 +237,26 @@ describe("GraphView", () => {
     expect(screen.getByRole("row", { name: /^Commit 3, .*c300000$/ })).toBe(rowAt(3));
   });
 
+  it("spells out hidden characters in a row's subject and author", async () => {
+    mockRepo(3);
+    const evil = row(0);
+    evil.commit.summary = "Fix \u202Etxt.exe";
+    evil.commit.authorName = "Ada\u200BLovelace";
+    vi.mocked(getGraphPage).mockResolvedValue({
+      total: 3,
+      maxLanes: 1,
+      rows: [evil, row(1), row(2)],
+      graphGeneration: 1,
+    });
+    renderView(<GraphView tab={tab("/r/a")} />);
+    await screen.findByText("Commit 1");
+    const first = screen.getAllByRole("row")[0];
+    await waitFor(() => expect(first).toHaveAttribute("aria-label"));
+    const label = first?.getAttribute("aria-label") ?? "";
+    expect(label).toContain("Fix \\u202etxt.exe, Ada\\u200bLovelace,");
+    expect(label).not.toMatch(/[\u202E\u200B]/);
+  });
+
   it("takes HEAD from the refs snapshot, not the tab", async () => {
     mockRepo(20);
     vi.mocked(getRefs).mockResolvedValue({

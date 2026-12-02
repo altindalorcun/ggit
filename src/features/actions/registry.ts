@@ -1,4 +1,5 @@
 import type { ShortcutId } from "../../app/shortcuts";
+import type { ReturnFocus } from "../../design/primitives";
 import type { WriteCommandKind } from "./commandText";
 
 /** What a ref or commit Action acts on (a sidebar row, a graph row or a graph ref label). */
@@ -34,6 +35,8 @@ export type ActionId =
   | "abortMerge"
   | "commandPalette"
   | "toggleCommandLog"
+  /** Turns the Command Preview setting on or off (a checked row in the palette). */
+  | "toggleCommandPreview"
   | "refresh"
   // The app (any state, also with no repository open)
   /** Native folder picker, then a Repository Tab. */
@@ -77,6 +80,7 @@ export const ACTION_SPECS: Record<ActionId, ActionSpec> = {
   abortMerge: { git: true, command: "mergeAbort" },
   commandPalette: { git: false, command: null, shortcut: "commandPalette" },
   toggleCommandLog: { git: false, command: null, shortcut: "toggleCommandLog" },
+  toggleCommandPreview: { git: false, command: null },
   refresh: { git: false, command: null },
   openRepository: { git: false, command: null, shortcut: "openRepository" },
   newTab: { git: false, command: null, shortcut: "newTab" },
@@ -94,6 +98,15 @@ export const ACTION_SPECS: Record<ActionId, ActionSpec> = {
 
 export const ACTION_IDS = Object.keys(ACTION_SPECS) as ActionId[];
 
+/** What the control running an Action knows better than the Action itself. */
+export interface PerformOptions {
+  /**
+   * Where focus goes once the Action's dialog closes (e.g. the graph, when the control
+   * that ran it goes away with the write). Only git writes use it.
+   */
+  returnFocus?: ReturnFocus;
+}
+
 /** One Action, resolved for the current repository state: what menus, toolbar and palette show. */
 export interface RepoAction {
   id: ActionId;
@@ -108,6 +121,8 @@ export interface RepoAction {
   disabled: boolean;
   /** Why it is disabled, in plain language; set exactly when `disabled`. */
   disabledReason?: string;
+  /** A setting it turns on or off: whether it is on now. Absent for other Actions. */
+  checked?: boolean;
   /** Runs the Action; does nothing while it is disabled. */
-  perform(): void;
+  perform(options?: PerformOptions): void;
 }

@@ -10,13 +10,22 @@ import {
   FileWarning,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   CSSProperties,
   FocusEvent,
   KeyboardEvent,
   MouseEvent,
   ReactNode,
+  Ref,
   RefObject,
 } from "react";
 import styles from "./FileList.module.css";
@@ -84,6 +93,14 @@ export function FilePath({ path, note }: { path: string; note?: string }) {
   );
 }
 
+/** What a caller can ask a `FileList` for, by stable row keys (see `handleRef`). */
+export interface FileListHandle {
+  /** The row button of `key`, while it is rendered (`null` otherwise). */
+  row(key: string): HTMLElement | null;
+  /** The list's own element. */
+  container(): HTMLElement | null;
+}
+
 export interface FileListProps<T> {
   items: readonly T[];
   /** Unique per item (the path). */
@@ -111,6 +128,8 @@ export interface FileListProps<T> {
    */
   scrollElement?: HTMLElement;
   className?: string;
+  /** Receives a handle to find rows by key (e.g. where to give focus back after a dialog). */
+  handleRef?: Ref<FileListHandle>;
 }
 
 interface RowsProps<T> extends FileListProps<T> {
@@ -277,13 +296,18 @@ function VirtualRows<T>({
  * Keyboard: one tab stop (the focused row, else the current one, else the first);
  * arrows, Home and End move between rows; Tab reaches the focused row's actions. When
  * the focused row leaves the list (e.g. it was staged), the row that takes its place
- * gets focus.
+ * gets focus, unless focus has since moved somewhere else (a dialog, another list).
  */
 export function FileList<T>(props: FileListProps<T>) {
-  const { items, getKey, isCurrent, scrollElement, className, onRowKeyDown } = props;
+  const { items, getKey, isCurrent, scrollElement, className, onRowKeyDown, handleRef } = props;
   const virtual = items.length > VIRTUALIZE_ABOVE;
   const external = scrollElement !== undefined;
   const [ownScroller, setOwnScroller] = useState<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const setOwnRoot = useCallback((el: HTMLDivElement | null) => {
+    rootRef.current = el;
+    setOwnScroller(el);
+  }, []);
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const rows = useRef(new Map<string, HTMLElement>());
   const pendingFocus = useRef<string | null>(null);
@@ -304,6 +328,29 @@ export function FileList<T>(props: FileListProps<T>) {
   const register = useCallback((key: string, el: HTMLElement | null) => {
     if (el) rows.current.set(key, el);
     else rows.current.delete(key);
+  }, []);
+
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      row: (key) => rows.current.get(key) ?? null,
+      container: () => rootRef.current,
+    }),
+    [],
+  );
+
+  // Focus that lands anywhere outside the list (a dialog, another list) no longer belongs
+  // to it: a row leaving later must not pull it back. (Focus that went nowhere, because its
+  // control was removed or disabled, fires no focusin and so still counts, see `onBlur`.)
+  useEffect(() => {
+    const onFocusIn = (e: globalThis.FocusEvent) => {
+      const root = rootRef.current;
+      if (root && e.target instanceof Node && !root.contains(e.target)) {
+        focusInside.current = false;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => document.removeEventListener("focusin", onFocusIn, true);
   }, []);
 
   const focusRow = useCallback(
@@ -407,14 +454,14 @@ export function FileList<T>(props: FileListProps<T>) {
 
   if (external) {
     return (
-      <div className={clsx(styles.root, className)} onBlur={onBlur}>
+      <div ref={rootRef} className={clsx(styles.root, className)} onBlur={onBlur}>
         {body}
       </div>
     );
   }
   return (
     <div
-      ref={setOwnScroller}
+      ref={setOwnRoot}
       className={clsx(styles.root, styles.scroller, className)}
       data-scroller=""
       onBlur={onBlur}

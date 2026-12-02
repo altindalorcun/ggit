@@ -224,7 +224,7 @@ describe("CommandPalette", () => {
 
     await user.keyboard("{ArrowDown}");
     expect(active()).toHaveTextContent("origin/feat");
-    expect(active()).toHaveTextContent("git switch --track <remote>/<branch>");
+    expect(active()).toHaveTextContent("git switch -c <branch> --track <remote>/<branch>");
     await user.keyboard("{ArrowUp}");
     await user.keyboard("{Enter}");
 
@@ -292,6 +292,29 @@ describe("CommandPalette", () => {
     expect(usePalette.getState().step).toBe("checkout");
     await user.keyboard("{Backspace}");
     expect(usePalette.getState().step).toBe("actions");
+  });
+
+  it("going back a step highlights the row the user had there, by key", async () => {
+    const user = userEvent.setup();
+    renderPalette();
+    await openPalette(user);
+    const activeTitle = () => active()?.querySelector("[data-title]")?.textContent;
+    // Move down to Branch… (not the first runnable row) and open it.
+    while (activeTitle() !== "Branch…") await user.keyboard("{ArrowDown}");
+    await user.keyboard("{Enter}");
+    expect(usePalette.getState().step).toBe("branch");
+    await user.keyboard("{ArrowDown}");
+    const branch = activeTitle();
+    expect(branch).not.toBe(optionNames()[0]);
+    await user.keyboard("{Enter}");
+    expect(usePalette.getState().step).toBe("target");
+
+    await user.keyboard("{Escape}");
+    expect(usePalette.getState().step).toBe("branch");
+    expect(activeTitle()).toBe(branch);
+    await user.keyboard("{Backspace}");
+    expect(usePalette.getState().step).toBe("actions");
+    expect(activeTitle()).toBe("Branch…");
   });
 
   it("closes from a picker the toolbar opened directly", async () => {
@@ -585,13 +608,44 @@ describe("CommandPalette", () => {
     });
   });
 
+  it("turns the Command Preview back on from the palette, in every state", async () => {
+    useSettings.setState({ showCommandPreview: false });
+    const user = userEvent.setup();
+    const { unmount } = renderPalette();
+    await openPalette(user);
+    const toggle = () =>
+      options().find((o) => o.textContent?.includes("Show Command Preview Before Running"));
+    expect(toggle()).toHaveAttribute("aria-checked", "false");
+    await user.click(toggle() as HTMLElement);
+    expect(useSettings.getState().showCommandPreview).toBe(true);
+    expect(await screen.findByText("Command Preview is on.")).toBeInTheDocument();
+
+    await openPalette(user);
+    expect(toggle()).toHaveAttribute("aria-checked", "true");
+    await user.click(toggle() as HTMLElement);
+    expect(useSettings.getState().showCommandPreview).toBe(false);
+    expect(await screen.findByText("Command Preview is off.")).toBeInTheDocument();
+    unmount();
+
+    // With no repository open too.
+    useTabs.setState({ tabs: [], activeId: null, restoring: false, newTab: null });
+    renderPalette();
+    await user.keyboard("{Control>}k{/Control}");
+    await screen.findByRole("combobox");
+    expect(toggle()).toHaveAttribute("aria-checked", "false");
+  });
+
   it("offers only app Actions with no repository open", async () => {
     useTabs.setState({ tabs: [], activeId: null, restoring: false, newTab: null });
     const user = userEvent.setup();
     renderPalette();
     await user.keyboard("{Control>}k{/Control}");
     await screen.findByRole("combobox");
-    expect(optionNames()).toEqual(["Open Repository…", "Show or Hide Command Log"]);
+    expect(optionNames()).toEqual([
+      "Open Repository…",
+      "Show or Hide Command Log",
+      "Show Command Preview Before Running",
+    ]);
     await user.keyboard("{ArrowDown}{Enter}");
     expect(useCommandLog.getState().open).toBe(true);
   });
@@ -616,6 +670,11 @@ describe("CommandPalette", () => {
     renderPalette();
     await user.keyboard("{Control>}k{/Control}");
     await screen.findByRole("combobox");
-    expect(optionNames()).toEqual(["Open Repository…", "New Tab", "Show or Hide Command Log"]);
+    expect(optionNames()).toEqual([
+      "Open Repository…",
+      "New Tab",
+      "Show or Hide Command Log",
+      "Show Command Preview Before Running",
+    ]);
   });
 });

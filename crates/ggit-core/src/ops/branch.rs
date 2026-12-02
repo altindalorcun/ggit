@@ -183,7 +183,19 @@ pub fn plan_checkout(repo: &Repo, target: CheckoutTarget) -> Result<OpPlan, Repo
             if local_exists(&git, branch)? {
                 (vec!["switch".into(), branch.to_string()], None)
             } else {
-                (vec!["switch".into(), "--track".into(), full_name], None)
+                // Name the local branch explicitly: git's own guess from `--track` drops
+                // only the first path component, so `team/alpha/feature/x` would become
+                // `alpha/feature/x`.
+                (
+                    vec![
+                        "switch".into(),
+                        "-c".into(),
+                        branch.to_string(),
+                        "--track".into(),
+                        full_name,
+                    ],
+                    None,
+                )
             }
         }
         CheckoutTarget::Detached { oid } => {

@@ -196,6 +196,17 @@
   flex-shrink: 0;
 }
 
+/* A setting's row: the mark holds its place while off, so the row doesn't shift. */
+.check {
+  flex-shrink: 0;
+  color: var(--accent);
+  visibility: hidden;
+}
+
+.check[data-on] {
+  visibility: visible;
+}
+
 .empty {
   margin: 0;
   padding: var(--space-4);

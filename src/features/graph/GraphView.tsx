@@ -21,6 +21,7 @@ import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { toIpcError } from "../../ipc/errors";
 import { findCommitRow } from "../../ipc/repo";
 import { TargetActionItems } from "../actions/ActionMenu";
+import { escapeHidden } from "../actions/commandText";
 import type { RefTarget } from "../actions/registry";
 import { useStatus } from "../changes/useStatus";
 import { noteGraphGeneration } from "../repo/generation";
@@ -65,6 +66,8 @@ const safeId = (tabId: string) => tabId.replace(/[^A-Za-z0-9_-]/g, "_");
 /** Commit rows are identified by commit index, not display row (see `wipRow.ts`). */
 const rowElementId = (tabId: string, index: number) => `graph-row-${safeId(tabId)}-${index}`;
 const wipElementId = (tabId: string) => `graph-row-${safeId(tabId)}-wip`;
+/** The element id of a tab's commit graph (the grid), for giving it focus from elsewhere. */
+export const graphGridId = (tabId: string) => `graph-${safeId(tabId)}`;
 
 /** Deterministic, varied skeleton widths so placeholder rows don't look like a barcode. */
 function skeletonWidth(index: number): string {
@@ -107,8 +110,8 @@ const CommitRow = memo(function CommitRow({
   let label: string | undefined;
   if (row) {
     const parts = {
-      subject: row.commit.summary,
-      author: row.commit.authorName,
+      subject: escapeHidden(row.commit.summary),
+      author: escapeHidden(row.commit.authorName),
       date,
       id: row.commit.shortId,
     };
@@ -572,6 +575,7 @@ function GraphGrid({ tab, rows, badges, headId, wip, topInset, onScrolledChange 
     <>
       <div
         ref={setRef}
+        id={graphGridId(tab.id)}
         className={styles.scroller}
         role="grid"
         aria-label={t("graph.label")}

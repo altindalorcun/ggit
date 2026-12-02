@@ -10,6 +10,7 @@ import { ActionButton } from "../actions/ActionButton";
 import type { RepoAction } from "../actions/registry";
 import { useRepoActions } from "../actions/useRepoActions";
 import { useStatus } from "../changes/useStatus";
+import { graphGridId } from "../graph/GraphView";
 import { useRefs } from "../repo/useRefs";
 import styles from "./MergeBanner.module.css";
 
@@ -96,7 +97,13 @@ export interface MergeBannerProps {
 export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
   const refs = useRefs(tab.repoId).data;
   const status = useStatus(tab.repoId).data;
-  const abort = useRepoActions(tab).find((a) => a.id === "abortMerge");
+  const abortAction = useRepoActions(tab).find((a) => a.id === "abortMerge");
+  // The banner, and the button with it, goes as the abort lands: focus goes to the graph.
+  const abort = abortAction && {
+    ...abortAction,
+    perform: () =>
+      abortAction.perform({ returnFocus: () => document.getElementById(graphGridId(tab.id)) }),
+  };
   const variants = useReducedMotionSafe(fold);
   const [el, setEl] = useState<HTMLDivElement | null>(null);
   useHeightReport(el, onHeightChange);

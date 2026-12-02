@@ -30,12 +30,14 @@ export function forgetGraphGeneration(repoId: string): void {
   };
   useGenerations.setState((s) => ({ byRepo: without(s.byRepo) }));
   useRefsGenerations.setState((s) => ({ seen: without(s.seen), fresh: without(s.fresh) }));
+  forgetRefreshes(repoId);
 }
 
 /** Test helper: forgets every repository. */
 export function resetRepoGenerations(): void {
   useGenerations.setState({ byRepo: {} });
   useRefsGenerations.setState({ seen: {}, fresh: {} });
+  for (const repoId of [...latestRefresh.keys(), ...refreshWaiters.keys()]) forgetRefreshes(repoId);
 }
 
 /** The current graph generation of `repoId`, re-rendering when it rises. */
@@ -74,4 +76,75 @@ export function markRefsFresh(repoId: string, generation: number): void {
 /** The generation the cached refs are known fresh through (0: none). */
 export function refsFreshThrough(repoId: string): number {
   return useRefsGenerations.getState().fresh[repoId] ?? 0;
+}
+
+/**
+ * Longest a write waits for its `repo-changed` refresh (`whenRepoRefreshed`) before it
+ * gives up: the event normally arrives within milliseconds of the write.
+ */
+export const REFRESH_WAIT_MS = 2_000;
+
+/** Per repository: the newest `repo-changed` handled, and when its refetches settle. */
+const latestRefresh = new Map<string, { generation: number; settled: Promise<void> }>();
+
+interface RefreshWaiter {
+  generation: number;
+  done(settled: Promise<void>): void;
+}
+
+const refreshWaiters = new Map<string, Set<RefreshWaiter>>();
+
+function forgetRefreshes(repoId: string): void {
+  latestRefresh.delete(repoId);
+  for (const waiter of refreshWaiters.get(repoId) ?? []) waiter.done(Promise.resolve());
+  refreshWaiters.delete(repoId);
+}
+
+/**
+ * A `repo-changed` of `generation` was handled; `refetched` settles once the queries it
+ * invalidated have refetched (see `invalidateRepo`).
+ */
+export function noteRepoRefresh(
+  repoId: string,
+  generation: number,
+  refetched: Promise<unknown>,
+): void {
+  const settled = refetched.then(
+    () => undefined,
+    () => undefined,
+  );
+  const latest = latestRefresh.get(repoId);
+  if (latest === undefined || latest.generation < generation) {
+    latestRefresh.set(repoId, { generation, settled });
+  }
+  for (const waiter of refreshWaiters.get(repoId) ?? []) {
+    if (waiter.generation <= generation) waiter.done(settled);
+  }
+}
+
+/**
+ * Settles once the `repo-changed` that follows a write of `generation` (or a newer one)
+ * was handled and what it invalidated has refetched, so the UI shows the write's result;
+ * or after `REFRESH_WAIT_MS` without one. Never rejects.
+ */
+export function whenRepoRefreshed(repoId: string, generation: number): Promise<void> {
+  const latest = latestRefresh.get(repoId);
+  if (latest !== undefined && latest.generation >= generation) return latest.settled;
+  return new Promise((resolve) => {
+    const waiters = refreshWaiters.get(repoId) ?? new Set<RefreshWaiter>();
+    refreshWaiters.set(repoId, waiters);
+    const waiter: RefreshWaiter = {
+      generation,
+      done: (settled) => {
+        clearTimeout(timer);
+        waiters.delete(waiter);
+        if (waiters.size === 0 && refreshWaiters.get(repoId) === waiters) {
+          refreshWaiters.delete(repoId);
+        }
+        void settled.then(resolve);
+      },
+    };
+    const timer = setTimeout(() => waiter.done(Promise.resolve()), REFRESH_WAIT_MS);
+    waiters.add(waiter);
+  });
 }

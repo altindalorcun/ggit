@@ -1,5 +1,5 @@
 import * as RadixDialog from "@radix-ui/react-dialog";
-import { Archive, Cloud, GitBranch, Search, Tag } from "lucide-react";
+import { Archive, Check, Cloud, GitBranch, Search, Tag } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import type { Variants } from "motion/react";
@@ -71,6 +71,8 @@ interface PaletteItem {
   command: string;
   shortcut?: string;
   disabled: boolean;
+  /** A setting the row turns on or off: whether it is on (a check mark, `aria-checked`). */
+  checked?: boolean;
   icon?: LucideIcon;
   /** What the row is, for assistive tech (sighted users read the icon). */
   kind?: string;
@@ -121,8 +123,13 @@ function PaletteBody({
   const listId = useId();
   const chipId = useId();
   // The row the user moved to, for the query it was chosen under; otherwise the first
-  // runnable row is active, so Enter does the obvious thing as the results change.
-  const [cursor, setCursor] = useState<{ query: string; key: string; title: string } | null>(null);
+  // runnable row is active, so Enter does the obvious thing as the results change. A step
+  // returned to with Back starts on the row it had (if it is still listed).
+  const [cursor, setCursor] = useState<{ query: string; key: string; title: string } | null>(() => {
+    const key = usePalette.getState().restore;
+    const item = key === null ? undefined : items.find((i) => i.key === key);
+    return item ? { query, key: item.key, title: item.title } : null;
+  });
   const chosen = cursor !== null && cursor.query === query ? cursor : null;
   const chosenIndex = chosen === null ? -1 : items.findIndex((item) => item.key === chosen.key);
   /** The row the user chose, gone from the list. */
@@ -147,7 +154,10 @@ function PaletteBody({
 
   function run(index: number) {
     const item = items[index];
-    if (item && !item.disabled) item.run();
+    if (!item || item.disabled) return;
+    // A step it moves on to can come back here, to this row.
+    usePalette.getState().noteHighlight(item.key);
+    item.run();
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
@@ -220,6 +230,7 @@ function PaletteBody({
               role="option"
               aria-selected={index === active}
               aria-disabled={item.disabled || undefined}
+              aria-checked={item.checked}
               className={styles.option}
               data-active={index === active || undefined}
               // Hover follows the pointer, not the list scrolling under a still pointer.
@@ -242,6 +253,15 @@ function PaletteBody({
               </span>
               {item.command && <code className={styles.command}>{item.command}</code>}
               {item.shortcut && <Kbd keys={item.shortcut.split("+")} className={styles.kbd} />}
+              {item.checked !== undefined && (
+                <Check
+                  aria-hidden="true"
+                  size={14}
+                  strokeWidth={2}
+                  className={styles.check}
+                  data-on={item.checked || undefined}
+                />
+              )}
             </div>
           );
         })}
@@ -280,9 +300,10 @@ function ActionStep({ actions }: { actions: readonly RepoAction[] }) {
     command: a.command,
     shortcut: a.shortcut,
     disabled: a.disabled,
+    checked: a.checked,
     // A picker moves the palette to its step; anything else closes it, then runs.
     run: PICKERS.has(a.id)
-      ? a.perform
+      ? () => a.perform()
       : () => {
           close();
           a.perform();

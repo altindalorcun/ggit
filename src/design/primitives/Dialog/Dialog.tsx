@@ -39,15 +39,26 @@ function returnTargetFor(focused: Element | null, own: HTMLElement | null): HTML
 }
 
 /**
+ * Where focus goes when a dialog closes, asked at that moment (after the page settled
+ * behind it): e.g. the row now in the place of one a write removed. `null` when it has no
+ * better idea than the element that had focus as the dialog opened.
+ */
+export type ReturnFocus = () => HTMLElement | null;
+
+/** Focuses `el`, making a container that isn't focusable programmatically focusable first. */
+function focusElement(el: HTMLElement) {
+  if (el.tabIndex < 0 && !el.hasAttribute("tabindex")) el.tabIndex = -1;
+  el.focus({ preventScroll: true });
+}
+
+/**
  * Focus for after a dialog closes when what had focus before is gone: the main region
  * (made programmatically focusable if it isn't), so keyboard users aren't dropped on
  * `body`.
  */
 function focusMainRegion() {
   const main = document.querySelector<HTMLElement>("main");
-  if (main === null) return;
-  if (!main.hasAttribute("tabindex")) main.tabIndex = -1;
-  main.focus({ preventScroll: true });
+  if (main !== null) focusElement(main);
 }
 
 export interface DialogProps {
@@ -62,6 +73,11 @@ export interface DialogProps {
   role?: "dialog" | "alertdialog";
   /** Element to focus on open instead of the first focusable one. */
   initialFocusRef?: RefObject<HTMLElement | null>;
+  /**
+   * Where focus goes once closed, asked then; its answer wins over the element that had
+   * focus as the dialog opened, which stays the fallback (then the main region).
+   */
+  returnFocus?: ReturnFocus;
 }
 
 /**
@@ -70,7 +86,8 @@ export interface DialogProps {
  * closes: the exiting layers stop taking pointer events immediately. Once closed, focus
  * goes back to what had it when the dialog opened (or the main region if that is gone).
  * A dialog that opens as another closes takes over that one's return target, so a chain
- * (form, then Command Preview) ends where it started.
+ * (form, then Command Preview) ends where it started. A `returnFocus` resolver, asked as
+ * the dialog closes, can name a better place (the row now where an acted-on row was).
  */
 export function Dialog({
   open,
@@ -81,6 +98,7 @@ export function Dialog({
   children,
   role = "dialog",
   initialFocusRef,
+  returnFocus: resolveReturnFocus,
 }: DialogProps) {
   const panel = useReducedMotionSafe(panelVariants);
   const scrim = useReducedMotionSafe(scrimVariants);
@@ -133,7 +151,9 @@ export function Dialog({
                     focused === document.body ||
                     (contentRef.current?.contains(focused) ?? false);
                   if (!ours) return;
-                  if (target?.isConnected) target.focus();
+                  const resolved = resolveReturnFocus?.() ?? null;
+                  if (resolved?.isConnected) focusElement(resolved);
+                  else if (target?.isConnected) target.focus();
                   else focusMainRegion();
                 }}
                 onPointerDownOutside={(event) => {

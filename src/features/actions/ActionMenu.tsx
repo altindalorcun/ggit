@@ -14,7 +14,7 @@ export function ActionMenuItems({ actions }: { actions: readonly RepoAction[] })
     <Fragment key={action.id}>
       {action.destructive && i > 0 && !actions[i - 1]?.destructive && <MenuSeparator />}
       <MenuItem
-        onSelect={action.perform}
+        onSelect={() => action.perform()}
         shortcut={action.shortcut}
         destructive={action.destructive}
         disabled={action.disabled}

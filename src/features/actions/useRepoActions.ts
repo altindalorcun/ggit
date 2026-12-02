@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { SHORTCUTS } from "../../app/shortcuts";
 import { useTabs } from "../../app/store/tabs";
 import type { RepoTab } from "../../app/store/tabs";
+import { toast } from "../../design/primitives";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import {
@@ -22,13 +23,14 @@ import { usePalette } from "../palette/store";
 import { invalidateRepo } from "../repo/invalidateRepo";
 import { useOpenRepository } from "../repo/useOpenRepository";
 import { useRefs } from "../repo/useRefs";
+import { useSettings } from "../settings/store";
 import { showNewTab } from "../welcome/newTab";
 import { describeCommand, escapeHidden } from "./commandText";
 import type { WriteCommandKind } from "./commandText";
 import { useActionDialogs } from "./dialogs";
 import type { ActionDialog } from "./dialogs";
 import { ACTION_SPECS } from "./registry";
-import type { ActionId, RefTarget, RepoAction } from "./registry";
+import type { ActionId, PerformOptions, RefTarget, RepoAction } from "./registry";
 import { toastGitError } from "./useGitAction";
 import { useTabWrite } from "./useTabWrite";
 import type { TabWriteOptions } from "./useTabWrite";
@@ -54,7 +56,7 @@ const reason = (key: string, params?: Params): Reason => ({
 });
 
 interface BuildOptions {
-  perform(): void;
+  perform(options?: PerformOptions): void;
   /** Interpolation values for the title and description. */
   params?: Params;
   /** Why this Action can't run here, beyond the shared write guards. */
@@ -142,15 +144,17 @@ function useActionContext(tab: RepoTab) {
       destructive: spec.destructive ?? false,
       disabled: why !== undefined,
       disabledReason: why,
-      perform: () => {
-        if (why === undefined) opts.perform();
+      perform: (options) => {
+        if (why === undefined) opts.perform(options);
       },
     };
   }
 
   /** Plans and runs a write through `useTabWrite` (Command Preview, Risky dialog, toasts). */
-  const write = (makePlan: (repoId: string) => Promise<OpPlanView>, opts?: TabWriteOptions) => () =>
-    tabWrite(makePlan, opts);
+  const write =
+    (makePlan: (repoId: string) => Promise<OpPlanView>, opts?: TabWriteOptions) =>
+    (options?: PerformOptions) =>
+      tabWrite(makePlan, { ...opts, returnFocus: options?.returnFocus });
   const dialog = (d: ActionDialog) => () => openDialog(d, tab.id);
   const toastError = (e: unknown) => toastGitError(e, t);
 
@@ -168,6 +172,7 @@ type ActionContext = ReturnType<typeof useActionContext>;
 export function useRepoActions(tab: RepoTab): RepoAction[] {
   const { refs, repoId, build, write, dialog, toastError } = useActionContext(tab);
   const windowActions = useWindowActions(true);
+  const commandPreview = useCommandPreviewAction();
   const toggleCommandLog = useCommandLog((s) => s.toggle);
   const showPalette = usePalette((s) => s.show);
   // Unknown (still loading, or unreadable) is not "clean": git has the last word then.
@@ -199,6 +204,7 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
     }),
     build("commandPalette", { perform: () => showPalette() }),
     build("toggleCommandLog", { perform: toggleCommandLog }),
+    commandPreview,
     build("refresh", {
       perform: () => {
         if (repoId === null) return;
@@ -240,6 +246,25 @@ function useAppAction(): (id: ActionId, perform: () => void) => RepoAction {
 }
 
 /**
+ * Show Command Preview Before Running: a checked row that turns the setting on or off
+ * (the only way back after "Don't show this again" until Settings exist), with a toast
+ * saying which. Offered in every state.
+ */
+function useCommandPreviewAction(): RepoAction {
+  const { t } = useTranslation();
+  const app = useAppAction();
+  const on = useSettings((s) => s.showCommandPreview);
+  const setOn = useSettings((s) => s.setShowCommandPreview);
+  const action = app("toggleCommandPreview", () => {
+    setOn(!on);
+    toast(t(on ? "actions.toggleCommandPreview.off" : "actions.toggleCommandPreview.on"), {
+      kind: "success",
+    });
+  });
+  return { ...action, checked: on };
+}
+
+/**
  * Open Repository… and New Tab: offered in every state. New Tab only once a Repository
  * Tab is open (with none, the Welcome Screen is already showing).
  */
@@ -259,12 +284,14 @@ function useWindowActions(inRepoTab: boolean): RepoAction[] {
 export function useAppActions(): RepoAction[] {
   const app = useAppAction();
   const windowActions = useWindowActions(false);
+  const commandPreview = useCommandPreviewAction();
   const toggleCommandLog = useCommandLog((s) => s.toggle);
   const showPalette = usePalette((s) => s.show);
   return [
     ...windowActions,
     app("commandPalette", () => showPalette()),
     app("toggleCommandLog", toggleCommandLog),
+    commandPreview,
   ];
 }
 

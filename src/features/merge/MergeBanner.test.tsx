@@ -14,6 +14,8 @@ import { getRefs, getStatus, planMergeAbort, runPlan } from "../../ipc/repo";
 import { GitActionHost } from "../actions/GitActionHost";
 import { useGitActionStore } from "../actions/useGitAction";
 import { resetGitReadiness } from "../git/useGitReady";
+import { graphGridId } from "../graph/GraphView";
+import { resetRepoGenerations } from "../repo/generation";
 import { invalidateRepo } from "../repo/invalidateRepo";
 import { useSettings } from "../settings/store";
 import { MergeBanner } from "./MergeBanner";
@@ -61,6 +63,7 @@ function renderBanner() {
   render(
     <QueryClientProvider client={client}>
       <TooltipProvider>
+        <div role="grid" aria-label="Commit graph" id={graphGridId(TAB.id)} tabIndex={0} />
         <MergeBanner tab={TAB} />
         <GitActionHost />
         <Toaster dismissLabel="Dismiss" />
@@ -139,6 +142,29 @@ describe("MergeBanner", () => {
     // `repo-changed` follows the write.
     act(() => invalidateRepo("/r/a", { refs: true, worktree: true, config: false }, client));
     await waitFor(() => expect(screen.getByRole("status")).toBeEmptyDOMElement());
+  });
+
+  it("gives focus to the graph once the abort ran and the banner went away", async () => {
+    resetRepoGenerations();
+    const user = userEvent.setup();
+    const client = renderBanner();
+    const abort = await screen.findByRole("button", { name: "Abort Merge" });
+    await waitFor(() => expect(abort).not.toHaveAttribute("aria-disabled"));
+    vi.mocked(runPlan).mockImplementation(async () => {
+      current = refs("none");
+      return { generation: 2 };
+    });
+
+    abort.focus();
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Abort merge" }));
+    await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "abort"));
+    act(() =>
+      invalidateRepo("/r/a", { refs: true, worktree: true, config: false, generation: 2 }, client),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("grid", { name: "Commit graph" })).toHaveFocus());
   });
 
   it("counts conflicts from the working-copy status, which follows files resolved elsewhere", async () => {

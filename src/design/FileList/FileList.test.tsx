@@ -170,4 +170,61 @@ describe("FileList", () => {
     );
     expect(screen.getByRole("button", { name: "dir/file-0002.ts" })).toHaveFocus();
   });
+
+  it("lets go of focus that moved elsewhere, so a later change in the list can't pull it back", async () => {
+    const props = {
+      getKey: (i: Item) => i.path,
+      renderRow: (i: Item) => <span>{i.path}</span>,
+      onRowClick: vi.fn(),
+    };
+    const actions =
+      (verb: string, busy: boolean) =>
+      (i: Item, { tabIndex }: { tabIndex: 0 | -1 }) => (
+        <button type="button" tabIndex={tabIndex} disabled={busy}>
+          {`${verb} ${i.path}`}
+        </button>
+      );
+    // Unstaged and Staged, and a control elsewhere (a dialog's button).
+    const Two = ({ a, b, busy }: { a: string[]; b: string[]; busy: boolean }) => (
+      <>
+        <FileList<Item>
+          {...props}
+          label="Unstaged"
+          items={a.map((path) => ({ path }))}
+          renderActions={actions("Discard", busy)}
+        />
+        <FileList<Item>
+          {...props}
+          label="Staged"
+          items={b.map((path) => ({ path }))}
+          renderActions={actions("Unstage", busy)}
+        />
+        <button type="button">Elsewhere</button>
+      </>
+    );
+    const { rerender } = render(<Two a={["a0", "a1", "a2"]} b={["b0", "b1"]} busy={false} />);
+
+    // Discard on a1: the button disables while busy (focus goes nowhere), then focus
+    // moves elsewhere (the confirmation dialog) and a1 leaves the list.
+    const discard = screen.getByRole("button", { name: "Discard a1" });
+    discard.focus();
+    rerender(<Two a={["a0", "a1", "a2"]} b={["b0", "b1"]} busy />);
+    fireEvent.focusOut(discard, { relatedTarget: null });
+    discard.blur();
+    await act(async () => {});
+    screen.getByRole("button", { name: "Elsewhere" }).focus();
+    rerender(<Two a={["a0", "a2"]} b={["b0", "b1"]} busy={false} />);
+
+    // Later, Unstage on b0: b0 moves from Staged to Unstaged.
+    const unstage = screen.getByRole("button", { name: "Unstage b0" });
+    unstage.focus();
+    rerender(<Two a={["a0", "a2"]} b={["b0", "b1"]} busy />);
+    fireEvent.focusOut(unstage, { relatedTarget: null });
+    unstage.blur();
+    await act(async () => {});
+    rerender(<Two a={["a0", "a2", "b0"]} b={["b1"]} busy={false} />);
+
+    // Focus stays in Staged, on the row that took b0's place.
+    expect(screen.getByRole("button", { name: "b1" })).toHaveFocus();
+  });
 });

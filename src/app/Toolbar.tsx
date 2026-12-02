@@ -55,7 +55,7 @@ function ToolbarAction({
         type="button"
         className={styles.action}
         aria-disabled={action.disabled || undefined}
-        onClick={action.perform}
+        onClick={() => action.perform()}
       >
         <Icon aria-hidden="true" size={16} strokeWidth={1.75} />
         <span className={styles.actionLabel}>{label}</span>

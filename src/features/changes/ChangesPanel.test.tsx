@@ -7,6 +7,7 @@ import type { RepoTab } from "../../app/store/tabs";
 import { Toaster, toast } from "../../design/primitives";
 import { initI18n } from "../../i18n";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
+import type { StatusEntry } from "../../ipc/bindings/StatusEntry";
 import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { appInfo } from "../../ipc/commands";
 import {
@@ -23,6 +24,8 @@ import { useGitActionStore } from "../actions/useGitAction";
 import { useDiffView } from "../commit-detail/diffStore";
 import { resetGitReadiness } from "../git/useGitReady";
 import { WIP } from "../graph/selection";
+import { resetRepoGenerations } from "../repo/generation";
+import { invalidateRepo } from "../repo/invalidateRepo";
 import { useSettings } from "../settings/store";
 import { ChangesPanel } from "./ChangesPanel";
 import { useCommitDraft } from "./commitDraft";
@@ -72,14 +75,15 @@ const plan = (id: string, risky: OpPlanView["risky"] = null): OpPlanView => ({
   risky,
 });
 
-function renderPanel() {
+function renderPanel(client = createQueryClient()) {
   render(
-    <QueryClientProvider client={createQueryClient()}>
+    <QueryClientProvider client={client}>
       <ChangesPanel tab={TAB} />
       <GitActionHost />
       <Toaster dismissLabel="Dismiss" />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 const section = (name: RegExp) => screen.getByRole("region", { name });
@@ -380,5 +384,129 @@ describe("ChangesPanel", () => {
     await user.type(within(composer).getByRole("textbox", { name: "Summary" }), "Fix");
     await user.click(within(composer).getByRole("button", { name: "Commit" }));
     await waitFor(() => expect(planCommit).toHaveBeenCalledWith("/r/a", "Fix", false));
+  });
+
+  describe("focus after a dialog-driven row action", () => {
+    beforeEach(() => {
+      resetRepoGenerations();
+      useSettings.setState({ showCommandPreview: true });
+    });
+
+    /** `status` once the write ran; `repo-changed` (generation 2) follows it. */
+    function writeLeaves(status: WorkingStatus) {
+      vi.mocked(runPlan).mockImplementation(async () => {
+        vi.mocked(getStatus).mockResolvedValue(status);
+        return { generation: 2 };
+      });
+    }
+    const without = (paths: string[], over: Partial<WorkingStatus> = {}): WorkingStatus => ({
+      ...STATUS,
+      unstaged: STATUS.unstaged.filter((e) => !paths.includes(e.path)),
+      untracked: STATUS.untracked.filter((e) => !paths.includes(e.path)),
+      staged: STATUS.staged.filter((e) => !paths.includes(e.path)),
+      ...over,
+    });
+    const repoChanged = (client: ReturnType<typeof createQueryClient>) =>
+      act(() => invalidateRepo("/r/a", { worktree: true, generation: 2 }, client));
+
+    it("Space-stage, then Run in the preview: focus goes to the row now in its place", async () => {
+      const user = userEvent.setup();
+      const client = renderPanel();
+      await ready();
+      writeLeaves(
+        without(["src/app.ts"], {
+          staged: [...STATUS.staged, { path: "src/app.ts", oldPath: null, kind: "modified" }],
+        }),
+      );
+      row("src/app.ts").focus();
+      await user.keyboard(" ");
+      const dialog = await screen.findByRole("dialog", { name: /Run this Git command/ });
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "stage"));
+      // The preview stays until the list shows the write's result.
+      expect(dialog).toBeInTheDocument();
+
+      repoChanged(client);
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(row("src/gone.ts")).toHaveFocus());
+      expect(within(section(/^Unstaged/)).getByRole("button", { name: /gone\.ts/ })).toBe(
+        document.activeElement,
+      );
+    });
+
+    it("Discard, then confirm: focus goes to the row now in its place", async () => {
+      const user = userEvent.setup();
+      vi.mocked(planDiscard).mockResolvedValue(
+        plan("discard", { kind: "discardChanges", revert: ["src/gone.ts"], delete: [] }),
+      );
+      const client = renderPanel();
+      await ready();
+      writeLeaves(without(["src/gone.ts"]));
+      row("src/gone.ts").focus();
+      await user.tab();
+      expect(actionOf("src/gone.ts", "Discard")).toHaveFocus();
+      await user.keyboard("{Enter}");
+      const dialog = await screen.findByRole("alertdialog", { name: "Discard changes?" });
+      await user.click(within(dialog).getByRole("button", { name: "Discard" }));
+      await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "discard"));
+      expect(dialog).toBeInTheDocument();
+
+      repoChanged(client);
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(row("src/notes.txt")).toHaveFocus());
+    });
+
+    it("the last row of a section moves focus to the nearest row of the other one", async () => {
+      const user = userEvent.setup();
+      const one: WorkingStatus = { ...STATUS, staged: [STATUS.staged[0] as StatusEntry] };
+      vi.mocked(getStatus).mockResolvedValue(one);
+      const client = renderPanel();
+      await ready();
+      writeLeaves({
+        ...one,
+        staged: [],
+        unstaged: [...STATUS.unstaged, { path: "docs/guide.md", oldPath: null, kind: "modified" }],
+      });
+      row("docs/guide.md").focus();
+      await user.keyboard(" ");
+      await screen.findByRole("dialog", { name: /Run this Git command/ });
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "unstage"));
+
+      repoChanged(client);
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      // Staged sits below Unstaged: its nearest row is Unstaged's last.
+      await waitFor(() => expect(row("src/notes.txt")).toHaveFocus());
+    });
+
+    it("with nothing left to list, focus goes to the panel", async () => {
+      const user = userEvent.setup();
+      const one: WorkingStatus = {
+        ...STATUS,
+        staged: [],
+        unstaged: [],
+        untracked: [STATUS.untracked[0] as StatusEntry],
+        conflicted: [],
+      };
+      vi.mocked(getStatus).mockResolvedValue(one);
+      vi.mocked(planDiscard).mockResolvedValue(
+        plan("discard", { kind: "discardChanges", revert: [], delete: ["src/notes.txt"] }),
+      );
+      const client = renderPanel();
+      await screen.findByRole("region", { name: /Unstaged/ });
+      await waitFor(() => expect(actionOf("src/notes.txt", "Discard")).toBeEnabled());
+      writeLeaves({ ...one, untracked: [], isClean: true });
+      await user.click(actionOf("src/notes.txt", "Discard"));
+      const dialog = await screen.findByRole("alertdialog", { name: "Discard changes?" });
+      await user.click(within(dialog).getByRole("button", { name: "Discard" }));
+      await waitFor(() => expect(runPlan).toHaveBeenCalled());
+
+      repoChanged(client);
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      await waitFor(() =>
+        expect(document.activeElement).toContainElement(screen.getByText("No changes")),
+      );
+      expect(document.activeElement).not.toBe(document.body);
+    });
   });
 });

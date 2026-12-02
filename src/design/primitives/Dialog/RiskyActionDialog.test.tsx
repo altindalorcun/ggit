@@ -3,12 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { RiskyActionDialog } from ".";
 
-function renderRisky() {
+function renderRisky(running = false) {
   const onConfirm = vi.fn();
   const onCancel = vi.fn();
   render(
     <RiskyActionDialog
       open
+      running={running}
       title="Force push to origin/main?"
       consequence="This overwrites 3 commits on the remote that are not in your branch."
       command="git push --force-with-lease origin main"
@@ -53,5 +54,19 @@ describe("RiskyActionDialog", () => {
 
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("stays open while the action runs: confirm shows progress, nothing cancels it", async () => {
+    const user = userEvent.setup();
+    const { onConfirm, onCancel } = renderRisky(true);
+
+    expect(screen.getByRole("button", { name: "Force Push" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Force Push" }));
+
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   });
 });

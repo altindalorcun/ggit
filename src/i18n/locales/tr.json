@@ -377,12 +377,18 @@
       "title": "Komut Günlüğünü Göster/Gizle",
       "description": "ggit'in çalıştırdığı her Git komutu ve çıktısı."
     },
+    "toggleCommandPreview": {
+      "title": "Çalıştırmadan Önce Komut Önizlemesini Göster",
+      "description": "Her değişiklikten önce çalışacak Git komutlarını Çalıştır ve İptal seçenekleriyle gösterir.",
+      "on": "Komut önizlemesi açıldı.",
+      "off": "Komut önizlemesi kapatıldı."
+    },
     "refresh": {
       "title": "Yenile",
       "description": "Repoyu diskten yeniden okuyun."
     },
     "openRepository": {
-      "title": "Repo Aç…",
+      "title": "Repoyu Aç…",
       "description": "Bu bilgisayardaki bir klasörden Git reposu açın."
     },
     "newTab": {

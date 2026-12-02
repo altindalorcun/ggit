@@ -22,7 +22,7 @@ export function usePaletteShortcut(actions: readonly RepoAction[]): void {
     if (id === undefined) continue;
     handlers[id] = action.disabled
       ? () => toast(action.disabledReason ?? action.title, { kind: "info" })
-      : action.perform;
+      : () => action.perform();
   }
   handlers.commandPalette = () => {
     const { step, show } = usePalette.getState();

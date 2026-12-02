@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { RepoTab } from "../../app/store/tabs";
+import type { ReturnFocus } from "../../design/primitives";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import type { IpcError } from "../../ipc/errors";
 import { getRefs } from "../../ipc/repo";
@@ -55,6 +56,8 @@ export interface TabWriteOptions {
   movesHead?: boolean;
   /** The write merges this branch (as shown): once git is done, a toast says how it ended. */
   mergeSource?: string;
+  /** Where focus goes as the write's dialog closes (see `GitActionOptions.returnFocus`). */
+  returnFocus?: ReturnFocus;
 }
 
 /**
@@ -103,7 +106,7 @@ export function useTabWrite(tab: RepoTab) {
 
   function write(
     makePlan: (repoId: string) => Promise<OpPlanView>,
-    { movesHead = false, mergeSource }: TabWriteOptions = {},
+    { movesHead = false, mergeSource, returnFocus }: TabWriteOptions = {},
   ): void {
     const repoId = tab.repoId;
     if (repoId === null) return;
@@ -132,7 +135,7 @@ export function useTabWrite(tab: RepoTab) {
       if (e.kind === "mergeConflict") conflicted = true;
       return onError(e);
     };
-    void run(plan, { onError: handle }).then(async (outcome) => {
+    void run(plan, { onError: handle, returnFocus }).then(async (outcome) => {
       if (conflicted) {
         // The conflicted state is reached as git returns; its event is newer than `baseline`.
         const fresh = await refsAfterWrite(client, repoId, baseline + 1, null);

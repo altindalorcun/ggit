@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { Button } from "../Button";
 import { Dialog } from "./Dialog";
+import type { ReturnFocus } from "./Dialog";
 import styles from "./Dialog.module.css";
 
 export interface RiskyActionDialogProps {
@@ -17,12 +18,17 @@ export interface RiskyActionDialogProps {
   cancelLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
+  /** The confirmed action is running: confirm shows progress, and nothing closes the dialog. */
+  running?: boolean;
+  /** Where focus goes once closed (see `Dialog`). */
+  returnFocus?: ReturnFocus;
 }
 
 /**
  * Confirmation for destructive or hard-to-undo git operations. Cancel holds the
  * initial focus (so a stray Enter is safe), the scrim does not dismiss, Esc
- * cancels, and confirm fires at most once per opening.
+ * cancels, and confirm fires at most once per opening. While the confirmed action
+ * runs it stays up, showing progress, and can't be cancelled.
  */
 export function RiskyActionDialog({
   open,
@@ -34,6 +40,8 @@ export function RiskyActionDialog({
   cancelLabel,
   onConfirm,
   onCancel,
+  running = false,
+  returnFocus,
 }: RiskyActionDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmedRef = useRef(false);
@@ -52,18 +60,19 @@ export function RiskyActionDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) onCancel();
+        if (!next && !running) onCancel();
       }}
       role="alertdialog"
+      returnFocus={returnFocus}
       title={title}
       description={consequence}
       initialFocusRef={cancelRef}
       actions={
         <>
-          <Button ref={cancelRef} variant="secondary" onClick={onCancel}>
+          <Button ref={cancelRef} variant="secondary" disabled={running} onClick={onCancel}>
             {cancelLabel}
           </Button>
-          <Button variant="danger" onClick={confirm}>
+          <Button variant="danger" loading={running} onClick={confirm}>
             {confirmLabel}
           </Button>
         </>

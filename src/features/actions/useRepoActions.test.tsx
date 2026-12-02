@@ -303,6 +303,7 @@ describe("useRepoActions", () => {
       "mergeInto",
       "commandPalette",
       "toggleCommandLog",
+      "toggleCommandPreview",
       "refresh",
       "openRepository",
       "newTab",

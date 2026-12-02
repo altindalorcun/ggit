@@ -1,6 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { queryClient } from "../../app/queryClient";
-import { noteGraphGeneration, noteRefsChanged, refsFreshThrough } from "./generation";
+import {
+  noteGraphGeneration,
+  noteRepoRefresh,
+  noteRefsChanged,
+  refsFreshThrough,
+} from "./generation";
 
 /** What changed in a repository (the scopes of a `repo-changed` event). */
 export interface RepoChangeScope {
@@ -27,6 +32,9 @@ export interface RepoChangeScope {
  * pages already loaded removes nothing. A refs change whose `generation` the cached refs
  * are already fresh through (a write read them right after it returned, see
  * `useTabWrite`) leaves them as they are.
+ *
+ * A change with a `generation` is recorded with a promise of its refetches settling, for
+ * `whenRepoRefreshed` (a dialog gives focus back once the write's result shows).
  */
 export function invalidateRepo(
   repoId: string,
@@ -34,6 +42,7 @@ export function invalidateRepo(
   client: QueryClient = queryClient,
 ): void {
   const graphChanged = scope.refs === true || scope.config === true;
+  const refetches: Promise<void>[] = [];
   if (graphChanged) {
     if (scope.graphGeneration === undefined) {
       client.removeQueries({ queryKey: ["graph", repoId] });
@@ -46,11 +55,14 @@ export function invalidateRepo(
     }
     const covered = scope.generation !== undefined && scope.generation <= refsFreshThrough(repoId);
     if (scope.generation !== undefined) noteRefsChanged(repoId, scope.generation);
-    if (!covered) void client.invalidateQueries({ queryKey: ["refs", repoId] });
-    void client.invalidateQueries({ queryKey: ["divergence", repoId] });
+    if (!covered) refetches.push(client.invalidateQueries({ queryKey: ["refs", repoId] }));
+    refetches.push(client.invalidateQueries({ queryKey: ["divergence", repoId] }));
   }
   if (graphChanged || scope.worktree === true) {
-    void client.invalidateQueries({ queryKey: ["status", repoId] });
-    void client.invalidateQueries({ queryKey: ["worktreeDiff", repoId] });
+    refetches.push(client.invalidateQueries({ queryKey: ["status", repoId] }));
+    refetches.push(client.invalidateQueries({ queryKey: ["worktreeDiff", repoId] }));
+  }
+  if (scope.generation !== undefined) {
+    noteRepoRefresh(repoId, scope.generation, Promise.allSettled(refetches));
   }
 }

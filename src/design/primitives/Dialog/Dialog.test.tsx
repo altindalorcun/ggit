@@ -111,4 +111,71 @@ describe("Dialog", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() => expect(document.querySelector("main")).toHaveFocus());
   });
+
+  it("gives focus to what its returnFocus resolver names at close, over the stored element", async () => {
+    function Opener({ resolve }: { resolve: () => HTMLElement | null }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <main>
+          <button type="button" onClick={() => setOpen(true)}>
+            Stage…
+          </button>
+          <button type="button">Neighbour</button>
+          <Dialog open={open} onOpenChange={setOpen} title="Run?" returnFocus={resolve}>
+            <input aria-label="Branch name" />
+          </Dialog>
+        </main>
+      );
+    }
+    const user = userEvent.setup();
+    let calls = 0;
+    const resolve = () => {
+      calls += 1;
+      return screen.getByRole("button", { name: "Neighbour" });
+    };
+    render(<Opener resolve={resolve} />);
+    await user.click(screen.getByRole("button", { name: "Stage…" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Branch name" })).toHaveFocus());
+    // Asked only once the dialog closes, when the page has settled.
+    expect(calls).toBe(0);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Neighbour" })).toHaveFocus());
+  });
+
+  it("falls back to the stored element when the resolver names nothing, and makes a container focusable", async () => {
+    function Opener({ resolve }: { resolve: () => HTMLElement | null }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <main>
+          <button type="button" onClick={() => setOpen(true)}>
+            Stage…
+          </button>
+          <section aria-label="Changes" />
+          <Dialog open={open} onOpenChange={setOpen} title="Run?" returnFocus={resolve}>
+            <input aria-label="Branch name" />
+          </Dialog>
+        </main>
+      );
+    }
+    const user = userEvent.setup();
+    let target: "none" | "section" = "none";
+    const resolve = () =>
+      target === "none" ? null : screen.getByRole("region", { name: "Changes" });
+    render(<Opener resolve={resolve} />);
+    const opener = screen.getByRole("button", { name: "Stage…" });
+    await user.click(opener);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Branch name" })).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+
+    target = "section";
+    await user.click(opener);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Branch name" })).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("region", { name: "Changes" })).toHaveFocus());
+  });
 });

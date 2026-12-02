@@ -199,7 +199,11 @@ describe("AppShell", () => {
       within(palette)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["Open Repository…⌘O", "Show or Hide Command Log⌘J"]);
+    ).toEqual([
+      "Open Repository…⌘O",
+      "Show or Hide Command Log⌘J",
+      "Show Command Preview Before Running",
+    ]);
     await user.keyboard("{ArrowDown}{Enter}");
     expect(useCommandLog.getState().open).toBe(true);
   });

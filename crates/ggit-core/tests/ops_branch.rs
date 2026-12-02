@@ -214,7 +214,12 @@ async fn checkout_remote_branch_without_local_creates_a_tracking_branch() {
         },
     )
     .unwrap();
-    assert_eq!(args(&plan), [["switch", "--track", "origin/feat"]]);
+    // ggit names the local branch itself: git's own guess drops only the first path
+    // component, which is wrong for remotes whose name contains `/`.
+    assert_eq!(
+        args(&plan),
+        [["switch", "-c", "feat", "--track", "origin/feat"]]
+    );
     run(&local, &plan).await.unwrap();
     assert_eq!(local.git(&["symbolic-ref", "--short", "HEAD"]), "feat");
     assert_eq!(
@@ -280,6 +285,45 @@ fn checkout_remote_uses_the_longest_remote_prefix() {
         )),
         ErrorKind::InvalidRefName
     );
+}
+
+#[tokio::test]
+async fn checkout_remote_with_a_slash_in_its_name_keeps_the_branch_name() {
+    let src = test_repo();
+    src.commit("a.txt", "a", "first");
+    src.branch("feature/x");
+    let t = test_repo();
+    t.commit("b.txt", "b", "local");
+    let url = src.path().to_string_lossy().into_owned();
+    t.git(&["remote", "add", "team/alpha", &url]);
+    t.git(&["fetch", "-q", "--all"]);
+    let repo = open(t.path()).unwrap();
+    let plan = plan_checkout(
+        &repo,
+        CheckoutTarget::Remote {
+            full_name: "team/alpha/feature/x".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        args(&plan),
+        [[
+            "switch",
+            "-c",
+            "feature/x",
+            "--track",
+            "team/alpha/feature/x"
+        ]]
+    );
+    run(&t, &plan).await.unwrap();
+    assert_eq!(t.git(&["symbolic-ref", "--short", "HEAD"]), "feature/x");
+    assert_eq!(
+        t.git(&["rev-parse", "--abbrev-ref", "@{u}"]),
+        "team/alpha/feature/x"
+    );
+    assert!(t
+        .try_git(&["rev-parse", "--verify", "refs/heads/alpha/feature/x"])
+        .is_err());
 }
 
 #[tokio::test]

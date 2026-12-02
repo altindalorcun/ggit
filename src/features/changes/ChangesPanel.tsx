@@ -1,11 +1,13 @@
 import { CircleCheck, Minus, Plus, RotateCw, Undo2 } from "lucide-react";
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { RepoTab } from "../../app/store/tabs";
 import { FileList, FilePath } from "../../design/FileList";
+import type { FileListHandle } from "../../design/FileList";
 import { isMac } from "../../design/platform";
 import { Button, IconButton } from "../../design/primitives";
+import type { ReturnFocus } from "../../design/primitives";
 import type { DiffSide } from "../../ipc/bindings/DiffSide";
 import type { StatusEntry } from "../../ipc/bindings/StatusEntry";
 import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
@@ -93,7 +95,8 @@ export interface ChangesPanelProps {
  * with Stage / Unstage / Discard per file or per selection, Stage All / Unstage All,
  * Space to toggle the focused row, conflicted files listed read-only, and the commit
  * composer at the bottom. Every write goes through `useGitAction` (Command Preview,
- * Risky Action dialog for Discard).
+ * Risky Action dialog for Discard). After a row's action, its dialog gives focus to the
+ * row now in the acted row's place (see `returnFocusFor`).
  */
 export function ChangesPanel({ tab }: ChangesPanelProps) {
   const { t } = useTranslation();
@@ -109,30 +112,72 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
     () => (status.data ? sectionsOf(status.data) : { unstaged: [], staged: [] }),
     [status.data],
   );
+  // Read by a dialog's focus resolver as it closes, after the refresh: the rows by then.
+  const sectionsNow = useRef(sections);
+  useLayoutEffect(() => {
+    sectionsNow.current = sections;
+  });
+  const panelRef = useRef<HTMLDivElement>(null);
+  const unstagedList = useRef<FileListHandle>(null);
+  const stagedList = useRef<FileListHandle>(null);
+  const lists: Record<SectionId, typeof unstagedList> = {
+    unstaged: unstagedList,
+    staged: stagedList,
+  };
+
+  /**
+   * Where focus goes after an action on `item` in `section` (asked once its dialog closes,
+   * the list refreshed): the row now at its index (clamped) in the same section; with that
+   * section empty, the nearest row of the other one (Staged sits below Unstaged); with
+   * both empty, the panel. Rows are found by their keys.
+   */
+  function returnFocusFor(section: SectionId, item: ChangeItem): ReturnFocus {
+    const index = Math.max(
+      0,
+      sections[section].findIndex((i) => itemKey(i) === itemKey(item)),
+    );
+    const at = (s: SectionId, i: number): HTMLElement | null => {
+      const items = sectionsNow.current[s];
+      const target = items[Math.min(i, items.length - 1)];
+      if (target === undefined) return null;
+      const list = lists[s].current;
+      // A virtualized row out of view: the list itself, rather than the other section.
+      return list?.row(itemKey(target)) ?? list?.container() ?? null;
+    };
+    const other: SectionId = section === "unstaged" ? "staged" : "unstaged";
+    return () =>
+      at(section, index) ??
+      at(other, section === "unstaged" ? 0 : Number.POSITIVE_INFINITY) ??
+      panelRef.current;
+  }
 
   /** Runs a write; a batch that ran clears the selection (its rows moved or went away). */
   const act = useCallback(
-    async (makePlan: () => ReturnType<typeof planStage>) => {
-      if (isExecuted(await run(makePlan))) setSelection(NO_SELECTION);
+    async (makePlan: () => ReturnType<typeof planStage>, returnFocus?: ReturnFocus) => {
+      if (isExecuted(await run(makePlan, { returnFocus }))) setSelection(NO_SELECTION);
     },
     [run],
   );
   const id = repoId ?? "";
-  const stage = (items: readonly ChangeItem[]) =>
-    act(() =>
-      planStage(
-        id,
-        items.map((i) => i.entry.path),
-      ),
+  const stage = (items: readonly ChangeItem[], returnFocus?: ReturnFocus) =>
+    act(
+      () =>
+        planStage(
+          id,
+          items.map((i) => i.entry.path),
+        ),
+      returnFocus,
     );
-  const unstage = (items: readonly ChangeItem[]) =>
-    act(() => planUnstage(id, unstagePaths(items.map((i) => i.entry))));
-  const discard = (items: readonly ChangeItem[]) =>
-    act(() =>
-      planDiscard(
-        id,
-        items.map((i) => i.entry.path),
-      ),
+  const unstage = (items: readonly ChangeItem[], returnFocus?: ReturnFocus) =>
+    act(() => planUnstage(id, unstagePaths(items.map((i) => i.entry))), returnFocus);
+  const discard = (items: readonly ChangeItem[], returnFocus?: ReturnFocus) =>
+    act(
+      () =>
+        planDiscard(
+          id,
+          items.map((i) => i.entry.path),
+        ),
+      returnFocus,
     );
 
   const isSelected = (section: SectionId, item: ChangeItem) =>
@@ -174,7 +219,8 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
     e.preventDefault();
     if (disabled || e.repeat) return;
     const items = targets(section, item);
-    void (section === "unstaged" ? stage(items) : unstage(items));
+    const back = returnFocusFor(section, item);
+    void (section === "unstaged" ? stage(items, back) : unstage(items, back));
   }
 
   const isCurrent = (item: ChangeItem) =>
@@ -223,6 +269,7 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
         items={items}
         getKey={itemKey}
         label={t(section === "unstaged" ? "changes.unstaged" : "changes.staged")}
+        handleRef={lists[section]}
         className={styles.list}
         renderRow={renderRow}
         isCurrent={isCurrent}
@@ -240,7 +287,7 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
                 command={describeCommand("discard")}
                 tabIndex={tabIndex}
                 disabled={disabled}
-                onClick={() => void discard(targets(section, item))}
+                onClick={() => void discard(targets(section, item), returnFocusFor(section, item))}
               />
               <IconButton
                 icon={Plus}
@@ -250,7 +297,7 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
                 command={describeCommand("stage")}
                 tabIndex={tabIndex}
                 disabled={disabled}
-                onClick={() => void stage(targets(section, item))}
+                onClick={() => void stage(targets(section, item), returnFocusFor(section, item))}
               />
             </>
           ) : (
@@ -262,7 +309,7 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
               command={describeCommand("unstage")}
               tabIndex={tabIndex}
               disabled={disabled}
-              onClick={() => void unstage(targets(section, item))}
+              onClick={() => void unstage(targets(section, item), returnFocusFor(section, item))}
             />
           )
         }
@@ -354,7 +401,7 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
   }
 
   return (
-    <div className={styles.panel}>
+    <div ref={panelRef} className={styles.panel}>
       <header className={styles.header}>
         <h2 className={styles.title}>{t("changes.title")}</h2>
         <IconButton

@@ -3,6 +3,7 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
 import { toast } from "../../design/primitives";
+import type { ReturnFocus } from "../../design/primitives";
 import type { ExecResult } from "../../ipc/bindings/ExecResult";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import { toIpcError } from "../../ipc/errors";
@@ -10,6 +11,7 @@ import type { IpcError } from "../../ipc/errors";
 import { runPlan } from "../../ipc/repo";
 import { displayOutput } from "./commandText";
 import { isGitReady, useGitReady } from "../git/useGitReady";
+import { whenRepoRefreshed } from "../repo/generation";
 import { useSettings } from "../settings/store";
 
 /** A plan waiting for the user in `GitActionHost` (Risky Action dialog or Command Preview). */
@@ -19,6 +21,8 @@ export interface PendingAction {
   run(): Promise<void>;
   /** Closes the dialog; the action resolves `null`. */
   cancel(): void;
+  /** Where the dialog gives focus back as it closes (see `GitActionOptions.returnFocus`). */
+  returnFocus?: ReturnFocus;
 }
 
 interface GitActionState {
@@ -52,6 +56,22 @@ export interface GitActionOptions {
    * (e.g. inline help), so no toast is shown; `run` still resolves `null`.
    */
   onError?: (error: IpcError) => boolean;
+  /**
+   * Where focus goes when the action's dialog (Command Preview or Risky Action) closes,
+   * asked at that moment: e.g. the row now where the acted-on row was. With it, a dialog
+   * whose plan ran stays up until the `repo-changed` refresh that follows has settled, so
+   * the answer sees the write's result. Its answer wins over the element that had focus
+   * as the dialog opened, which stays the fallback.
+   */
+  returnFocus?: ReturnFocus;
+}
+
+/** The next frame (a timer where there are none), so React has rendered what just changed. */
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => resolve());
+    else setTimeout(resolve, 0);
+  });
 }
 
 /**
@@ -75,7 +95,8 @@ export function toastGitError(error: unknown, t: TFunction): void {
  * Command Preview setting on, the exact command lines are shown with Run/Cancel. The
  * plan then runs once via `runPlan`. Failures become a translated toast (unless
  * `opts.onError` handles them). Resolves a `GitActionOutcome`. `repo-changed` follows a
- * write that ran git, and refreshes what it touched.
+ * write that ran git, and refreshes what it touched. `opts.returnFocus` says where focus
+ * goes as the dialog closes (once that refresh has settled).
  *
  * `disabled` is what write controls should bind to.
  */
@@ -133,11 +154,18 @@ export function useGitAction(repoId: string | null) {
               run: async () => {
                 if (started || settled) return;
                 started = true;
-                settle(await execute());
+                const result = await execute();
+                if (result !== null && opts.returnFocus) {
+                  // Focus goes back once the list behind the dialog shows the write.
+                  await whenRepoRefreshed(repoId, result.generation);
+                  await nextFrame();
+                }
+                settle(result);
               },
               cancel: () => {
                 if (!started) settle(null);
               },
+              returnFocus: opts.returnFocus,
             },
           });
         });

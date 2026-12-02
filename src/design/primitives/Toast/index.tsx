@@ -11,9 +11,15 @@ export type ToastKind = "success" | "error" | "info";
 
 export interface ToastOptions {
   kind?: ToastKind;
-  /** Milliseconds before auto-dismiss. Defaults: 4 s, errors 8 s. Paused while hovered/focused. */
+  /**
+   * Milliseconds before auto-dismiss. Defaults: 4 s, errors 8 s. Paused while
+   * hovered/focused. Ignored for a toast with an `action`: it stays until used or dismissed.
+   */
   duration?: number;
-  /** One follow-up action (e.g. "Refresh"); clicking it also dismisses the toast. */
+  /**
+   * One follow-up action (e.g. "Refresh"); clicking it also dismisses the toast. A toast
+   * that offers one never dismisses itself: the user may still want it.
+   */
   action?: { label: string; onClick: () => void };
   /** Raw detail (e.g. git's stderr) behind a disclosure button labelled `label`. */
   details?: { label: string; text: string };
@@ -84,8 +90,9 @@ function ToastRow({
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
 
-  // Hovered, focused or showing its details: the reader isn't done with it yet.
-  const holding = paused || expanded;
+  // Hovered, focused or showing its details: the reader isn't done with it yet. One that
+  // offers an action waits for the user.
+  const holding = paused || expanded || entry.action !== undefined;
   useEffect(() => {
     if (holding) return;
     const timer = setTimeout(() => toast.dismiss(entry.id), entry.duration);

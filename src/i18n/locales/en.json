@@ -377,6 +377,12 @@
       "title": "Show or Hide Command Log",
       "description": "Every Git command ggit ran, with its output."
     },
+    "toggleCommandPreview": {
+      "title": "Show Command Preview Before Running",
+      "description": "Show the exact Git commands before each change, with Run and Cancel.",
+      "on": "Command Preview is on.",
+      "off": "Command Preview is off."
+    },
     "refresh": {
       "title": "Refresh",
       "description": "Read the repository from disk again."

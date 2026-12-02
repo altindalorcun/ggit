@@ -5,7 +5,7 @@ export type { IconButtonProps } from "./IconButton";
 export { Tooltip, TooltipProvider } from "./Tooltip";
 export type { TooltipProps } from "./Tooltip";
 export { Dialog, RiskyActionDialog } from "./Dialog";
-export type { DialogProps, RiskyActionDialogProps } from "./Dialog";
+export type { DialogProps, ReturnFocus, RiskyActionDialogProps } from "./Dialog";
 export { Toaster, toast } from "./Toast";
 export type { ToastKind, ToastOptions, ToasterProps } from "./Toast";
 export { TextField } from "./TextField";

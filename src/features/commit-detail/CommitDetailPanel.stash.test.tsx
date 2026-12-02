@@ -122,7 +122,7 @@ function PopNewest() {
     (a) => a.id === "popStash",
   );
   return (
-    <button type="button" aria-disabled={pop?.disabled || undefined} onClick={pop?.perform}>
+    <button type="button" aria-disabled={pop?.disabled || undefined} onClick={() => pop?.perform()}>
       pop newest
     </button>
   );

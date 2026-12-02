@@ -88,6 +88,29 @@ describe("toast + Toaster", () => {
     await waitForElementToBeRemoved(() => screen.queryByText("Stopped watching"));
   });
 
+  it("keeps a toast that carries an action until it is used or dismissed", async () => {
+    vi.useFakeTimers();
+    try {
+      render(<Toaster dismissLabel="Dismiss" />);
+      act(() => {
+        toast("Checkout stopped", {
+          kind: "error",
+          duration: 50,
+          action: { label: "Stash changes", onClick: () => {} },
+        });
+        toast("Fetched origin", { kind: "info", duration: 50 });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(screen.getByText("Checkout stopped")).toBeInTheDocument();
+      // A toast without an action keeps its timing.
+      expect(screen.queryByText("Fetched origin")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps raw details collapsed behind a disclosure button", async () => {
     const user = userEvent.setup();
     render(<Toaster dismissLabel="Dismiss" />);

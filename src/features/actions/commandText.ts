@@ -155,7 +155,7 @@ const COMMANDS: Record<WriteCommandKind, string> = {
   createBranch: "git branch <name> <start>",
   createBranchCheckout: "git switch -c <name> <start>",
   checkout: "git switch <branch>",
-  checkoutRemote: "git switch --track <remote>/<branch>",
+  checkoutRemote: "git switch -c <branch> --track <remote>/<branch>",
   checkoutDetached: "git switch --detach <commit>",
   renameBranch: "git branch -m <old> <new>",
   deleteBranch: "git branch -D <branch>",
