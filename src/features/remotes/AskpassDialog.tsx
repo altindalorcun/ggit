@@ -7,7 +7,7 @@ import { Button, Dialog, TextField } from "../../design/primitives";
 import type { AskpassPrompt } from "../../ipc/bindings/AskpassPrompt";
 import { answerAskpass } from "../../ipc/commands";
 import { onAskpassPrompt } from "../../ipc/events";
-import { displayOutput } from "../actions/commandText";
+import { displayOutput, escapeHidden } from "../actions/commandText";
 import { useNetworkOps } from "./useNetworkOps";
 import styles from "./AskpassDialog.module.css";
 
@@ -148,7 +148,8 @@ export function AskpassDialog() {
 
   const prompt = shown;
   const operation = op ? (op.label ?? t(`remotes.kind.${op.kind}`)) : t("askpass.unknownOperation");
-  const repo = tabName ?? current?.repoId?.split(/[\\/]/).pop();
+  const repoName = tabName ?? current?.repoId?.split(/[\\/]/).pop();
+  const repo = repoName === undefined ? undefined : escapeHidden(repoName);
   const confirm = prompt?.kind === "confirm";
 
   return (

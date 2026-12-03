@@ -346,6 +346,64 @@ async fn remember_pull_writes_local_config() {
     assert_eq!(args(&pull), [net(&["pull", "--progress"])]);
 }
 
+#[tokio::test]
+async fn remember_merge_with_pull_ff_only_also_writes_pull_ff_true() {
+    // M1: with `pull.ff=only`, a remembered `pull.rebase=false` alone still fails with
+    // "Not possible to fast-forward", so the diverged dialog would come back every time.
+    let (_remote, a, ours, theirs) = diverged();
+    a.git(&["config", "--local", "pull.ff", "only"]);
+    let plan = plan_remember_pull(&repo(&a), false).unwrap();
+    assert_eq!(
+        args(&plan),
+        [
+            ["config", "--local", "pull.rebase", "false"],
+            ["config", "--local", "pull.ff", "true"]
+        ]
+    );
+    for inv in &plan.invocations {
+        cli().run_invocation(a.path(), inv, None).await.unwrap();
+    }
+    let pull = plan_pull(&repo(&a), PullMode::Configured).unwrap();
+    assert_eq!(args(&pull), [net(&["pull", "--progress"])]);
+    run(&a, &pull).await.unwrap();
+    assert_eq!(rev(&a, "HEAD^1"), ours);
+    assert_eq!(rev(&a, "HEAD^2"), theirs);
+}
+
+#[tokio::test]
+async fn remember_rebase_with_pull_ff_only_also_writes_pull_ff_true() {
+    let (_remote, a, _ours, theirs) = diverged();
+    a.git(&["config", "--local", "pull.ff", "only"]);
+    let plan = plan_remember_pull(&repo(&a), true).unwrap();
+    assert_eq!(
+        args(&plan),
+        [
+            ["config", "--local", "pull.rebase", "true"],
+            ["config", "--local", "pull.ff", "true"]
+        ]
+    );
+    for inv in &plan.invocations {
+        cli().run_invocation(a.path(), inv, None).await.unwrap();
+    }
+    let pull = plan_pull(&repo(&a), PullMode::Configured).unwrap();
+    run(&a, &pull).await.unwrap();
+    assert_eq!(rev(&a, "HEAD~1"), theirs);
+}
+
+#[tokio::test]
+async fn dialog_pulls_override_pull_ff_only() {
+    for (mode, flag) in [
+        (PullMode::Merge, "--no-rebase"),
+        (PullMode::Rebase, "--rebase"),
+    ] {
+        let (_remote, a, _ours, _theirs) = diverged();
+        a.git(&["config", "--local", "pull.ff", "only"]);
+        let plan = plan_pull(&repo(&a), mode).unwrap();
+        assert_eq!(args(&plan), [net(&["pull", flag, "--progress"])]);
+        run(&a, &plan).await.unwrap();
+    }
+}
+
 // ---- push ----------------------------------------------------------------------------
 
 #[tokio::test]
@@ -734,6 +792,18 @@ async fn remote_plans_need_an_idle_repo() {
     );
 }
 
+#[test]
+fn command_preview_masks_url_passwords_but_the_invocation_keeps_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plan, _cd) = plan_clone("https://u:s3cret@h/r.git", &dir.path().join("r"), true).unwrap();
+    let shown = serde_json::to_string(&plan.view()).unwrap();
+    assert!(!shown.contains("s3cret"), "{shown}");
+    assert!(plan.invocations[0]
+        .args
+        .iter()
+        .any(|a| a.contains("s3cret")));
+}
+
 // ---- check_url -----------------------------------------------------------------------
 
 #[test]
@@ -1064,6 +1134,16 @@ fn network_failures_are_classified() {
         (
             OpKind::Clone,
             "Cloning into 'r'...\nfatal: could not read Username for 'https://h': terminal prompts disabled\n",
+            K::AuthFailed,
+        ),
+        (
+            OpKind::Pull,
+            "error: unable to read askpass response from '/x/ggit-askpass'\nfatal: could not read Password for 'https://bob@example.com': terminal prompts disabled\n",
+            K::AuthFailed,
+        ),
+        (
+            OpKind::Fetch,
+            "Host key verification failed.\nfatal: Could not read from remote repository.\n",
             K::AuthFailed,
         ),
         (

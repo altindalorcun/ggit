@@ -116,7 +116,12 @@ export function NetworkToolbarAction({
   function cancel() {
     if (!op || op.cancelling) return;
     useNetworkOps.getState().markCancelling(op.planId);
-    void cancelPlan(op.planId);
+    const { planId } = op;
+    cancelPlan(planId).catch((error: unknown) => {
+      // Let Cancel be pressed again.
+      console.error("ggit: could not cancel the operation", error);
+      useNetworkOps.getState().markCancelling(planId, false);
+    });
   }
 
   // While idle the menu trigger is switched off, but the element stays a plain button:

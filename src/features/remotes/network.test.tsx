@@ -222,6 +222,26 @@ describe("Fetch, Pull and Push in the toolbar", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("lets Cancel be pressed again when cancel_plan fails", async () => {
+    const user = userEvent.setup();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(cancelPlan).mockRejectedValueOnce(new Error("ipc down"));
+    const button = renderApp();
+    await waitFor(() => expect(button("Fetch")).not.toHaveAttribute("aria-disabled"));
+    const run = deferredRun();
+    await user.click(button("Fetch"));
+    await waitFor(() => expect(runPlan).toHaveBeenCalled());
+    act(() => button("Fetch").focus());
+    await user.keyboard("{Enter}");
+    await user.click(
+      within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Cancel Fetch" }),
+    );
+    await waitFor(() => expect(errors).toHaveBeenCalled());
+    await waitFor(() => expect(useNetworkOps.getState().ops.fetch?.cancelling).toBe(false));
+    errors.mockRestore();
+    await act(async () => run.reject({ kind: "cancelled", message: "cancelled" }));
+  });
+
   it("keeps write controls enabled during a fetch and disables them during a pull", async () => {
     const user = userEvent.setup();
     const button = renderApp();

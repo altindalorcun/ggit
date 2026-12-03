@@ -155,14 +155,29 @@ fn pull_configured(git: &gix::Repository, branch: &str) -> bool {
 }
 
 /// `git config --local pull.rebase <true|false>`: remembers the user's merge-or-rebase
-/// choice for this repository.
+/// choice for this repository. When `pull.ff` resolves to `only` (typically set
+/// globally), a plain `git pull` would still refuse diverged history whatever
+/// `pull.rebase` says, so `git config --local pull.ff true` is written too.
 pub fn plan_remember_pull(repo: &Repo, rebase: bool) -> Result<OpPlan, RepoError> {
-    ensure_idle(&repo.gix())?;
+    let git = repo.gix();
+    ensure_idle(&git)?;
     let value = if rebase { "true" } else { "false" };
-    Ok(OpPlan::single(
-        OpKind::Remote,
-        invocation(&["config", "--local", "pull.rebase", value], None),
-    ))
+    let mut invocations = vec![invocation(
+        &["config", "--local", "pull.rebase", value],
+        None,
+    )];
+    let ff_only = git
+        .config_snapshot()
+        .string("pull.ff")
+        .is_some_and(|v| v.as_ref() as &[u8] == b"only");
+    if ff_only {
+        invocations.push(invocation(&["config", "--local", "pull.ff", "true"], None));
+    }
+    Ok(OpPlan {
+        kind: OpKind::Remote,
+        invocations,
+        risky: None,
+    })
 }
 
 /// Pushes HEAD's branch.

@@ -176,7 +176,7 @@ impl OpPlan {
         self.invocations
             .iter()
             .map(|inv| CommandView {
-                args: inv.args.clone(),
+                args: crate::cli::redact_args(&inv.args),
                 stdin_preview: inv.stdin.as_deref().map(stdin_preview),
             })
             .collect()
@@ -369,6 +369,8 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
                 "^Authentication failed",
                 "Permission denied (publickey",
                 "^could not read Username",
+                "^could not read Password",
+                "Host key verification failed",
             ],
             ErrorKind::AuthFailed,
         ),

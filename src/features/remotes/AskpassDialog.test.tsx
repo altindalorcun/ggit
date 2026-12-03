@@ -77,6 +77,17 @@ describe("AskpassDialog", () => {
     expect(within(again).getByLabelText("Password")).toHaveValue("");
   });
 
+  it("spells out hidden characters in the tab name", async () => {
+    useTabs.setState({
+      tabs: [{ id: "tab:/r/a", repoId: "/r/a", path: "/r/a", name: "web\u202esite" }],
+      activeId: "tab:/r/a",
+    });
+    await renderDialog();
+    act(() => emit(prompt({})));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Fetch in web\\u202esite is asking:");
+  });
+
   it("names a clone, which has no Repository Tab, by its label", async () => {
     useNetworkOps.setState({
       ops: {

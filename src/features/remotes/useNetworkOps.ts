@@ -30,7 +30,7 @@ interface NetworkOpsState {
   start(op: Omit<NetworkOp, "progress">): void;
   /** Progress of a running operation; ignored for any other plan. */
   progress(planId: string, progress: Progress): void;
-  markCancelling(planId: string): void;
+  markCancelling(planId: string, cancelling?: boolean): void;
   finish(planId: string): void;
 }
 
@@ -43,10 +43,10 @@ export const useNetworkOps = create<NetworkOpsState>((set) => ({
       const op = s.ops[planId];
       return op ? { ops: { ...s.ops, [planId]: { ...op, progress } } } : s;
     }),
-  markCancelling: (planId) =>
+  markCancelling: (planId, cancelling = true) =>
     set((s) => {
       const op = s.ops[planId];
-      return op ? { ops: { ...s.ops, [planId]: { ...op, cancelling: true } } } : s;
+      return op ? { ops: { ...s.ops, [planId]: { ...op, cancelling } } } : s;
     }),
   finish: (planId) =>
     set((s) => {
