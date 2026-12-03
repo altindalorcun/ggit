@@ -1280,6 +1280,8 @@ impl Sessions {
     /// Runs a fetch, pull or push plan streamed: progress as `op-progress` events,
     /// cancellable with `cancel_plan(planId)`, credential prompts through `askpass`.
     ///
+    /// - The run is registered for `cancel_plan` first: a cancel while it waits for the
+    ///   write lock or is being verified ends it as `cancelled` before git starts.
     /// - The repository's network lock is tried, never waited for: while another
     ///   network plan runs, this one is `busy` (and used up).
     /// - A pull holds the write lock for its whole run, so other writes wait for it. A
@@ -1300,12 +1302,26 @@ impl Sessions {
             created_at,
             fingerprint,
         } = taken;
+        // Registered first: for the UI the operation runs from here, lock waits
+        // included, and a cancel at any point must stop it.
+        let op = NetOp::begin(
+            &self.running,
+            askpass,
+            plan_id,
+            Some(session.id()),
+            session.events.clone(),
+        );
+        let cancelled = || AppError::Git(GitError::Cancelled);
         let Ok(_network) = session.network_lock.try_lock() else {
             return Err(AppError::Busy);
         };
         let pinned = !matches!(fingerprint, Fingerprint::None);
         let mut write = match plan.kind == OpKind::Pull || pinned {
-            true => Some(session.write_lock.lock().await),
+            // A commit hook may hold the lock for minutes; a cancel ends the wait.
+            true => tokio::select! {
+                guard = session.write_lock.lock() => Some(guard),
+                () = op.cancelled() => return Err(cancelled()),
+            },
             false => None,
         };
         // Waiting for the lock may have outlived the plan.
@@ -1314,21 +1330,22 @@ impl Sessions {
         }
         let repo = session.repo()?;
         let stored = plan.clone();
-        match tokio::task::spawn_blocking(move || verify(&repo, &fingerprint, &stored)).await {
+        let verifying = tokio::task::spawn_blocking(move || verify(&repo, &fingerprint, &stored));
+        let checked = tokio::select! {
+            checked = verifying => checked,
+            () = op.cancelled() => return Err(cancelled()),
+        };
+        match checked {
             Ok(checked) => checked?,
             Err(e) => return Err(AppError::Internal(format!("background task failed: {e}"))),
         }
         if plan.kind != OpKind::Pull {
             write.take();
         }
-        let repo_id = session.id();
-        let op = NetOp::begin(
-            &self.running,
-            askpass,
-            plan_id,
-            Some(repo_id),
-            session.events.clone(),
-        );
+        // Nothing has run yet: a cancel up to here touches nothing and emits nothing.
+        if op.is_cancelled() {
+            return Err(cancelled());
+        }
         let result = op.run(cli, Some(&session.root), &plan).await;
         drop(op);
         let outcome = result.as_ref().map(|_| ()).map_err(AppError::kind);

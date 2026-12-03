@@ -16,8 +16,8 @@ pub async fn open_repository(
     state.sessions.open(path).await
 }
 
-/// Closes the session and stops its watcher; open credential prompts of its operations
-/// are cancelled.
+/// Closes the session and stops its watcher; its running network operations and their
+/// credential prompts are cancelled (`cancel_plan` for each).
 #[tauri::command]
 pub async fn close_repository(state: State<'_, AppState>, id: RepoId) -> Result<(), AppError> {
     state.sessions.close(&id);

@@ -74,25 +74,42 @@ pub(crate) enum Detached {
     Init(PathBuf),
 }
 
-/// The cancel tokens of the network operations running now, by plan id.
+/// A network operation running now: from `run_plan` taking its plan (lock waits
+/// included) until it ends.
+struct Running {
+    cancel: CancellationToken,
+    /// `None` for a clone.
+    repo_id: Option<RepoId>,
+}
+
+/// The network operations running now, by plan id.
 #[derive(Default)]
 pub(crate) struct RunningOps {
-    tokens: Mutex<HashMap<String, CancellationToken>>,
+    ops: Mutex<HashMap<String, Running>>,
 }
 
 impl RunningOps {
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, CancellationToken>> {
-        self.tokens.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Running>> {
+        self.ops.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Cancels the running operation `plan_id`; `false` when none runs under that id.
     pub(crate) fn cancel(&self, plan_id: &str) -> bool {
         match self.lock().get(plan_id) {
-            Some(token) => {
-                token.cancel();
+            Some(op) => {
+                op.cancel.cancel();
                 true
             }
             None => false,
+        }
+    }
+
+    /// Cancels every running operation of repository `repo_id` (its tab was closed).
+    pub(crate) fn cancel_repo(&self, repo_id: &str) {
+        for op in self.lock().values() {
+            if op.repo_id.as_deref() == Some(repo_id) {
+                op.cancel.cancel();
+            }
         }
     }
 
@@ -102,8 +119,9 @@ impl RunningOps {
     }
 }
 
-/// One network run's registrations: its cancel token and its askpass op. Both are
-/// dropped however the run ends.
+/// One network run's registrations: its cancel token and its askpass op. Taken as soon
+/// as the run starts, before any lock wait, so a cancel is never lost; both are dropped
+/// however the run ends.
 pub(crate) struct NetOp<'a> {
     running: &'a RunningOps,
     askpass: Option<&'a AskpassServer>,
@@ -125,7 +143,13 @@ impl<'a> NetOp<'a> {
         events: Arc<dyn SessionEvents>,
     ) -> NetOp<'a> {
         let cancel = CancellationToken::new();
-        running.lock().insert(plan_id.to_string(), cancel.clone());
+        running.lock().insert(
+            plan_id.to_string(),
+            Running {
+                cancel: cancel.clone(),
+                repo_id: repo_id.clone(),
+            },
+        );
         let paused = Arc::new(AtomicBool::new(false));
         if let Some(server) = askpass {
             server.register_op(plan_id, repo_id.clone(), paused.clone());
@@ -139,6 +163,15 @@ impl<'a> NetOp<'a> {
             cancel,
             paused,
         }
+    }
+
+    /// Resolves once the run is cancelled.
+    pub(crate) async fn cancelled(&self) {
+        self.cancel.cancelled().await
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
     }
 
     /// Runs the plan's invocations streamed, in `cwd` (`None` outside any repository),
@@ -510,6 +543,7 @@ mod tests {
     /// Reports progress, records its askpass op, then hangs until it is stopped.
     const HANG: &str = r#"printf '%s' "$GGIT_ASKPASS_OP" > "$DIR/op"
 printf 'Receiving objects:  10%% (1/10)\r' >&2
+echo $$ > "$DIR/pid"
 touch "$DIR/started"
 exec sleep 30"#;
 
@@ -517,7 +551,6 @@ exec sleep 30"#;
         r.unwrap_err().kind()
     }
 
-    #[cfg(unix)]
     async fn finished<T>(task: tokio::task::JoinHandle<T>) -> T {
         tokio::time::timeout(Duration::from_secs(10), task)
             .await
@@ -717,6 +750,63 @@ exec sleep 30"#;
         assert_eq!(kind(finished(pulling).await), K::Cancelled);
         finished(staging).await.unwrap();
         assert_eq!(n.t.git(&["diff", "--cached", "--name-only"]), "a.txt");
+    }
+
+    /// A pull waiting for the write lock (behind a slow commit hook, say) is already
+    /// running for the UI: cancelling it ends the wait, and git never runs.
+    #[tokio::test]
+    async fn a_network_op_cancelled_while_waiting_for_the_write_lock_never_runs() {
+        let n = net().await;
+        n.push_from_elsewhere("b.txt");
+        let head = n.t.git(&["rev-parse", "HEAD"]);
+        let session = n.s.get(&n.id).unwrap();
+        for plan in [
+            n.s.plan_pull(&n.id, PullMode::FfOnly).await.unwrap(),
+            n.s.plan_push(&n.id, None, false).await.unwrap(),
+        ] {
+            let held = session.write_lock.lock().await;
+            let running = n.spawn_run(&plan, &n.cli);
+            let id = plan.plan_id.clone();
+            let ops = n.s.clone();
+            eventually("the run to register", || ops.running.contains(&id)).await;
+            assert!(n.s.cancel_plan(&plan.plan_id, None), "cancel found the run");
+            // Resolves while the write lock is still held elsewhere.
+            assert_eq!(kind(finished(running).await), K::Cancelled);
+            drop(held);
+            assert!(!n.s.running.contains(&plan.plan_id));
+        }
+        assert!(!n.log.ran("pull") && !n.log.ran("push"), "git never ran");
+        assert_eq!(n.t.git(&["rev-parse", "HEAD"]), head);
+        assert!(
+            session.network_lock.try_lock().is_ok(),
+            "network lock released"
+        );
+        assert!(session.write_lock.try_lock().is_ok(), "write lock released");
+    }
+
+    /// Closing the tab stops its network operation: a pull left running could overlap
+    /// a write of a session opened again, which has fresh locks.
+    // A fake `git` is a shell script.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn closing_the_repository_cancels_its_running_network_ops() {
+        let n = net().await;
+        let fake = FakeGit::new(HANG);
+        let plan = n.s.plan_fetch_all(&n.id).await.unwrap();
+        let running = n.spawn_run(&plan, &fake.cli);
+        fake.started().await;
+        let pid = std::fs::read_to_string(fake.file("pid")).unwrap();
+        let pid = pid.trim().to_string();
+        n.s.close(&n.id);
+        assert_eq!(kind(finished(running).await), K::Cancelled);
+        assert!(!n.s.running.contains(&plan.plan_id));
+        let alive = std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "git's process is gone");
     }
 
     // A fake `git` is a shell script.

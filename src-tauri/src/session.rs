@@ -788,8 +788,10 @@ impl Sessions {
         Ok(summary)
     }
 
-    /// Forgets the session and stops its watcher.
+    /// Forgets the session, stops its watcher and cancels its running network
+    /// operations: a pull left running could overlap a write of a session opened again.
     pub fn close(&self, id: &str) {
+        self.running.cancel_repo(id);
         let removed = self.lock().remove(id);
         if let Some(session) = removed {
             session.stop_watching();
