@@ -104,6 +104,10 @@ export function GitActionHost() {
   const commands = plan?.commands ?? [];
   const copy = risky ? riskyCopy(risky, t) : null;
 
+  // The resolver names where focus goes once the write ran; a cancelled dialog gives focus
+  // back to the element that opened it.
+  const returnFocus = running ? shown?.returnFocus : undefined;
+
   function start(action: PendingAction) {
     setRunning(true);
     void action.run();
@@ -118,7 +122,7 @@ export function GitActionHost() {
       <RiskyActionDialog
         open={open && risky !== null}
         running={running}
-        returnFocus={shown?.returnFocus}
+        returnFocus={returnFocus}
         title={copy?.title ?? ""}
         consequence={risky ? describeConsequence(risky, t) : ""}
         confirmLabel={copy?.confirm ?? ""}
@@ -135,7 +139,7 @@ export function GitActionHost() {
         open={open && risky === null}
         commands={commands}
         running={running}
-        returnFocus={shown?.returnFocus}
+        returnFocus={returnFocus}
         onRun={(dontShowAgain) => {
           suppressPreview(dontShowAgain);
           if (shown) start(shown);

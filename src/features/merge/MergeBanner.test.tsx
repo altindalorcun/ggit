@@ -167,6 +167,21 @@ describe("MergeBanner", () => {
     await waitFor(() => expect(screen.getByRole("grid", { name: "Commit graph" })).toHaveFocus());
   });
 
+  it("returns focus to the Abort button when the abort dialog is cancelled", async () => {
+    const user = userEvent.setup();
+    renderBanner();
+    const abort = await screen.findByRole("button", { name: "Abort Merge" });
+    await waitFor(() => expect(abort).not.toHaveAttribute("aria-disabled"));
+
+    abort.focus();
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(abort).toHaveFocus());
+    expect(runPlan).not.toHaveBeenCalled();
+  });
+
   it("counts conflicts from the working-copy status, which follows files resolved elsewhere", async () => {
     vi.mocked(getStatus).mockResolvedValue(conflictedStatus(["a.txt"]));
     const client = renderBanner();

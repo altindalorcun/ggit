@@ -1,4 +1,5 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
@@ -68,5 +69,56 @@ describe("GitActionHost risky dialog", () => {
       act(() => useGitActionStore.setState({ pending: null }));
       unmount();
     }
+  });
+
+  describe("focus when cancelled", () => {
+    function pendingWith(risky: RiskyConsequence | null, resolver: () => HTMLElement | null) {
+      const plan: OpPlanView = {
+        planId: "p",
+        commands: [{ args: ["branch", "-D", "x"], stdinPreview: null }],
+        risky,
+      };
+      // Like the real action, `cancel` settles the action, which clears `pending`.
+      const cancel = vi.fn(() => useGitActionStore.setState({ pending: null }));
+      act(() =>
+        useGitActionStore.setState({
+          pending: { plan, run: vi.fn(async () => {}), cancel, returnFocus: resolver },
+        }),
+      );
+    }
+
+    it("returns to the opener, not the resolver, when a Risky dialog is cancelled", async () => {
+      const user = userEvent.setup();
+      const other = document.createElement("button");
+      document.body.append(other);
+      const resolver = vi.fn(() => other);
+      render(<button>Opener</button>);
+      render(<GitActionHost />);
+      const opener = screen.getByRole("button", { name: "Opener" });
+      opener.focus();
+      pendingWith({ kind: "abortMerge", changed: 1, conflicted: 0 }, resolver);
+      const dialog = await screen.findByRole("alertdialog");
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(opener).toHaveFocus());
+      expect(resolver).not.toHaveBeenCalled();
+      other.remove();
+    });
+
+    it("returns to the opener, not the resolver, when a Command Preview is escaped", async () => {
+      const user = userEvent.setup();
+      const other = document.createElement("button");
+      document.body.append(other);
+      const resolver = vi.fn(() => other);
+      render(<button>Opener</button>);
+      render(<GitActionHost />);
+      const opener = screen.getByRole("button", { name: "Opener" });
+      opener.focus();
+      pendingWith(null, resolver);
+      await screen.findByRole("dialog");
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(opener).toHaveFocus());
+      expect(resolver).not.toHaveBeenCalled();
+      other.remove();
+    });
   });
 });
