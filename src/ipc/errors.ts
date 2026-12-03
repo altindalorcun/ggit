@@ -57,6 +57,8 @@ const ERROR_KINDS: Record<ErrorKind, true> = {
   invalidUrl: true,
   noRemote: true,
   noUpstream: true,
+  notRebasing: true,
+  alreadyRepository: true,
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {

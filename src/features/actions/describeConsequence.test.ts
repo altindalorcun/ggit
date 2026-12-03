@@ -42,4 +42,39 @@ describe("describeConsequence", () => {
       "The merge will be stopped. No files have changes to reset.",
     );
   });
+
+  it("states what a force push and a rebase abort lose", async () => {
+    const i18n = await initI18n("en-US");
+    const t = i18n.t.bind(i18n);
+    const overwrite = (commits: number) =>
+      describeConsequence(
+        { kind: "overwriteRemote", remote: "origin", branch: "main", commits },
+        t,
+      );
+    expect(overwrite(2)).toBe(
+      "main on origin will be replaced with your branch. 2 commits on it are not in your branch and will be removed from the remote.",
+    );
+    expect(overwrite(1)).toBe(
+      "main on origin will be replaced with your branch. 1 commit on it is not in your branch and will be removed from the remote.",
+    );
+    expect(overwrite(0)).toBe(
+      "main on origin will be replaced with your branch. It has no commits you don't have, as of your last fetch.",
+    );
+    expect(overwrite(10_000)).toContain("10,000+ commits on it");
+    expect(
+      describeConsequence(
+        { kind: "overwriteRemote", remote: "o\u202e", branch: "m", commits: 0 },
+        t,
+      ),
+    ).not.toContain("\u202e");
+    expect(describeConsequence({ kind: "abortRebase", changed: 2, conflicted: 1 }, t)).toBe(
+      "Your branch returns to where it was before the rebase, and your changes in 2 files (1 still conflicted) will be reset.",
+    );
+    expect(describeConsequence({ kind: "abortRebase", changed: 1, conflicted: 0 }, t)).toBe(
+      "Your branch returns to where it was before the rebase, and your changes in 1 file will be reset.",
+    );
+    expect(describeConsequence({ kind: "abortRebase", changed: 0, conflicted: 0 }, t)).toBe(
+      "The rebase will be stopped and your branch returns to where it was. No files have changes to reset.",
+    );
+  });
 });

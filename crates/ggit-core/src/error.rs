@@ -81,6 +81,10 @@ pub enum ErrorKind {
     NoRemote,
     /// The branch has no upstream to pull from or push to.
     NoUpstream,
+    /// A rebase abort was requested but no rebase is in progress.
+    NotRebasing,
+    /// `git init` was asked for a directory that already is a repository.
+    AlreadyRepository,
     // GitError
     /// The git executable is missing (not on PATH).
     GitNotFound,

@@ -54,6 +54,20 @@ export function describeConsequence(risky: RiskyConsequence, t: TFunction): stri
             conflicted: risky.conflicted,
           })
         : t("gitAction.abortMerge", { count: risky.changed });
+    case "overwriteRemote":
+      return t("gitAction.overwriteRemote", {
+        count: risky.commits,
+        shown: formatCount(risky.commits, locale),
+        remote: escapeHidden(risky.remote),
+        branch: escapeHidden(risky.branch),
+      });
+    case "abortRebase":
+      return risky.conflicted > 0
+        ? t("gitAction.abortRebaseConflicted", {
+            count: risky.changed,
+            conflicted: risky.conflicted,
+          })
+        : t("gitAction.abortRebase", { count: risky.changed });
     case "discardChanges":
       break;
   }

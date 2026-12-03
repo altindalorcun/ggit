@@ -251,6 +251,14 @@
       "abortMerge": {
         "title": "Abort merge?",
         "confirm": "Abort merge"
+      },
+      "overwriteRemote": {
+        "title": "Overwrite the remote branch?",
+        "confirm": "Force push"
+      },
+      "abortRebase": {
+        "title": "Abort rebase?",
+        "confirm": "Abort rebase"
       }
     },
     "deleteFiles": "These files will be permanently deleted: {{files}}.",
@@ -271,6 +279,14 @@
     "abortMerge_other": "Your changes in {{count}} files will be reset to the state before the merge.",
     "abortMergeConflicted_one": "Your changes in {{count}} file ({{conflicted}} still conflicted) will be reset to the state before the merge.",
     "abortMergeConflicted_other": "Your changes in {{count}} files ({{conflicted}} still conflicted) will be reset to the state before the merge.",
+    "overwriteRemote_zero": "{{branch}} on {{remote}} will be replaced with your branch. It has no commits you don't have, as of your last fetch.",
+    "overwriteRemote_one": "{{branch}} on {{remote}} will be replaced with your branch. {{shown}} commit on it is not in your branch and will be removed from the remote.",
+    "overwriteRemote_other": "{{branch}} on {{remote}} will be replaced with your branch. {{shown}} commits on it are not in your branch and will be removed from the remote.",
+    "abortRebase_zero": "The rebase will be stopped and your branch returns to where it was. No files have changes to reset.",
+    "abortRebase_one": "Your branch returns to where it was before the rebase, and your changes in {{count}} file will be reset.",
+    "abortRebase_other": "Your branch returns to where it was before the rebase, and your changes in {{count}} files will be reset.",
+    "abortRebaseConflicted_one": "Your branch returns to where it was before the rebase, and your changes in {{count}} file ({{conflicted}} still conflicted) will be reset.",
+    "abortRebaseConflicted_other": "Your branch returns to where it was before the rebase, and your changes in {{count}} files ({{conflicted}} still conflicted) will be reset.",
     "details": "Details",
     "errors": {
       "notARepository": "This folder is no longer a Git repository.",
@@ -316,6 +332,8 @@
       "invalidUrl": "This URL can't be used for a remote.",
       "noRemote": "This repository has no remote.",
       "noUpstream": "This branch has no upstream branch.",
+      "notRebasing": "No rebase is in progress.",
+      "alreadyRepository": "This folder is already a Git repository.",
       "unknown": "Something went wrong."
     }
   },

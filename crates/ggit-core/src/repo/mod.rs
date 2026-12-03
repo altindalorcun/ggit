@@ -53,6 +53,22 @@ pub enum RepoError {
     NothingToStash,
     #[error("no merge is in progress")]
     NotMerging,
+    #[error("no rebase is in progress")]
+    NotRebasing,
+    /// The branch (short name) that has no upstream; `HEAD` when none is checked out.
+    #[error("{0} has no upstream branch")]
+    NoUpstream(String),
+    /// No remote is configured, or several are and none was chosen.
+    #[error("{0}")]
+    NoRemote(String),
+    /// `reason` is a stable code (`empty`, `leadingDash`, `extTransport`,
+    /// `controlCharacter`). The URL itself is never repeated: it may hold a password.
+    #[error("invalid remote URL: {reason}")]
+    InvalidUrl { reason: String },
+    #[error("{0}")]
+    DestinationNotEmpty(String),
+    #[error("{0} is already a Git repository")]
+    AlreadyRepository(String),
 }
 
 impl RepoError {
@@ -74,6 +90,12 @@ impl RepoError {
             RepoError::OperationInProgress(_) => ErrorKind::OperationInProgress,
             RepoError::NothingToStash => ErrorKind::NothingToStash,
             RepoError::NotMerging => ErrorKind::NotMerging,
+            RepoError::NotRebasing => ErrorKind::NotRebasing,
+            RepoError::NoUpstream(_) => ErrorKind::NoUpstream,
+            RepoError::NoRemote(_) => ErrorKind::NoRemote,
+            RepoError::InvalidUrl { .. } => ErrorKind::InvalidUrl,
+            RepoError::DestinationNotEmpty(_) => ErrorKind::DestinationNotEmpty,
+            RepoError::AlreadyRepository(_) => ErrorKind::AlreadyRepository,
         }
     }
 }

@@ -23,7 +23,6 @@ fn invalid(reason: &str) -> RepoError {
 /// `empty`, `leadingDash`, `reserved`, `invalidSequence`, `invalidCharacter`,
 /// `trailingSlashOrDot`, `lockSuffix`.
 pub fn check_ref_name(kind: RefKind, name: &str) -> Result<(), RepoError> {
-    use gix::validate::reference::name::Error as E;
     if name.is_empty() {
         return Err(invalid("empty"));
     }
@@ -43,7 +42,12 @@ pub fn check_ref_name(kind: RefKind, name: &str) -> Result<(), RepoError> {
         RefKind::Branch => "refs/heads/",
         RefKind::Tag => "refs/tags/",
     };
-    let full = format!("{prefix}{name}");
+    check_full_name(&format!("{prefix}{name}"))
+}
+
+/// `full` passes git's ref-name rules; rejections carry [`check_ref_name`]'s codes.
+fn check_full_name(full: &str) -> Result<(), RepoError> {
+    use gix::validate::reference::name::Error as E;
     match gix::validate::reference::name_partial(full.as_bytes().into()) {
         Ok(_) => Ok(()),
         Err(e) => Err(invalid(match e {
@@ -55,6 +59,28 @@ pub fn check_ref_name(kind: RefKind, name: &str) -> Result<(), RepoError> {
             _ => "invalidSequence",
         })),
     }
+}
+
+/// Validates a user-supplied remote name the way git does: `refs/remotes/<name>/x`
+/// must be a valid ref name. A `/` inside (`team/alpha`) is allowed, at either end it
+/// is not. Rejections carry [`check_ref_name`]'s reason codes.
+pub fn check_remote_name(name: &str) -> Result<(), RepoError> {
+    if name.is_empty() {
+        return Err(invalid("empty"));
+    }
+    if name.starts_with('-') {
+        return Err(invalid("leadingDash"));
+    }
+    if name.starts_with('/') {
+        return Err(invalid("invalidSequence"));
+    }
+    if name.ends_with('/') {
+        return Err(invalid("trailingSlashOrDot"));
+    }
+    if name.chars().any(|c| c.is_ascii_control()) {
+        return Err(invalid("invalidCharacter"));
+    }
+    check_full_name(&format!("refs/remotes/{name}/x"))
 }
 
 fn git_err(e: impl std::fmt::Display) -> RepoError {

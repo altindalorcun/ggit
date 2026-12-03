@@ -45,6 +45,14 @@ impl TestRepo {
         repo
     }
 
+    /// An empty bare repository (`main` as its default branch), e.g. a remote to clone,
+    /// fetch from and push to; [`TestRepo::clone_to`] clones it.
+    pub fn new_bare() -> TestRepo {
+        let repo = TestRepo::bare_fixture();
+        repo.git(&["init", "-q", "--bare", "-b", "main"]);
+        repo
+    }
+
     fn bare_fixture() -> TestRepo {
         TestRepo {
             dir: tempfile::tempdir().expect("create temp dir"),

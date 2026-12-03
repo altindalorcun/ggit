@@ -4,7 +4,7 @@ pub mod env;
 mod log;
 mod stream;
 
-pub use log::{CommandLogEntry, CommandSink, MAX_LOGGED_BYTES};
+pub use log::{redact_args, CommandLogEntry, CommandSink, MAX_LOGGED_BYTES};
 pub use stream::{
     network_args, parse_progress, Progress, StreamOpts, DEFAULT_INACTIVITY, KILL_GRACE,
 };
@@ -373,7 +373,9 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// A Command Log entry for `inv` with no exit code and no output yet.
+/// A Command Log entry for `inv` with no exit code and no output yet. Every runner
+/// builds its entry here, so passwords in URL arguments are masked ([`redact_args`])
+/// for all of them.
 fn log_entry(
     cwd: &Path,
     inv: &GitInvocation,
@@ -384,7 +386,7 @@ fn log_entry(
     CommandLogEntry {
         id: log::next_id(),
         cwd: cwd.to_string_lossy().into_owned(),
-        args: inv.args.clone(),
+        args: redact_args(&inv.args),
         started_at_ms,
         duration_ms,
         exit_code: None,

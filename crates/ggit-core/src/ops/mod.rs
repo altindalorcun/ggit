@@ -6,17 +6,24 @@
 //! the plan, so the UI can preview the commands first.
 
 mod branch;
+mod clone;
 mod commit;
 mod index;
 mod merge;
 mod patch;
+mod remote;
 mod stash;
 mod tag;
 
 pub use branch::{
     plan_checkout, plan_create_branch, plan_delete_branch, plan_rename_branch, CheckoutTarget,
 };
+pub use clone::{check_url, plan_clone, plan_init, CloneDest};
 pub use merge::{plan_merge, plan_merge_abort};
+pub use remote::{
+    plan_add_remote, plan_fetch_all, plan_pull, plan_push, plan_rebase_abort, plan_remember_pull,
+    plan_remove_remote, PullMode,
+};
 pub use stash::{plan_stash_apply, plan_stash_drop, plan_stash_pop, plan_stash_push};
 pub use tag::{plan_create_tag, plan_delete_tag};
 
@@ -75,6 +82,19 @@ pub enum RiskyConsequence {
     /// and conflicted; `conflicted` of them still unresolved) go back to their
     /// pre-merge state.
     AbortMerge { changed: u32, conflicted: u32 },
+    /// A force-with-lease push replaces `branch` on `remote`; `commits` commits on our
+    /// remote-tracking ref of it are not in the local branch and leave the remote branch
+    /// (capped like [`crate::refs::unique_commit_count`]). Commits pushed there since the
+    /// last fetch are not counted: the lease refuses the push if there are any.
+    OverwriteRemote {
+        remote: String,
+        branch: String,
+        commits: u32,
+    },
+    /// Aborting a rebase: HEAD goes back to the branch as it was before the rebase, and
+    /// the `changed` files that differ from HEAD now (`conflicted` of them unresolved)
+    /// go back with it.
+    AbortRebase { changed: u32, conflicted: u32 },
 }
 
 /// One git invocation as the Command Preview shows it.
@@ -106,8 +126,32 @@ pub enum OpKind {
     Tag,
     /// `stash`.
     Stash,
-    /// `merge` (hooks run, so it gets the long timeout).
+    /// `merge`, `merge --abort` and `rebase --abort` (hooks run, so it gets the long
+    /// timeout).
     Merge,
+    /// `fetch` (network).
+    Fetch,
+    /// `pull` (network; merges or rebases into the working tree).
+    Pull,
+    /// `push` (network).
+    Push,
+    /// Local remote configuration: `remote add`, `remote remove`, `config pull.rebase`.
+    Remote,
+    /// `clone` (network; not bound to an open repository).
+    Clone,
+    /// `init` (not bound to an open repository).
+    Init,
+}
+
+impl OpKind {
+    /// Network plans run through [`GitCli::run_streaming`](crate::cli::GitCli::run_streaming)
+    /// (progress, cancel, askpass), not [`execute`].
+    pub fn is_network(self) -> bool {
+        matches!(
+            self,
+            OpKind::Fetch | OpKind::Pull | OpKind::Push | OpKind::Clone
+        )
+    }
 }
 
 /// A validated write operation, ready to preview and run.
@@ -200,20 +244,30 @@ fn failure_text(out: &CommandOutput) -> String {
     }
 }
 
-/// `needle` occurs in `output`; with a leading `^`, at the start of one of its lines.
-/// An anchored needle may hold one `*`: the line starts with the text before it and
-/// contains the text after it further on (`^fatal: '*' is already used by`).
+/// Prefixes git puts before its own messages; an anchored needle may also match right
+/// after one of them (`fatal: Authentication failed`, `remote: Repository not found`).
+const MESSAGE_PREFIXES: [&str; 3] = ["fatal: ", "error: ", "remote: "];
+
+/// `needle` occurs in `output`; with a leading `^`, at the start of one of its lines,
+/// or right after one [`MESSAGE_PREFIXES`] entry there. An anchored needle may hold
+/// one `*`: the line starts with the text before it and contains the text after it
+/// further on (`^fatal: '*' is already used by`).
 fn matches_needle(output: &str, needle: &str) -> bool {
-    match needle.strip_prefix('^') {
-        Some(anchored) => match anchored.split_once('*') {
-            Some((start, rest)) => output.lines().any(|l| {
-                l.strip_prefix(start)
-                    .is_some_and(|tail| tail.contains(rest))
-            }),
-            None => output.lines().any(|l| l.starts_with(anchored)),
-        },
-        None => output.contains(needle),
-    }
+    let Some(anchored) = needle.strip_prefix('^') else {
+        return output.contains(needle);
+    };
+    let at_start = |l: &str| match anchored.split_once('*') {
+        Some((start, rest)) => l
+            .strip_prefix(start)
+            .is_some_and(|tail| tail.contains(rest)),
+        None => l.starts_with(anchored),
+    };
+    output.lines().any(|l| {
+        at_start(l)
+            || MESSAGE_PREFIXES
+                .iter()
+                .any(|p| l.strip_prefix(p).is_some_and(at_start))
+    })
 }
 
 /// Maps git's failure output (see [`execute`]) from a plan of `kind` to an error kind
@@ -289,8 +343,7 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
         ),
     ];
     const TAG: &[(&[&str], ErrorKind)] = &[(&["^fatal: tag '"], ErrorKind::RefExists)];
-    const MERGE: &[(&[&str], ErrorKind)] =
-        &[OVERWRITTEN, (&["^CONFLICT ("], ErrorKind::MergeConflict)];
+    const MERGE: &[(&[&str], ErrorKind)] = &[OVERWRITTEN, CONFLICT];
     // A `CONFLICT (` line means git applied the stash and left conflicts: checked before
     // the refusal, which git prints only when it applied nothing (and then never prints a
     // `CONFLICT (` line), so neither can stand in for the other.
@@ -305,6 +358,81 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
             ErrorKind::StashBlocked,
         ),
     ];
+    // Network failures, credentials first: an HTTP failure reads "unable to access"
+    // whatever its cause, so a login message next to it must win. Needles git prints
+    // mid-line (after `ssh: ...: ` or a host name) are not anchored.
+    const NETWORK: [(&[&str], ErrorKind); 3] = [
+        (
+            &[
+                "^Authentication failed",
+                "Permission denied (publickey",
+                "^could not read Username",
+            ],
+            ErrorKind::AuthFailed,
+        ),
+        (
+            &[
+                "Could not resolve host",
+                "Connection refused",
+                "Connection timed out",
+                "^unable to access",
+            ],
+            ErrorKind::HostUnreachable,
+        ),
+        (
+            &[
+                "^Repository not found",
+                "^ERROR: Repository not found",
+                "^repository '*' not found",
+                "^repository '*' does not exist",
+                "^'*' does not appear to be a git repository",
+            ],
+            ErrorKind::RepoNotFound,
+        ),
+    ];
+    const CONFLICT: (&[&str], ErrorKind) = (&["^CONFLICT ("], ErrorKind::MergeConflict);
+    const FETCH: &[(&[&str], ErrorKind)] = &[NETWORK[0], NETWORK[1], NETWORK[2]];
+    const PULL: &[(&[&str], ErrorKind)] = &[
+        NETWORK[0],
+        NETWORK[1],
+        NETWORK[2],
+        (
+            &[
+                "^Not possible to fast-forward",
+                "^Need to specify how to reconcile divergent branches",
+            ],
+            ErrorKind::PullDiverged,
+        ),
+        CONFLICT,
+        OVERWRITTEN,
+    ];
+    // The lease is checked before fast-forwardness: a stale lease is reported as such.
+    const PUSH: &[(&[&str], ErrorKind)] = &[
+        NETWORK[0],
+        NETWORK[1],
+        NETWORK[2],
+        (&["^ ! [rejected] *(stale info)"], ErrorKind::StaleLease),
+        (
+            &[
+                "^ ! [rejected] *(non-fast-forward)",
+                "^ ! [rejected] *(fetch first)",
+            ],
+            ErrorKind::PushRejected,
+        ),
+    ];
+    const CLONE: &[(&[&str], ErrorKind)] = &[
+        NETWORK[0],
+        NETWORK[1],
+        NETWORK[2],
+        (
+            &["^destination path '*' already exists and is not an empty directory"],
+            ErrorKind::DestinationNotEmpty,
+        ),
+    ];
+    const REMOTE: &[(&[&str], ErrorKind)] = &[
+        (&["^remote * already exists"], ErrorKind::RefExists),
+        (&["^No such remote"], ErrorKind::RefNotFound),
+    ];
     let table: &[(&[&str], ErrorKind)] = match kind {
         OpKind::Commit => COMMIT,
         OpKind::Apply => APPLY,
@@ -314,6 +442,12 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
         OpKind::Tag => TAG,
         OpKind::Merge => MERGE,
         OpKind::Stash => STASH,
+        OpKind::Fetch => FETCH,
+        OpKind::Pull => PULL,
+        OpKind::Push => PUSH,
+        OpKind::Remote => REMOTE,
+        OpKind::Clone => CLONE,
+        OpKind::Init => &[],
     };
     table
         .iter()

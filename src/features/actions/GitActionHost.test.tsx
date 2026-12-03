@@ -59,6 +59,12 @@ describe("GitActionHost risky dialog", () => {
       ],
       [{ kind: "dropStash", index: 0, message: "wip", files: 1 }, "Drop stash?", "Drop stash"],
       [{ kind: "abortMerge", changed: 1, conflicted: 1 }, "Abort merge?", "Abort merge"],
+      [
+        { kind: "overwriteRemote", remote: "origin", branch: "main", commits: 1 },
+        "Overwrite the remote branch?",
+        "Force push",
+      ],
+      [{ kind: "abortRebase", changed: 1, conflicted: 1 }, "Abort rebase?", "Abort rebase"],
     ];
     for (const [risky, title, confirm] of cases) {
       const { unmount } = render(<GitActionHost />);

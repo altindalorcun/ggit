@@ -251,6 +251,14 @@
       "abortMerge": {
         "title": "Merge iptal edilsin mi?",
         "confirm": "Merge'ü iptal et"
+      },
+      "overwriteRemote": {
+        "title": "Remote branch'in üzerine yazılsın mı?",
+        "confirm": "Force push yap"
+      },
+      "abortRebase": {
+        "title": "Rebase iptal edilsin mi?",
+        "confirm": "Rebase'i iptal et"
       }
     },
     "deleteFiles": "Bu dosyalar kalıcı olarak silinecek: {{files}}.",
@@ -271,6 +279,14 @@
     "abortMerge_other": "{{count}} dosyadaki değişiklikleriniz merge öncesi haline sıfırlanacak.",
     "abortMergeConflicted_one": "{{count}} dosyadaki değişiklikleriniz ({{conflicted}} tanesi hâlâ çakışmalı) merge öncesi haline sıfırlanacak.",
     "abortMergeConflicted_other": "{{count}} dosyadaki değişiklikleriniz ({{conflicted}} tanesi hâlâ çakışmalı) merge öncesi haline sıfırlanacak.",
+    "overwriteRemote_zero": "{{remote}} üzerindeki {{branch}}, sizin branch'inizle değiştirilecek. Son fetch'inize göre orada sizde olmayan commit yok.",
+    "overwriteRemote_one": "{{remote}} üzerindeki {{branch}}, sizin branch'inizle değiştirilecek. Oradaki {{shown}} commit sizin branch'inizde yok ve remote'tan kaldırılacak.",
+    "overwriteRemote_other": "{{remote}} üzerindeki {{branch}}, sizin branch'inizle değiştirilecek. Oradaki {{shown}} commit sizin branch'inizde yok ve remote'tan kaldırılacak.",
+    "abortRebase_zero": "Rebase durdurulacak ve branch'iniz önceki haline dönecek. Sıfırlanacak değişiklik yok.",
+    "abortRebase_one": "Branch'iniz rebase öncesi haline dönecek ve {{count}} dosyadaki değişiklikleriniz sıfırlanacak.",
+    "abortRebase_other": "Branch'iniz rebase öncesi haline dönecek ve {{count}} dosyadaki değişiklikleriniz sıfırlanacak.",
+    "abortRebaseConflicted_one": "Branch'iniz rebase öncesi haline dönecek ve {{count}} dosyadaki değişiklikleriniz ({{conflicted}} tanesi hâlâ çakışmalı) sıfırlanacak.",
+    "abortRebaseConflicted_other": "Branch'iniz rebase öncesi haline dönecek ve {{count}} dosyadaki değişiklikleriniz ({{conflicted}} tanesi hâlâ çakışmalı) sıfırlanacak.",
     "details": "Ayrıntılar",
     "errors": {
       "notARepository": "Bu klasör artık bir Git reposu değil.",
@@ -316,6 +332,8 @@
       "invalidUrl": "Bu URL bir remote için kullanılamaz.",
       "noRemote": "Bu reponun remote'u yok.",
       "noUpstream": "Bu branch'in upstream'i yok.",
+      "notRebasing": "Devam eden bir rebase yok.",
+      "alreadyRepository": "Bu klasör zaten bir Git reposu.",
       "unknown": "Bir şeyler ters gitti."
     }
   },

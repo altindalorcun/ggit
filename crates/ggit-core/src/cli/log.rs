@@ -50,6 +50,40 @@ pub(crate) fn truncate_for_log(mut s: String, max: usize) -> (String, bool) {
     (s, true)
 }
 
+/// `args` as the Command Log shows them: in every `scheme://user:password@host…` the
+/// password becomes `***` (`https://u:***@host/r.git`). `user@host` stays as it is, and
+/// so does everything else. The authority ends at the first `/`, `?` or `#` after
+/// `://`, as in git's own URL parsing, so only text git would send as a password is
+/// masked.
+pub fn redact_args(args: &[String]) -> Vec<String> {
+    args.iter().map(|a| redact_url_passwords(a)).collect()
+}
+
+fn redact_url_passwords(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len());
+    let mut rest = arg;
+    while let Some(at) = rest.find("://") {
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        let end = tail.find(['/', '?', '#']).unwrap_or(tail.len());
+        let authority = &tail[..end];
+        match authority
+            .rfind('@')
+            .and_then(|user_end| Some((user_end, authority[..user_end].find(':')?)))
+        {
+            Some((user_end, colon)) => {
+                out.push_str(&authority[..=colon]);
+                out.push_str("***");
+                out.push_str(&authority[user_end..]);
+            }
+            None => out.push_str(authority),
+        }
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 pub trait CommandSink: Send + Sync {
     fn record(&self, entry: CommandLogEntry);
 }
@@ -57,6 +91,31 @@ pub trait CommandSink: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn url_passwords_are_masked() {
+        let cases = [
+            ("https://u:s3cret@host/r.git", "https://u:***@host/r.git"),
+            ("https://u:s3c:ret@host:8443/r", "https://u:***@host:8443/r"),
+            ("ssh://git:p@w@h/r", "ssh://git:***@h/r"),
+            ("https://u:p@h", "https://u:***@h"),
+            ("https://u:p@h?x=1", "https://u:***@h?x=1"),
+            (
+                "--x=https://u:p@h/a https://v:q@g/b",
+                "--x=https://u:***@h/a https://v:***@g/b",
+            ),
+            ("https://user@host/r.git", "https://user@host/r.git"),
+            ("https://host:8443/r.git", "https://host:8443/r.git"),
+            ("https://host/a:b@c", "https://host/a:b@c"),
+            ("git@host:r.git", "git@host:r.git"),
+            ("/tmp/a b", "/tmp/a b"),
+            ("://", "://"),
+            ("", ""),
+        ];
+        for (arg, want) in cases {
+            assert_eq!(redact_args(&[arg.to_string()]), [want.to_string()], "{arg}");
+        }
+    }
 
     #[test]
     fn short_input_is_untouched() {

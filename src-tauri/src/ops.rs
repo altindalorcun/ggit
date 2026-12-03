@@ -390,13 +390,24 @@ pub enum IndexRefresh {
 }
 
 /// The runner a plan executes with: commands that run hooks (commit, switch, merge) get
-/// [`COMMIT_TIMEOUT`].
+/// [`COMMIT_TIMEOUT`]. Network kinds never reach it ([`Sessions::run_plan`] refuses
+/// them); they will run without a wall clock, through `run_streaming`.
 fn runner_for(plan: &OpPlan, cli: &GitCli) -> GitCli {
     match plan.kind {
         OpKind::Commit | OpKind::Checkout | OpKind::Merge => {
             cli.clone().with_timeout(COMMIT_TIMEOUT)
         }
-        OpKind::Paths | OpKind::Apply | OpKind::Branch | OpKind::Tag | OpKind::Stash => cli.clone(),
+        OpKind::Paths
+        | OpKind::Apply
+        | OpKind::Branch
+        | OpKind::Tag
+        | OpKind::Stash
+        | OpKind::Remote
+        | OpKind::Fetch
+        | OpKind::Pull
+        | OpKind::Push
+        | OpKind::Clone
+        | OpKind::Init => cli.clone(),
     }
 }
 
@@ -659,26 +670,32 @@ fn refs_moved(name: &str) -> AppError {
     AppError::PlanExpired(format!("{name} changed since the preview; review it again"))
 }
 
-/// What a finished plan invalidates. Success: a branch or tag plan moves only refs; a
-/// checkout, merge, stash or commit refs and the worktree; index plans the worktree.
-/// Failure: the worktree (git may have touched it), plus refs after a conflict, where git
-/// left a merge or stash state behind.
+/// What a finished plan invalidates. Success: a branch, tag, fetch or push plan moves
+/// only refs; a checkout, merge, stash, commit or pull refs and the worktree; index plans
+/// the worktree; remote configuration refs and config. Clone and init belong to no open
+/// repository and invalidate nothing. Failure: the worktree (git may have touched it),
+/// plus refs after a conflict, where git left a merge or stash state behind.
 fn invalidation_for(kind: OpKind, outcome: Result<(), ErrorKind>) -> InvalidateScope {
-    let (refs, worktree) = match outcome {
+    let (refs, worktree, config) = match outcome {
         Ok(()) => match kind {
-            OpKind::Paths | OpKind::Apply => (false, true),
-            OpKind::Branch | OpKind::Tag => (true, false),
-            OpKind::Commit | OpKind::Checkout | OpKind::Merge | OpKind::Stash => (true, true),
+            OpKind::Paths | OpKind::Apply => (false, true, false),
+            OpKind::Branch | OpKind::Tag | OpKind::Fetch | OpKind::Push => (true, false, false),
+            OpKind::Commit | OpKind::Checkout | OpKind::Merge | OpKind::Stash | OpKind::Pull => {
+                (true, true, false)
+            }
+            OpKind::Remote => (true, false, true),
+            OpKind::Clone | OpKind::Init => (false, false, false),
         },
         Err(e) => (
             matches!(e, ErrorKind::MergeConflict | ErrorKind::StashConflict),
             true,
+            false,
         ),
     };
     InvalidateScope {
         refs,
         worktree,
-        config: false,
+        config,
     }
 }
 
@@ -1060,6 +1077,14 @@ impl Sessions {
             .plans
             .take(plan_id, session.now())
             .ok_or_else(AppError::plan_expired)?;
+        // Network plans need progress, cancel and askpass (`run_streaming`); clone and
+        // init have no repository to run in. None of them runs through `execute`.
+        if plan.kind.is_network() || plan.kind == OpKind::Init {
+            return Err(AppError::Internal(format!(
+                "{:?} plans do not run through run_plan",
+                plan.kind
+            )));
+        }
         let cli = runner_for(&plan, cli);
         self.with_write_lock(id, move || async move {
             #[cfg(test)]
@@ -2333,6 +2358,62 @@ mod tests {
             invalidation_for(OpKind::Stash, Err(K::StashBlocked)),
             scope(false, true)
         );
+    }
+
+    #[test]
+    fn invalidation_scopes_for_remote_kinds() {
+        let scope = |refs, worktree, config| InvalidateScope {
+            refs,
+            worktree,
+            config,
+        };
+        for k in [OpKind::Fetch, OpKind::Push] {
+            assert_eq!(invalidation_for(k, Ok(())), scope(true, false, false));
+        }
+        assert_eq!(
+            invalidation_for(OpKind::Pull, Ok(())),
+            scope(true, true, false)
+        );
+        assert_eq!(
+            invalidation_for(OpKind::Remote, Ok(())),
+            scope(true, false, true)
+        );
+        for k in [OpKind::Clone, OpKind::Init] {
+            assert_eq!(invalidation_for(k, Ok(())), scope(false, false, false));
+        }
+        assert_eq!(
+            invalidation_for(OpKind::Pull, Err(K::MergeConflict)),
+            scope(true, true, false)
+        );
+        assert_eq!(
+            invalidation_for(OpKind::Push, Err(K::PushRejected)),
+            scope(false, true, false)
+        );
+    }
+
+    #[tokio::test]
+    async fn run_plan_refuses_network_clone_and_init_plans() {
+        let f = fixture().await;
+        let net = |kind| OpPlan {
+            kind,
+            invocations: vec![ggit_core::cli::GitInvocation {
+                args: vec!["fetch".into(), "--all".into()],
+                stdin: None,
+            }],
+            risky: None,
+        };
+        for kind in [
+            OpKind::Fetch,
+            OpKind::Pull,
+            OpKind::Push,
+            OpKind::Clone,
+            OpKind::Init,
+        ] {
+            let view = f.session().issue(net(kind), Fingerprint::None);
+            let err = f.run(&view).await.expect_err("refused");
+            assert_eq!(err.kind(), K::Internal, "{kind:?}");
+        }
+        assert!(f.log.with("fetch").is_empty(), "git never ran");
     }
 
     #[tokio::test]
