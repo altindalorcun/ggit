@@ -42,7 +42,8 @@
       },
       "nameReasons": {
         "separator": "Klasör adı / ya da \\ içeremez.",
-        "dots": "Başka bir klasör adı seçin."
+        "dots": "Başka bir klasör adı seçin.",
+        "dotGit": "Klasör adı .git olamaz."
       }
     },
     "init": {

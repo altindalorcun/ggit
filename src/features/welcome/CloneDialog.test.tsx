@@ -136,6 +136,22 @@ describe("CloneDialog", () => {
     expect(name).toHaveValue("mine");
   });
 
+  it("leaves the folder name empty for a URL with credentials and no path", async () => {
+    const user = userEvent.setup();
+    const { dialog, name, clone } = renderDialog();
+    await fill(user, dialog, "https://alice:s3cr3t@git.example.com");
+    expect(name).toHaveValue("");
+    expect(within(dialog).queryByText(/s3cr3t/)).not.toBeInTheDocument();
+    expect(clone).toBeDisabled();
+    await user.type(name, ".git");
+    expect(within(dialog).getByText("A folder can't be named .git.")).toBeVisible();
+    expect(clone).toBeDisabled();
+    await user.clear(name);
+    await user.type(name, "site");
+    await waitFor(() => expect(clone).toBeEnabled());
+    expect(within(dialog).getByText("Clones into /work/site")).toBeVisible();
+  });
+
   it("clones through the Command Preview and opens the new Repository Tab", async () => {
     useSettings.setState({ showCommandPreview: true });
     vi.mocked(runDetachedPlan).mockResolvedValue({ repoPath: "/work/repo" });

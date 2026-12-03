@@ -42,7 +42,8 @@
       },
       "nameReasons": {
         "separator": "A folder name can't contain / or \\.",
-        "dots": "Choose another folder name."
+        "dots": "Choose another folder name.",
+        "dotGit": "A folder can't be named .git."
       }
     },
     "init": {
