@@ -33,6 +33,16 @@ export type ActionId =
   | "popStash"
   | "mergeInto"
   | "abortMerge"
+  /** Listed only while a rebase is in progress. */
+  | "abortRebase"
+  // Remotes (network Actions run through `useNetworkAction`)
+  | "fetch"
+  | "pull"
+  | "push"
+  | "forcePush"
+  | "addRemote"
+  /** One remote (the sidebar's remote menu). */
+  | "removeRemote"
   | "commandPalette"
   | "toggleCommandLog"
   /** Turns the Command Preview setting on or off (a checked row in the palette). */
@@ -64,6 +74,8 @@ export interface ActionSpec {
   shortcut?: ShortcutId;
   /** Removes something: danger styling in menus. */
   destructive?: boolean;
+  /** Talks to a remote: one at a time per repository (see `useNetworkAction`). */
+  network?: boolean;
 }
 
 /** The registry: one definition per Action, shared by the toolbar, menus and palette. */
@@ -78,6 +90,13 @@ export const ACTION_SPECS: Record<ActionId, ActionSpec> = {
   popStash: { git: true, command: "stashPop", shortcut: "popStash" },
   mergeInto: { git: true, command: "merge" },
   abortMerge: { git: true, command: "mergeAbort" },
+  abortRebase: { git: true, command: "rebaseAbort" },
+  fetch: { git: true, network: true, command: "fetch", shortcut: "fetch" },
+  pull: { git: true, network: true, command: "pull", shortcut: "pull" },
+  push: { git: true, network: true, command: "push", shortcut: "push" },
+  forcePush: { git: true, network: true, command: "forcePush", destructive: true },
+  addRemote: { git: true, command: "addRemote" },
+  removeRemote: { git: true, command: "removeRemote", destructive: true },
   commandPalette: { git: false, command: null, shortcut: "commandPalette" },
   toggleCommandLog: { git: false, command: null, shortcut: "toggleCommandLog" },
   toggleCommandPreview: { git: false, command: null },

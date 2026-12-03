@@ -8,8 +8,12 @@ export interface TextFieldProps extends Omit<
   "value" | "onChange" | "children"
 > {
   label: string;
-  value: string;
-  onChange: (value: string) => void;
+  /**
+   * The text, controlled. Leave `value` out for an uncontrolled field read through a ref:
+   * for a secret that must never sit in component state.
+   */
+  value?: string;
+  onChange?: (value: string) => void;
   /** Inline validation message; marks the field invalid and describes it. */
   error?: string;
   /** Keeps the label for assistive tech only (e.g. a filter field with a placeholder). */
@@ -44,8 +48,8 @@ export function TextField({
         autoComplete="off"
         {...rest}
         id={inputId}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
+        {...(value === undefined ? {} : { value })}
+        onChange={(event) => onChange?.(event.target.value)}
         aria-invalid={error ? true : undefined}
         aria-describedby={clsx(describedBy, error && errorId) || undefined}
         className={clsx(styles.input, error && styles.invalid)}

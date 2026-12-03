@@ -292,6 +292,10 @@ describe("useRepoActions", () => {
   it("lists the global Actions with their shortcuts from the shortcut table", async () => {
     const { result } = await repoActions();
     expect(ids(result.current)).toEqual([
+      "pull",
+      "push",
+      "forcePush",
+      "fetch",
       "newBranch",
       "newBranchFrom",
       "checkoutBranch",
@@ -301,6 +305,7 @@ describe("useRepoActions", () => {
       "stash",
       "popStash",
       "mergeInto",
+      "addRemote",
       "commandPalette",
       "toggleCommandLog",
       "toggleCommandPreview",
@@ -308,6 +313,9 @@ describe("useRepoActions", () => {
       "openRepository",
       "newTab",
     ]);
+    expect(byId(result.current, "fetch").shortcut).toBe("Mod+Shift+F");
+    expect(byId(result.current, "pull").shortcut).toBe("Mod+Shift+L");
+    expect(byId(result.current, "push").shortcut).toBe("Mod+Shift+U");
     expect(byId(result.current, "newBranch").shortcut).toBe("Mod+Shift+N");
     expect(byId(result.current, "stash").shortcut).toBe("Mod+Shift+S");
     expect(byId(result.current, "popStash").shortcut).toBe("Mod+Shift+P");

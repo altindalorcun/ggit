@@ -11,6 +11,8 @@ import {
   planDeleteTag,
   planMerge,
   planMergeAbort,
+  planRebaseAbort,
+  planRemoveRemote,
   planStashApply,
   planStashDrop,
   planStashPop,
@@ -21,6 +23,8 @@ import { useCommandLog } from "../command-log/store";
 import { useGitReady } from "../git/useGitReady";
 import { usePalette } from "../palette/store";
 import { invalidateRepo } from "../repo/invalidateRepo";
+import { useRunningOp } from "../remotes/useNetworkOps";
+import { headUpstream, useRemoteWrites } from "../remotes/useRemoteWrites";
 import { useOpenRepository } from "../repo/useOpenRepository";
 import { useRefs } from "../repo/useRefs";
 import { useSettings } from "../settings/store";
@@ -63,7 +67,7 @@ interface BuildOptions {
   blocked?: Reason;
   /** Overrides the registry's command (e.g. a remote checkout). */
   command?: WriteCommandKind;
-  /** Skips the "operation in progress" guard: only Abort Merge. */
+  /** Skips the "operation in progress" guard: only Abort Merge and Abort Rebase. */
   duringOperation?: boolean;
   /** Leaves out the registry shortcut (it acts on something else here). */
   noShortcut?: boolean;
@@ -94,12 +98,13 @@ export function headLabel(refs: RefsSnapshot | undefined): string {
 
 /** Why no git Action can start now, or `undefined` when they can. */
 function writeBlock(
-  state: { repoId: string | null; ready: boolean; busy: boolean },
+  state: { repoId: string | null; ready: boolean; busy: boolean; pulling: boolean },
   refs: RefsSnapshot | undefined,
   duringOperation: boolean,
 ): Reason | undefined {
   if (state.repoId === null) return reason("opening");
   if (!state.ready) return reason("gitUnavailable");
+  if (state.pulling) return reason("pulling");
   if (state.busy) return reason("busy");
   if (refs === undefined) return reason("loading");
   if (!duringOperation && refs.operation !== "none") {
@@ -115,8 +120,9 @@ function writeBlock(
 function useActionContext(tab: RepoTab) {
   const { t } = useTranslation();
   const repoId = tab.repoId;
-  const { write: tabWrite, busy } = useTabWrite(tab);
+  const { write: tabWrite, busy, pulling } = useTabWrite(tab);
   const { ready } = useGitReady();
+  const networkRunning = useRunningOp(repoId) !== undefined;
   const refs = useRefs(repoId).data;
   const openDialog = useActionDialogs((s) => s.open);
 
@@ -130,9 +136,11 @@ function useActionContext(tab: RepoTab) {
   function build(actionId: ActionId, opts: BuildOptions): RepoAction {
     const spec = ACTION_SPECS[actionId];
     const guard = spec.git
-      ? writeBlock({ repoId, ready, busy }, refs, opts.duringOperation ?? false)
+      ? writeBlock({ repoId, ready, busy, pulling }, refs, opts.duringOperation ?? false)
       : undefined;
-    const blocked = guard ?? opts.blocked;
+    // One network operation per repository at a time.
+    const network = spec.network && networkRunning ? reason("networkBusy") : undefined;
+    const blocked = guard ?? network ?? opts.blocked;
     const why = blocked && localize(blocked.key, blocked.params);
     const command = opts.command ?? spec.command;
     return {
@@ -164,8 +172,9 @@ function useActionContext(tab: RepoTab) {
 type ActionContext = ReturnType<typeof useActionContext>;
 
 /**
- * The repository-wide Actions of a tab, in registry order: what the toolbar, the palette
- * and the shortcuts run. Abort Merge is listed only while a merge is in progress. The
+ * The repository-wide Actions of a tab: the network ones (Pull, Push, Force Push, Fetch)
+ * first, then registry order: what the toolbar, the palette and the shortcuts run. Abort
+ * Merge (Abort Rebase) is listed only while a merge (a rebase) is in progress. The
  * pickers (Create Branch From…, Check Out Branch…, Branch…, Tag…, Stash…, Merge a Branch
  * into…) open the palette at that step.
  */
@@ -179,8 +188,37 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
   const clean = useStatus(repoId).data?.isClean === true;
   const head = refs ? headTarget(refs) : null;
   const newest = refs?.stashes[0];
+  const remote = useRemoteWrites(tab);
+  const openDialog = useActionDialogs((s) => s.open);
+  const branch = headBranch(refs);
+  const remoteCount = refs?.remotes.length ?? 0;
+  const upstream = headUpstream(refs);
+  // Loading refs is the shared guard's to say.
+  const noRemotes = refs && remoteCount === 0 ? reason("noRemotes") : undefined;
+  const noBranch = refs && (branch === null || head === null) ? reason("noBranch") : undefined;
+  const pullBlock =
+    noRemotes ??
+    noBranch ??
+    (refs && upstream === null ? reason("noUpstream", { name: branch ?? "" }) : undefined);
+  /** Push or force push: a branch with no upstream asks which remote when there are several. */
+  const push =
+    (force: boolean) =>
+    (options?: PerformOptions): void => {
+      if (upstream === null && remoteCount > 1) openDialog({ kind: "push", force }, tab.id);
+      else void remote.push(null, force, options?.returnFocus);
+    };
 
   const actions = [
+    build("pull", {
+      perform: (options) => void remote.pull("configured", options?.returnFocus),
+      blocked: pullBlock,
+    }),
+    build("push", { perform: push(false), blocked: noRemotes ?? noBranch }),
+    build("forcePush", { perform: push(true), blocked: noRemotes ?? noBranch }),
+    build("fetch", {
+      perform: (options) => void remote.fetch(options?.returnFocus),
+      blocked: noRemotes,
+    }),
     build("newBranch", {
       perform: head ? dialog({ kind: "createBranch", from: head }) : () => {},
       blocked: head ? undefined : reason("noCommits"),
@@ -202,6 +240,7 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
       params: { current: headLabel(refs) },
       perform: () => showPalette("merge"),
     }),
+    build("addRemote", { perform: dialog({ kind: "addRemote" }) }),
     build("commandPalette", { perform: () => showPalette() }),
     build("toggleCommandLog", { perform: toggleCommandLog }),
     commandPreview,
@@ -224,7 +263,34 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
       build("abortMerge", { perform: write(planMergeAbort), duringOperation: true }),
     );
   }
+  if (refs?.operation === "rebasing") {
+    actions.splice(
+      actions.findIndex((a) => a.id === "mergeInto") + 1,
+      0,
+      build("abortRebase", { perform: write(planRebaseAbort), duringOperation: true }),
+    );
+  }
   return actions;
+}
+
+/**
+ * The sidebar's remote Actions: Add Remote… for the Remotes section, and Remove Remote for
+ * one remote (its configuration and remote-tracking branches go; local branches stay).
+ */
+export function useRemoteActions(tab: RepoTab): {
+  addRemote: RepoAction;
+  forRemote(name: string): RepoAction[];
+} {
+  const { build, write, dialog } = useActionContext(tab);
+  return {
+    addRemote: build("addRemote", { perform: dialog({ kind: "addRemote" }) }),
+    forRemote: (name) => [
+      build("removeRemote", {
+        params: { name },
+        perform: write((id) => planRemoveRemote(id, name)),
+      }),
+    ],
+  };
 }
 
 /** An Action that needs no repository: never disabled, no git command. */

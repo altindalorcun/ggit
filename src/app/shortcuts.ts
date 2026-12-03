@@ -16,6 +16,12 @@ export const SHORTCUTS = {
   stash: "Mod+Shift+S",
   /** Pops the newest stash. */
   popStash: "Mod+Shift+P",
+  /** Fetches every remote. */
+  fetch: "Mod+Shift+F",
+  /** Pulls HEAD's branch from its upstream. */
+  pull: "Mod+Shift+L",
+  /** Pushes HEAD's branch. */
+  push: "Mod+Shift+U",
 } as const satisfies Record<string, string>;
 
 export type ShortcutId = keyof typeof SHORTCUTS;

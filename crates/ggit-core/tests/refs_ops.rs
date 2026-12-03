@@ -444,3 +444,20 @@ fn overlapping_remote_names_use_the_longest_and_unknown_prefix_falls_back() {
     let ghost = group("ghost").expect("fallback group");
     assert_eq!(ghost.branches[0].name, "deep/y");
 }
+
+#[test]
+fn configured_remote_without_fetched_branches_is_listed_empty() {
+    let src = TestRepo::new();
+    src.commit("a.txt", "a", "first");
+    let t = TestRepo::new();
+    t.commit("b.txt", "b", "local");
+    let url = src.path().to_string_lossy().into_owned();
+    t.git(&["remote", "add", "origin", &url]);
+    t.git(&["remote", "add", "backup", &url]);
+    t.git(&["fetch", "-q", "origin"]);
+    let refs = open(t.path()).unwrap().refs().unwrap();
+    let names: Vec<_> = refs.remotes.iter().map(|g| g.remote.as_str()).collect();
+    assert_eq!(names, ["backup", "origin"]);
+    let backup = refs.remotes.iter().find(|g| g.remote == "backup").unwrap();
+    assert!(backup.branches.is_empty());
+}

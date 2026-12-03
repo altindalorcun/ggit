@@ -1,0 +1,38 @@
+/* A credential prompt: git's or ssh's own words, quoted, then the answer field. */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* The prompt as git or ssh wrote it: its line breaks kept, set apart from our copy */
+.prompt {
+  max-height: 200px;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* Compared character by character against the host's published fingerprint */
+.fingerprint {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-contrast: more) {
+  .prompt {
+    box-shadow: inset 0 0 0 1px var(--border-control);
+  }
+}

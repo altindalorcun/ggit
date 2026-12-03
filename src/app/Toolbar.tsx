@@ -1,11 +1,23 @@
-import { ArchiveRestore, Archive, GitBranchPlus, SquareTerminal } from "lucide-react";
+import {
+  ArchiveRestore,
+  Archive,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  ChevronDown,
+  CloudDownload,
+  GitBranchPlus,
+  SquareTerminal,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { IconButton, Tooltip } from "../design/primitives";
+import { DropdownMenu, IconButton, MenuItem, Tooltip } from "../design/primitives";
 import { isMac } from "../design/platform";
 import type { ActionId, RepoAction } from "../features/actions/registry";
 import { useRepoActions } from "../features/actions/useRepoActions";
 import { useCommandLog } from "../features/command-log/store";
+import { NetworkToolbarAction } from "../features/remotes/NetworkProgress";
+import { useRunningOp } from "../features/remotes/useNetworkOps";
+import type { NetworkKind } from "../features/remotes/useNetworkOps";
 import { SHORTCUTS } from "./shortcuts";
 import { useTabs } from "./store/tabs";
 import type { RepoTab } from "./store/tabs";
@@ -19,12 +31,38 @@ export interface ToolbarProps {
   scrolled?: boolean;
 }
 
-/** The toolbar's Actions, in order, with their compact label key and icon. */
-const TOOLBAR_ACTIONS: { id: ActionId; label: string; icon: LucideIcon }[] = [
-  { id: "newBranch", label: "toolbar.branch", icon: GitBranchPlus },
-  { id: "stash", label: "toolbar.stash", icon: Archive },
-  { id: "popStash", label: "toolbar.pop", icon: ArchiveRestore },
-];
+/**
+ * The toolbar's Actions, in order (SPEC §3), with their compact label key and icon; a
+ * network Action names the operation whose progress it shows.
+ */
+const TOOLBAR_ACTIONS: { id: ActionId; label: string; icon: LucideIcon; network?: NetworkKind }[] =
+  [
+    { id: "pull", label: "toolbar.pull", icon: ArrowDownToLine, network: "pull" },
+    { id: "push", label: "toolbar.push", icon: ArrowUpFromLine, network: "push" },
+    { id: "fetch", label: "toolbar.fetch", icon: CloudDownload, network: "fetch" },
+    { id: "newBranch", label: "toolbar.branch", icon: GitBranchPlus },
+    { id: "stash", label: "toolbar.stash", icon: Archive },
+    { id: "popStash", label: "toolbar.pop", icon: ArchiveRestore },
+  ];
+
+const NETWORK_CLASSES = { button: styles.action, label: styles.actionLabel, reason: styles.reason };
+
+/** Push's other ways: Force Push (with Lease)…, from a chevron attached to Push. */
+function PushOptions({ forcePush }: { forcePush: RepoAction }) {
+  const { t } = useTranslation();
+  return (
+    <DropdownMenu label={t("toolbar.pushOptions")} icon={ChevronDown} className={styles.options}>
+      <MenuItem
+        onSelect={() => forcePush.perform()}
+        destructive={forcePush.destructive}
+        disabled={forcePush.disabled}
+        hint={forcePush.disabledReason}
+      >
+        {forcePush.title}
+      </MenuItem>
+    </DropdownMenu>
+  );
+}
 
 /**
  * One toolbar Action: icon over a short label, its tooltip giving the explanation, git
@@ -67,11 +105,28 @@ function ToolbarAction({
 function RepoToolbarActions({ tab }: { tab: RepoTab }) {
   const { t } = useTranslation();
   const actions = useRepoActions(tab);
+  const op = useRunningOp(tab.repoId);
+  const forcePush = actions.find((a) => a.id === "forcePush");
   return (
     <div role="group" aria-label={t("toolbar.actions")} className={styles.actions}>
-      {TOOLBAR_ACTIONS.map(({ id, label, icon }) => {
+      {TOOLBAR_ACTIONS.map(({ id, label, icon, network }) => {
         const action = actions.find((a) => a.id === id);
-        return action && <ToolbarAction key={id} action={action} label={t(label)} icon={icon} />;
+        if (!action) return null;
+        if (network === undefined) {
+          return <ToolbarAction key={id} action={action} label={t(label)} icon={icon} />;
+        }
+        return (
+          <div key={id} className={styles.pair}>
+            <NetworkToolbarAction
+              action={action}
+              label={t(label)}
+              icon={icon}
+              op={op?.kind === network ? op : undefined}
+              classes={NETWORK_CLASSES}
+            />
+            {id === "push" && forcePush && <PushOptions forcePush={forcePush} />}
+          </div>
+        );
       })}
     </div>
   );

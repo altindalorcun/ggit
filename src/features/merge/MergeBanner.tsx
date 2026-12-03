@@ -61,16 +61,23 @@ function MergingContent({ conflicted, abort }: { conflicted: number; abort?: Rep
   );
 }
 
-/** Any other operation: named, with no Actions yet (continuing them comes later). */
-function OtherContent({ operation }: { operation: Operation }) {
+/**
+ * Any other operation: named. A rebase can be aborted here; the others have no Actions yet
+ * (continuing them comes later). While it folds away it keeps what it last showed, inert.
+ */
+function OtherContent({ operation, abort }: { operation: Operation; abort?: RepoAction }) {
   const { t } = useTranslation();
+  const present = useIsPresent();
   return (
-    <div className={styles.banner} data-tone="neutral">
+    <div className={styles.banner} data-tone="neutral" inert={!present}>
       <Info aria-hidden="true" size={16} strokeWidth={1.75} className={styles.icon} />
       <div className={styles.text}>
         <p className={styles.title}>{t(`merge.banner.${operation}`)}</p>
-        <p className={styles.hint}>{t("merge.banner.otherHint")}</p>
+        <p className={styles.hint}>
+          {t(operation === "rebasing" ? "merge.banner.rebasingHint" : "merge.banner.otherHint")}
+        </p>
       </div>
+      {abort && <ActionButton action={abort} className={styles.action} />}
     </div>
   );
 }
@@ -86,8 +93,8 @@ export interface MergeBannerProps {
 
 /**
  * "Merge in progress · N conflicted files" under the toolbar while a merge is unfinished,
- * with Abort Merge; a neutral note naming any other operation in progress (rebase,
- * cherry-pick, …). Follows `refs.operation`, so it appears and goes with the refs refresh
+ * with Abort Merge; a neutral note naming any other operation in progress (rebase, with
+ * Abort Rebase; cherry-pick, …). Follows `refs.operation`, so it appears and goes with the refs refresh
  * that follows a write or a change on disk. The count follows the working-copy status,
  * which refreshes when the index changes (files resolved in a terminal).
  *
@@ -97,13 +104,16 @@ export interface MergeBannerProps {
 export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
   const refs = useRefs(tab.repoId).data;
   const status = useStatus(tab.repoId).data;
-  const abortAction = useRepoActions(tab).find((a) => a.id === "abortMerge");
+  const actions = useRepoActions(tab);
   // The banner, and the button with it, goes as the abort lands: focus goes to the graph.
-  const abort = abortAction && {
-    ...abortAction,
-    perform: () =>
-      abortAction.perform({ returnFocus: () => document.getElementById(graphGridId(tab.id)) }),
-  };
+  const toGraph = (action: RepoAction | undefined): RepoAction | undefined =>
+    action && {
+      ...action,
+      perform: () =>
+        action.perform({ returnFocus: () => document.getElementById(graphGridId(tab.id)) }),
+    };
+  const abort = toGraph(actions.find((a) => a.id === "abortMerge"));
+  const abortRebase = toGraph(actions.find((a) => a.id === "abortRebase"));
   const variants = useReducedMotionSafe(fold);
   const [el, setEl] = useState<HTMLDivElement | null>(null);
   useHeightReport(el, onHeightChange);
@@ -134,7 +144,7 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
             {operation === "merging" ? (
               <MergingContent conflicted={conflicted} abort={abort} />
             ) : (
-              <OtherContent operation={operation} />
+              <OtherContent operation={operation} abort={abortRebase} />
             )}
           </motion.div>
         )}

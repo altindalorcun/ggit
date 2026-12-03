@@ -23,8 +23,19 @@ describe("action registry", () => {
     }
   });
 
-  it("marks only branch, tag and stash removal as destructive", () => {
+  it("marks only branch, tag, stash and remote removal, and force push, as destructive", () => {
     const destructive = ACTION_IDS.filter((id) => ACTION_SPECS[id].destructive);
-    expect(destructive.sort()).toEqual(["deleteBranch", "deleteTag", "dropStash"]);
+    expect(destructive.sort()).toEqual([
+      "deleteBranch",
+      "deleteTag",
+      "dropStash",
+      "forcePush",
+      "removeRemote",
+    ]);
+  });
+
+  it("marks exactly fetch, pull and the pushes as network Actions", () => {
+    const network = ACTION_IDS.filter((id) => ACTION_SPECS[id].network);
+    expect(network.sort()).toEqual(["fetch", "forcePush", "pull", "push"]);
   });
 });

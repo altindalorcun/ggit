@@ -230,7 +230,8 @@ export function checkRefName(
  * before git runs emit nothing: `planExpired` (unknown, used, older than five minutes,
  * its files changed since the preview, HEAD or a ref the plan names moved, a stash shifted, or the merge ended), `gitUnavailable`, `hunkUnavailable` (the
  * file changed since the hunk was shown), `notARepository` (the repository is gone)
- * and `notOpen`.
+ * and `notOpen`. Any refusal (`busy` included) consumes the plan id: plan again for the
+ * next attempt.
  */
 export function runPlan(id: string, planId: string): Promise<ExecResult> {
   return invoke<ExecResult>("run_plan", { id, planId });

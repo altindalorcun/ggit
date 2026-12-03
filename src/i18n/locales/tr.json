@@ -26,7 +26,11 @@
     "actions": "Repo eylemleri",
     "branch": "Branch",
     "stash": "Stash",
-    "pop": "Pop"
+    "pop": "Pop",
+    "pull": "Pull",
+    "push": "Push",
+    "fetch": "Fetch",
+    "pushOptions": "Diğer push seçenekleri"
   },
   "commandLog": {
     "title": "Komut Günlüğü",
@@ -158,7 +162,8 @@
       "behind_other": "{{behind}} commit geride (upstream: {{upstream}})",
       "both_one": "{{ahead}} commit önde, {{behind}} commit geride (upstream: {{upstream}})",
       "both_other": "{{ahead}} commit önde, {{behind}} commit geride (upstream: {{upstream}})"
-    }
+    },
+    "remotesActions": "Remote eylemleri"
   },
   "detail": {
     "empty": "Seçili commit yok",
@@ -327,7 +332,7 @@
       "repoNotFound": "Uzak repo bulunamadı ya da bu repoya erişiminiz yok.",
       "pushRejected": "Remote'ta sizde olmayan commit'ler olduğu için push reddedildi. Önce pull yapın, sonra tekrar push edin.",
       "pullDiverged": "Branch'iniz ile upstream'i birbirinden ayrıldı. Merge mi rebase mi yapılacağını seçin.",
-      "staleLease": "Remote branch önizlemeden beri değişti, bu yüzden force push reddedildi. Önce fetch yapıp değişiklikleri inceleyin.",
+      "staleLease": "Remote önizlemeden beri değişti. Fetch yapıp tekrar inceleyin.",
       "destinationNotEmpty": "Hedef klasör boş değil. Boş ya da yeni bir klasör seçin.",
       "invalidUrl": "Bu URL bir remote için kullanılamaz.",
       "noRemote": "Bu reponun remote'u yok.",
@@ -484,7 +489,40 @@
       "mergeSelf": "Bir branch kendi içine merge edilemez.",
       "deleteCurrent": "Checkout edilmiş branch silinemez. Önce başka bir branch'e geçin.",
       "atHead": "HEAD zaten bu commit'te.",
-      "clean": "Stash'lenecek yerel değişiklik yok."
+      "clean": "Stash'lenecek yerel değişiklik yok.",
+      "pulling": "Bir pull sürüyor. Bitmesini bekleyin.",
+      "networkBusy": "Bu repoda başka bir ağ işlemi sürüyor.",
+      "noRemotes": "Bu reponun remote'u yok. Önce bir remote ekleyin.",
+      "noBranch": "Checkout edilmiş bir branch yok. Önce bir branch'e geçin.",
+      "noUpstream": "{{name}} branch'inin upstream'i yok. Upstream ayarlamak için push edin."
+    },
+    "fetch": {
+      "title": "Fetch",
+      "description": "Tüm remote'lardaki yeni commit'leri indirin. Branch'leriniz olduğu gibi kalır."
+    },
+    "pull": {
+      "title": "Pull",
+      "description": "Mevcut branch'in upstream'indeki yeni commit'leri bu branch'e alın."
+    },
+    "push": {
+      "title": "Push",
+      "description": "Mevcut branch'in commit'lerini remote'una gönderin."
+    },
+    "forcePush": {
+      "title": "Force Push (Lease ile)…",
+      "description": "Son fetch'inizden beri değişmediyse remote branch'i kendi branch'inizle değiştirin."
+    },
+    "abortRebase": {
+      "title": "Rebase'i İptal Et",
+      "description": "Rebase'i durdurun ve branch'inizi başlamadan önceki yerine geri getirin."
+    },
+    "addRemote": {
+      "title": "Remote Ekle…",
+      "description": "Bu repoyu URL ile başka bir kopyasına bağlayın."
+    },
+    "removeRemote": {
+      "title": "{{name}} Remote'unu Kaldır",
+      "description": "Bu remote'un bağlantısını kesin. Remote-tracking branch'leri silinir; branch'leriniz ve commit'leriniz kalır."
     }
   },
   "branches": {
@@ -559,7 +597,8 @@
       "reverting": "Revert sürüyor",
       "bisecting": "Bisect sürüyor",
       "applyingMailbox": "Patch'ler uygulanıyor (git am)",
-      "otherHint": "ggit bunu henüz sürdüremiyor ya da durduramıyor. Terminalde bitirin (git status nerede kaldığını gösterir)."
+      "otherHint": "ggit bunu henüz sürdüremiyor ya da durduramıyor. Terminalde bitirin (git status nerede kaldığını gösterir).",
+      "rebasingHint": "ggit rebase'i henüz sürdüremiyor. Terminalde bitirin (git status nerede kaldığını gösterir) ya da iptal edin."
     }
   },
   "palette": {
@@ -626,5 +665,88 @@
       "tag": "Tag",
       "stash": "Stash"
     }
+  },
+  "remotes": {
+    "busy": "Bu repoda başka bir ağ işlemi sürüyor",
+    "pullAction": "Pull",
+    "kind": {
+      "fetch": "Fetch",
+      "pull": "Pull",
+      "push": "Push"
+    },
+    "done": {
+      "fetch": "Fetch tamamlandı",
+      "pull": "Pull tamamlandı",
+      "push": "Push tamamlandı"
+    },
+    "cancelled": {
+      "fetch": "Fetch iptal edildi",
+      "pull": "Pull iptal edildi",
+      "push": "Push iptal edildi"
+    },
+    "cancel": {
+      "fetch": "Fetch'i İptal Et",
+      "pull": "Pull'u İptal Et",
+      "push": "Push'u İptal Et"
+    },
+    "progress": {
+      "fetch": "Fetch yapılıyor…",
+      "pull": "Pull yapılıyor…",
+      "push": "Push yapılıyor…",
+      "starting": "Bağlanıyor…",
+      "cancelling": "İptal ediliyor…",
+      "phase": "{{phase}} · {{percent}}"
+    },
+    "diverged": {
+      "title": "Branch'iniz ile {{upstream}} birbirinden ayrıldı",
+      "description": "Her birinde diğerinde olmayan commit'ler var. Bir merge commit'iyle birleştirin ya da commit'lerinizi {{upstream}} üzerine rebase edin.",
+      "merge": "Merge Et",
+      "rebase": "Rebase Et",
+      "mergeHint": "{{upstream}} branch'ini çekin ve iki geçmişi bir merge commit'iyle birleştirin.",
+      "rebaseHint": "{{upstream}} branch'ini çekin ve commit'lerinizi onun üzerine yeniden uygulayın.",
+      "remember": "Bu repo için seçimimi hatırla"
+    },
+    "push": {
+      "title": "{{branch}} Branch'ini Push Et",
+      "description": "Bu branch henüz hiçbir remote'ta yok. Nereye push edileceğini seçin.",
+      "remote": "Remote",
+      "tracks": "{{branch}}, {{upstream}} branch'ini izleyecek.",
+      "submit": "Push Et",
+      "forceSubmit": "Force Push Yap…",
+      "hint": "Branch'i bu remote'a push edin ve orada izleyin.",
+      "forceHint": "Son fetch'inizden beri değişmediyse bu remote'taki branch'i kendi branch'inizle değiştirin."
+    },
+    "add": {
+      "title": "Remote Ekle",
+      "description": "Bu repoyu başka bir kopyasına bağlayın. Branch'lerini görmek için ardından fetch yapın.",
+      "name": "Ad",
+      "url": "URL",
+      "urlPlaceholder": "https://example.com/owner/repo.git",
+      "submit": "Remote Ekle",
+      "hint": "Remote'u bu reponun yapılandırmasına ekleyin.",
+      "exists": "“{{name}}” adında bir remote zaten var.",
+      "invalidName": "Bu ad bir remote için kullanılamaz.",
+      "urlReasons": {
+        "empty": "Remote'un URL'sini girin.",
+        "leadingDash": "Bir URL tireyle başlayamaz.",
+        "extTransport": "Bu tür bir URL komut çalıştırabilir, bu yüzden ggit buna izin vermiyor.",
+        "controlCharacter": "URL bir kontrol karakteri içeriyor."
+      }
+    }
+  },
+  "askpass": {
+    "title": {
+      "secret": "Parola Gerekli",
+      "text": "Kullanıcı Adı Gerekli",
+      "confirm": "Bilinmeyen Sunucu"
+    },
+    "asking": "{{operation}} şunu soruyor:",
+    "askingIn": "{{repo}} reposundaki {{operation}} şunu soruyor:",
+    "unknownOperation": "Bir Git işlemi",
+    "password": "Parola",
+    "username": "Kullanıcı adı",
+    "continue": "Devam Et",
+    "accept": "Kabul Et",
+    "reject": "Reddet"
   }
 }

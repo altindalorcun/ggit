@@ -10,7 +10,7 @@ import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import type { RepoOperation } from "../../ipc/bindings/RepoOperation";
 import { appInfo } from "../../ipc/commands";
-import { getRefs, getStatus, planMergeAbort, runPlan } from "../../ipc/repo";
+import { getRefs, getStatus, planMergeAbort, planRebaseAbort, runPlan } from "../../ipc/repo";
 import { GitActionHost } from "../actions/GitActionHost";
 import { useGitActionStore } from "../actions/useGitAction";
 import { resetGitReadiness } from "../git/useGitReady";
@@ -24,6 +24,7 @@ vi.mock("../../ipc/repo", () => ({
   getRefs: vi.fn(),
   getStatus: vi.fn(),
   planMergeAbort: vi.fn(),
+  planRebaseAbort: vi.fn(),
   runPlan: vi.fn(),
 }));
 vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
@@ -196,9 +197,41 @@ describe("MergeBanner", () => {
     expect(screen.getByText("Commit to finish the merge, or abort it.")).toBeInTheDocument();
   });
 
+  it("offers Abort Rebase while a rebase is in progress, through the Risky dialog", async () => {
+    current = refs("rebasing");
+    vi.mocked(planRebaseAbort).mockResolvedValue({
+      planId: "rebase-abort",
+      commands: [{ args: ["rebase", "--abort"], stdinPreview: null }],
+      risky: { kind: "abortRebase", changed: 1, conflicted: 1 },
+    });
+    resetRepoGenerations();
+    const user = userEvent.setup();
+    const client = renderBanner();
+    const live = screen.getByRole("status");
+    await waitFor(() => expect(live.textContent).toBe("Rebase in progress"));
+    const abort = await screen.findByRole("button", { name: "Abort Rebase" });
+    await waitFor(() => expect(abort).not.toHaveAttribute("aria-disabled"));
+
+    await user.click(abort);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveAccessibleName("Abort rebase?");
+    expect(dialog).toHaveTextContent("git rebase --abort");
+    expect(planRebaseAbort).toHaveBeenCalledWith("/r/a");
+    vi.mocked(runPlan).mockImplementation(async () => {
+      current = refs("none");
+      return { generation: 2 };
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Abort rebase" }));
+    await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "rebase-abort"));
+    act(() =>
+      invalidateRepo("/r/a", { refs: true, worktree: true, config: false, generation: 2 }, client),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("grid", { name: "Commit graph" })).toHaveFocus());
+  });
+
   it("names any other operation in a neutral banner with no actions", async () => {
     const cases: [RepoOperation, string][] = [
-      ["rebasing", "Rebase in progress"],
       ["cherryPicking", "Cherry-pick in progress"],
       ["reverting", "Revert in progress"],
       ["bisecting", "Bisect in progress"],

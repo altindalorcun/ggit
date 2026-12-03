@@ -141,7 +141,18 @@ export type WriteCommandKind =
   | "stashPop"
   | "stashDrop"
   | "merge"
-  | "mergeAbort";
+  | "mergeAbort"
+  | "fetch"
+  | "pull"
+  | "pullMerge"
+  | "pullRebase"
+  | "rememberPull"
+  | "push"
+  | "pushSetUpstream"
+  | "forcePush"
+  | "rebaseAbort"
+  | "addRemote"
+  | "removeRemote";
 
 const COMMANDS: Record<WriteCommandKind, string> = {
   stage: "git add -- <file>",
@@ -169,6 +180,17 @@ const COMMANDS: Record<WriteCommandKind, string> = {
   stashDrop: "git stash drop stash@{<n>}",
   merge: "git merge --no-edit <branch>",
   mergeAbort: "git merge --abort",
+  fetch: "git fetch --all",
+  pull: "git pull",
+  pullMerge: "git pull --no-rebase",
+  pullRebase: "git pull --rebase",
+  rememberPull: "git config --local pull.rebase <true|false>",
+  push: "git push",
+  pushSetUpstream: "git push --set-upstream <remote> <branch>",
+  forcePush: "git push --force-with-lease",
+  rebaseAbort: "git rebase --abort",
+  addRemote: "git remote add <name> <url>",
+  removeRemote: "git remote remove <name>",
 };
 
 /**

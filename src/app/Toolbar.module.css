@@ -102,3 +102,18 @@
     color: var(--text-primary);
   }
 }
+
+/* An Action and the chevron of its other ways, side by side */
+.pair {
+  display: flex;
+  align-items: center;
+}
+
+/* Push's chevron: narrow, sitting against the Push button */
+.options {
+  width: 16px;
+  min-width: 16px;
+  height: 28px;
+  margin-left: -4px;
+  color: var(--text-secondary);
+}

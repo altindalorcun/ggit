@@ -12,10 +12,10 @@ import { Button, ContextMenu, DropdownMenu, TextField } from "../../design/primi
 import type { BranchDivergence } from "../../ipc/bindings/BranchDivergence";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import { toIpcError } from "../../ipc/errors";
-import { TargetActionItems } from "../actions/ActionMenu";
+import { ActionMenuItems, TargetActionItems } from "../actions/ActionMenu";
 import { escapeHidden, formatCount } from "../actions/commandText";
 import type { RefTarget } from "../actions/registry";
-import { useTargetActionsResolver } from "../actions/useRepoActions";
+import { useRemoteActions, useTargetActionsResolver } from "../actions/useRepoActions";
 import { useSelectedCommit, useSelection } from "../graph/selection";
 import { useDivergence, useRefs } from "../repo/useRefs";
 import { parseStashMessage } from "./stash";
@@ -124,14 +124,43 @@ interface SectionProps {
   nested?: boolean;
   /** While filtering, matches show even in collapsed sections (their state is kept). */
   forceOpen: boolean;
+  /** The header's Actions: its context menu and a More menu shown on hover or focus. */
+  menu?: { label: string; items: ReactNode };
   children: ReactNode;
 }
 
-function Section({ id, title, count, icon: Icon, nested, forceOpen, children }: SectionProps) {
+function Section({
+  id,
+  title,
+  count,
+  icon: Icon,
+  nested,
+  forceOpen,
+  menu,
+  children,
+}: SectionProps) {
   const collapsed = useSidebar((s) => s.collapsed[id] === true) && !forceOpen;
   const toggle = useSidebar((s) => s.toggle);
   const variants = useReducedMotionSafe(disclosure);
   const titleId = useId();
+
+  const headerButton = (
+    <button
+      type="button"
+      className={nested ? styles.groupHeader : styles.header}
+      aria-expanded={!collapsed}
+      data-nav-item=""
+      data-disclosure=""
+      onClick={() => toggle(id)}
+    >
+      <ChevronRight aria-hidden="true" size={12} strokeWidth={2.25} className={styles.chevron} />
+      {Icon && <Icon aria-hidden="true" size={14} strokeWidth={1.75} className={styles.rowIcon} />}
+      <span id={titleId} className={styles.headerTitle}>
+        {title}
+      </span>
+      <span className={styles.count}>{count}</span>
+    </button>
+  );
 
   return (
     <div
@@ -139,23 +168,16 @@ function Section({ id, title, count, icon: Icon, nested, forceOpen, children }: 
       aria-labelledby={titleId}
       className={clsx(styles.section, nested && styles.nested)}
     >
-      <button
-        type="button"
-        className={nested ? styles.groupHeader : styles.header}
-        aria-expanded={!collapsed}
-        data-nav-item=""
-        data-disclosure=""
-        onClick={() => toggle(id)}
-      >
-        <ChevronRight aria-hidden="true" size={12} strokeWidth={2.25} className={styles.chevron} />
-        {Icon && (
-          <Icon aria-hidden="true" size={14} strokeWidth={1.75} className={styles.rowIcon} />
-        )}
-        <span id={titleId} className={styles.headerTitle}>
-          {title}
-        </span>
-        <span className={styles.count}>{count}</span>
-      </button>
+      {menu ? (
+        <div className={styles.headerRow} data-menu-row="">
+          <ContextMenu items={menu.items}>{headerButton}</ContextMenu>
+          <DropdownMenu label={menu.label} revealOnHover className={styles.more}>
+            {menu.items}
+          </DropdownMenu>
+        </div>
+      ) : (
+        headerButton
+      )}
       <AnimatePresence initial={false}>
         {!collapsed && (
           <motion.div
@@ -273,6 +295,16 @@ function RefRow({ tab, item, icon: Icon, current, divergence, onSelect, onChecko
   );
 }
 
+/** Add Remote…, for the Remotes section's menus. */
+function AddRemoteItems({ tab }: { tab: RepoTab }) {
+  return <ActionMenuItems actions={[useRemoteActions(tab).addRemote]} />;
+}
+
+/** One remote's Actions (Remove Remote), for its group header's menus. */
+function RemoteItems({ tab, remote }: { tab: RepoTab; remote: string }) {
+  return <ActionMenuItems actions={useRemoteActions(tab).forRemote(remote)} />;
+}
+
 function NoneRow() {
   const { t } = useTranslation();
   return <li className={styles.none}>{t("sidebar.none")}</li>;
@@ -315,7 +347,9 @@ function onNavKeyDown(e: KeyboardEvent<HTMLElement>) {
         next =
           current
             .closest('[role="group"]')
-            ?.querySelector<HTMLElement>(":scope > [data-disclosure]") ?? undefined;
+            ?.querySelector<HTMLElement>(
+              ":scope > [data-disclosure], :scope > [data-menu-row] > [data-disclosure]",
+            ) ?? undefined;
       }
       break;
     }
@@ -441,6 +475,7 @@ export function RefsSidebar({ tab }: RefsSidebarProps) {
             title={t("sidebar.remotes")}
             count={remoteCount}
             forceOpen={filtering}
+            menu={{ label: t("sidebar.remotesActions"), items: <AddRemoteItems tab={tab} /> }}
           >
             {sections.remotes.length === 0 ? (
               <NoneRow />
@@ -454,6 +489,10 @@ export function RefsSidebar({ tab }: RefsSidebarProps) {
                     icon={Cloud}
                     nested
                     forceOpen={filtering}
+                    menu={{
+                      label: t("sidebar.moreActions", { name: escapeHidden(group.remote) }),
+                      items: <RemoteItems tab={tab} remote={group.remote} />,
+                    }}
                   >
                     {rows(group.items, GitBranch)}
                   </Section>

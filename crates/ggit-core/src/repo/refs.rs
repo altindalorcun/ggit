@@ -52,6 +52,7 @@ pub struct LocalBranch {
 #[ts(export)]
 pub struct RemoteGroup {
     pub remote: String,
+    /// Its remote-tracking branches; empty for a configured remote not fetched yet.
     pub branches: Vec<RemoteBranch>,
 }
 
@@ -130,6 +131,10 @@ pub(super) fn read(repo: &gix::Repository) -> Result<RefsSnapshot, RepoError> {
                 full_name: short.clone(),
                 target,
             });
+    }
+    // A configured remote is listed even before its first fetch (push and remove need it).
+    for name in &remote_names {
+        groups.entry(name.clone()).or_default();
     }
     let remotes = groups
         .into_iter()

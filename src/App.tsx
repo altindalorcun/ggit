@@ -7,6 +7,8 @@ import { ErrorBoundary } from "./app/ErrorBoundary";
 import { Toaster, TooltipProvider } from "./design/primitives";
 import { GitActionHost } from "./features/actions/GitActionHost";
 import { useCommandLog } from "./features/command-log/store";
+import { AskpassDialog } from "./features/remotes/AskpassDialog";
+import { useNetworkOpEvents } from "./features/remotes/useNetworkOps";
 import { useRepoEvents } from "./features/repo/useRepoEvents";
 import { commandLogBacklog } from "./ipc/commands";
 import { onCommandLog } from "./ipc/events";
@@ -43,12 +45,14 @@ function App() {
   const { t } = useTranslation();
   useCommandLogEvents();
   useRepoEvents();
+  useNetworkOpEvents();
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
           <AppShell />
           <GitActionHost />
+          <AskpassDialog />
           <Toaster dismissLabel={t("common.dismiss")} />
         </TooltipProvider>
       </QueryClientProvider>

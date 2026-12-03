@@ -6,7 +6,12 @@ export type ActionDialog =
   | { kind: "createBranch"; from: RefTarget }
   | { kind: "renameBranch"; name: string }
   | { kind: "createTag"; target: RefTarget }
-  | { kind: "stash" };
+  | { kind: "stash" }
+  /** A pull stopped because the branch and its upstream (short name) diverged. */
+  | { kind: "pullDiverged"; upstream: string }
+  /** Push (or force push) of a branch without an upstream: pick the remote. */
+  | { kind: "push"; force: boolean }
+  | { kind: "addRemote" };
 
 export type ActionDialogKind = ActionDialog["kind"];
 

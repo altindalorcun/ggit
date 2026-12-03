@@ -12,6 +12,7 @@ import { runPlan } from "../../ipc/repo";
 import { displayOutput } from "./commandText";
 import { isGitReady, useGitReady } from "../git/useGitReady";
 import { whenRepoRefreshed } from "../repo/generation";
+import { runningOpOf, useNetworkOps, usePulling } from "../remotes/useNetworkOps";
 import { useSettings } from "../settings/store";
 
 /** A plan waiting for the user in `GitActionHost` (Risky Action dialog or Command Preview). */
@@ -89,6 +90,71 @@ export function toastGitError(error: unknown, t: TFunction): void {
   });
 }
 
+/** A pull is running in `repoId`. */
+function isPulling(repoId: string): boolean {
+  return runningOpOf(useNetworkOps.getState().ops, repoId)?.kind === "pull";
+}
+
+export interface PresentPlanOptions<R> {
+  /** Where focus goes as the dialog closes once the plan ran (see `GitActionOptions`). */
+  returnFocus?: ReturnFocus;
+  /**
+   * The dialog closes as soon as the user confirms, while `start` still runs (a network
+   * operation shows its progress elsewhere). Otherwise it stays up until `start` settles.
+   */
+  closeOnStart?: boolean;
+  /** Awaited after `start` succeeded, before the dialog closes (without `closeOnStart`). */
+  afterRun?: (result: R) => Promise<void>;
+}
+
+/**
+ * The Command Preview / Risky Action flow shared by every write: a Risky Action always
+ * asks first (even with the preview off); otherwise, with the Command Preview setting on,
+ * `GitActionHost` shows the exact command lines with Run/Cancel. `start` runs once the
+ * user confirms (at once when nothing needs asking). Resolves `start`'s result, or `null`
+ * when the user cancelled.
+ */
+export function presentPlan<R>(
+  plan: OpPlanView,
+  start: () => Promise<R | null>,
+  { returnFocus, closeOnStart = false, afterRun }: PresentPlanOptions<R> = {},
+): Promise<R | null> {
+  if (plan.risky === null && !useSettings.getState().showCommandPreview) return start();
+  return new Promise<R | null>((resolve) => {
+    let started = false;
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      useGitActionStore.setState({ pending: null });
+    };
+    useGitActionStore.setState({
+      pending: {
+        plan,
+        run: async () => {
+          if (started || closed) return;
+          started = true;
+          if (closeOnStart) {
+            close();
+            resolve(start());
+            return;
+          }
+          const result = await start();
+          if (result !== null) await afterRun?.(result);
+          close();
+          resolve(result);
+        },
+        cancel: () => {
+          if (started || closed) return;
+          close();
+          resolve(null);
+        },
+        returnFocus,
+      },
+    });
+  });
+}
+
 /**
  * The one way the UI writes to a repository. `run(makePlan)` builds the plan, then:
  * a Risky Action always asks first (even with the preview off); otherwise, with the
@@ -98,12 +164,14 @@ export function toastGitError(error: unknown, t: TFunction): void {
  * write that ran git, and refreshes what it touched. `opts.returnFocus` says where focus
  * goes as the dialog closes (once that refresh has settled).
  *
- * `disabled` is what write controls should bind to.
+ * While a pull runs in the repository (see `useNetworkAction`), writes wait: `pulling` is
+ * true and `run` refuses with `"busy"`. `disabled` is what write controls should bind to.
  */
 export function useGitAction(repoId: string | null) {
   const { t } = useTranslation();
   const { ready } = useGitReady();
   const busy = useGitActionStore((s) => s.busy);
+  const pulling = usePulling(repoId);
 
   const run = useCallback(
     async (
@@ -111,7 +179,7 @@ export function useGitAction(repoId: string | null) {
       opts: GitActionOptions = {},
     ): Promise<GitActionOutcome> => {
       if (repoId === null || !isGitReady()) return "unavailable";
-      if (useGitActionStore.getState().busy) return "busy";
+      if (useGitActionStore.getState().busy || isPulling(repoId)) return "busy";
       useGitActionStore.setState({ busy: true });
       try {
         const fail = (e: unknown): null => {
@@ -136,38 +204,15 @@ export function useGitAction(repoId: string | null) {
           }
         };
 
-        if (plan.risky === null && !useSettings.getState().showCommandPreview) {
-          return await execute();
-        }
-        return await new Promise<ExecResult | null>((resolve) => {
-          let started = false;
-          let settled = false;
-          const settle = (result: ExecResult | null) => {
-            if (settled) return;
-            settled = true;
-            useGitActionStore.setState({ pending: null });
-            resolve(result);
-          };
-          useGitActionStore.setState({
-            pending: {
-              plan,
-              run: async () => {
-                if (started || settled) return;
-                started = true;
-                const result = await execute();
-                if (result !== null && opts.returnFocus) {
-                  // Focus goes back once the list behind the dialog shows the write.
-                  await whenRepoRefreshed(repoId, result.generation);
-                  await nextFrame();
-                }
-                settle(result);
-              },
-              cancel: () => {
-                if (!started) settle(null);
-              },
-              returnFocus: opts.returnFocus,
-            },
-          });
+        return await presentPlan(plan, execute, {
+          returnFocus: opts.returnFocus,
+          // Focus goes back once the list behind the dialog shows the write.
+          afterRun: opts.returnFocus
+            ? async (result) => {
+                await whenRepoRefreshed(repoId, result.generation);
+                await nextFrame();
+              }
+            : undefined,
         });
       } finally {
         useGitActionStore.setState({ busy: false });
@@ -176,5 +221,5 @@ export function useGitAction(repoId: string | null) {
     [repoId, t],
   );
 
-  return { run, busy, disabled: repoId === null || !ready || busy };
+  return { run, busy, pulling, disabled: repoId === null || !ready || busy || pulling };
 }

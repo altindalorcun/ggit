@@ -5,6 +5,9 @@ import type { RepoTab } from "../../app/store/tabs";
 import { CreateBranchDialog } from "../branches/CreateBranchDialog";
 import { CreateTagDialog } from "../branches/CreateTagDialog";
 import { RenameBranchDialog } from "../branches/RenameBranchDialog";
+import { AddRemoteDialog } from "../remotes/AddRemoteDialog";
+import { PullDivergedDialog } from "../remotes/PullDivergedDialog";
+import { PushDialog } from "../remotes/PushDialog";
 import { StashDialog } from "../stash/StashDialog";
 import { useActionDialogs } from "./dialogs";
 import type { ActionDialog, ActionDialogKind, OpenActionDialog } from "./dialogs";
@@ -28,6 +31,9 @@ const DIALOGS: ActionDialogComponents = {
   renameBranch: RenameBranchDialog,
   createTag: CreateTagDialog,
   stash: StashDialog,
+  pullDiverged: PullDivergedDialog,
+  push: PushDialog,
+  addRemote: AddRemoteDialog,
 };
 
 function Shown({
@@ -60,6 +66,18 @@ function Shown({
     }
     case "stash": {
       const C = components.stash;
+      return C ? <C dialog={dialog} tab={tab} open={open} onClose={onClose} /> : null;
+    }
+    case "pullDiverged": {
+      const C = components.pullDiverged;
+      return C ? <C dialog={dialog} tab={tab} open={open} onClose={onClose} /> : null;
+    }
+    case "push": {
+      const C = components.push;
+      return C ? <C dialog={dialog} tab={tab} open={open} onClose={onClose} /> : null;
+    }
+    case "addRemote": {
+      const C = components.addRemote;
       return C ? <C dialog={dialog} tab={tab} open={open} onClose={onClose} /> : null;
     }
   }

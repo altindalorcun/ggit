@@ -30,7 +30,7 @@ describe("SHORTCUTS", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("holds the app and Phase 3 bindings", () => {
+  it("holds the app, Phase 3 and network bindings", () => {
     expect(SHORTCUTS).toEqual({
       commandPalette: "Mod+K",
       toggleCommandLog: "Mod+J",
@@ -39,6 +39,9 @@ describe("SHORTCUTS", () => {
       newBranch: "Mod+Shift+N",
       stash: "Mod+Shift+S",
       popStash: "Mod+Shift+P",
+      fetch: "Mod+Shift+F",
+      pull: "Mod+Shift+L",
+      push: "Mod+Shift+U",
     });
   });
 });
