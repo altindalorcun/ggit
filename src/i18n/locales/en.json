@@ -17,8 +17,42 @@
     "openRepositoryHint": "Choose a repository on your computer",
     "cloneRepositoryHint": "Copy a repository from a URL",
     "newRepositoryHint": "Start a new project from scratch",
-    "comingSoon": "Coming soon",
-    "removeRecent": "Remove {{name}} from recent"
+    "removeRecent": "Remove {{name}} from recent",
+    "folder": {
+      "choose": "Choose…",
+      "none": "No folder chosen"
+    },
+    "clone": {
+      "title": "Clone Repository",
+      "description": "Copy a repository from a URL into a new folder on this computer.",
+      "url": "URL",
+      "urlPlaceholder": "https://example.com/owner/repo.git",
+      "location": "Location",
+      "name": "Folder name",
+      "destination": "Clones into {{path}}",
+      "submit": "Clone",
+      "hint": "Clone the repository into this folder, then open it.",
+      "cancel": "Cancel Clone",
+      "opLabel": "Cloning {{name}}",
+      "urlReasons": {
+        "empty": "Enter the repository's URL.",
+        "leadingDash": "A URL can't start with a dash.",
+        "extTransport": "This kind of URL can run commands, so ggit doesn't allow it.",
+        "controlCharacter": "The URL contains a control character."
+      },
+      "nameReasons": {
+        "separator": "A folder name can't contain / or \\.",
+        "dots": "Choose another folder name."
+      }
+    },
+    "init": {
+      "title": "New Repository",
+      "description": "Choose a folder for the new repository. It can be empty, or already hold your project's files.",
+      "folder": "Folder",
+      "submit": "Create Repository Here",
+      "hint": "Make this folder a Git repository, then open it.",
+      "openInstead": "Open It Instead"
+    }
   },
   "toolbar": {
     "commandLog": "Command Log",
@@ -425,6 +459,14 @@
     "openRepository": {
       "title": "Open Repository…",
       "description": "Open a Git repository from a folder on this computer."
+    },
+    "cloneRepository": {
+      "title": "Clone Repository…",
+      "description": "Copy a repository from a URL to this computer."
+    },
+    "newRepository": {
+      "title": "New Repository…",
+      "description": "Create a Git repository in a folder on this computer."
     },
     "newTab": {
       "title": "New Tab",

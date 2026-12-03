@@ -18,6 +18,7 @@ import { MergeBanner } from "../features/merge/MergeBanner";
 import { PaletteHost } from "../features/palette/CommandPalette";
 import { useCommandLog } from "../features/command-log/store";
 import { RefsSidebar } from "../features/sidebar/RefsSidebar";
+import { RepoDialogHost } from "../features/welcome/RepoDialogHost";
 import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
 import { DETAIL_REGION_ID } from "./regions";
 import { Resizer } from "./Resizer";
@@ -208,6 +209,7 @@ export function AppShell() {
       <CommandLogDock />
       <PaletteHost />
       <ActionDialogHost />
+      <RepoDialogHost />
     </div>
   );
 }

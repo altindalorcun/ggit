@@ -192,6 +192,67 @@ before the merge. The graph, status and refs refresh, and no control is left dis
 Expected: the sidebar lists `feature/x` under `team/alpha`. Checking it out creates a
 local `feature/x` that tracks `team/alpha/feature/x`, and the merge names the right branch.
 
+## Remotes
+
+### M21. Clone over HTTPS with credential prompts (native window)
+1. Make sure git has no stored credentials for a private HTTPS repository (or use a
+   credential helper that asks).
+2. Choose Clone Repository on the Welcome Screen, enter the repository's HTTPS URL, pick a
+   location and keep the suggested folder name.
+3. Press Clone, then Run in the Command Preview. Answer the username and password prompts.
+
+Expected: the credential prompts appear in ggit's own dialog, which names the clone
+("Cloning <name> is asking:"). The password field hides what you type. The clone shows its
+progress in the dialog, then opens as a new Repository Tab. Neither the password nor the
+token appears in the Command Log.
+
+### M22. ssh first-connect host-key confirmation
+1. Remove the host from `~/.ssh/known_hosts` (or use a host you never connected to).
+2. Clone or fetch from it over ssh.
+
+Expected: ggit shows the whole host-key question with the fingerprint in a monospaced
+font, and Reject has the initial focus. Accept continues the operation and adds the host to
+`known_hosts`; Reject ends it with a clear error and adds nothing.
+
+### M23. Cancel a large clone
+1. Clone a large repository into a new folder.
+2. While it shows progress, press Cancel Clone.
+
+Expected: the dialog returns to its editable form right away, no `git` process is left
+running, and the folder the clone created is gone. Repeat with an empty folder that
+existed before: the folder stays and is still empty.
+
+### M24. Pull on diverged history, with "remember"
+1. In a repository with `pull.rebase` and `pull.ff` unset, make a local commit and push a
+   different commit to the upstream from another clone.
+2. Pull. In the dialog, tick "Remember my choice for this repository" and choose Merge
+   (or Rebase).
+3. Diverge again and pull once more.
+
+Expected: the first pull stops without touching the working copy and asks Merge or
+Rebase. After the choice, `git config --local pull.rebase` holds it, and the second pull
+follows it without asking.
+
+### M25. Force push with lease against a moved remote
+1. Rewrite the current branch's last commit (amend) so that a normal push is rejected.
+2. Choose Force Push and leave the Risky Action dialog open.
+3. From another clone, push a new commit to the same branch.
+4. Confirm the force push. Repeat once more, this time running `git fetch` in a terminal
+   between steps 3 and 4.
+
+Expected: the Risky Action dialog says how many remote commits would be overwritten. Once
+the remote moved, the force push is refused with a clear message (git's stale-info error
+without the fetch, `planExpired` with it), and the remote keeps the other clone's commit.
+
+### M26. Linux askpass under Wayland and X11 with an ssh-agent passphrase
+1. On Linux, add a passphrase-protected key to a fresh `ssh-agent` session without
+   unlocking it (or run with no agent), once under a Wayland session and once under X11.
+2. Fetch or clone over ssh from ggit started from the desktop (not a terminal).
+
+Expected: the passphrase prompt appears in ggit's dialog, never in the terminal or a
+separate system window. The operation continues after the passphrase, and fails with a
+clear error when the prompt is cancelled.
+
 ## Known behaviour
 
 - When a status read finds stat-only changes, ggit runs `git update-index -q --refresh`
@@ -224,3 +285,9 @@ local `feature/x` that tracks `team/alpha/feature/x`, and the merge names the ri
 | M18 | Checkout with conflicting changes: files listed, nothing lost | macOS | 2026-12-02 / c45779c | pass: automated via AX. `shared.txt` differs between `main` and `other`; uncommitted edit to it plus a non-conflicting edit to `f5.txt`. Enter on sidebar `other` → preview `git switch other` → Run: alert "Şu dosyalardaki yerel değişiklikleriniz üzerine yazılacak: shared.txt. …" (Your local changes to shared.txt would be overwritten) with Ayrıntılar (git's stderr), "Değişiklikleri stash'le" (Stash changes, opens the Stash dialog) and Gizle. Branch still `main`; both files' md5 unchanged. Palette Check Out → `conflict-br` (no overlap) switched and carried both edits over silently. |
 | M19 | Merge conflict banner and Abort | macOS | 2026-12-02 / c45779c; focus re-check: 2026-12-02 / 7700cb6 (release) | pass: automated via AX. `main` and `conflict-br` change the same line; Shift+F10 on sidebar `conflict-br` → "Merge Et: conflict-br → main" → Run: `UU conflict.txt`. Banner "Merge sürüyor · 1 çakışmalı dosya" (Merge in progress · 1 conflicted file) + hint + "Merge'ü İptal Et". Toolbar Branch/Stash/Pop disabled (`aria-disabled`, still focusable); Branch's tooltip gives "Devam eden bir merge var. Önce onu bitirin ya da iptal edin." Palette lists New Branch, Check Out, Stash, Pop, Merge disabled with the same reason, Abort Merge enabled. Abort → Risky dialog ("1 dosyadaki değişiklikleriniz (1 tanesi hâlâ çakışmalı) merge öncesi haline sıfırlanacak.", `git merge --abort`, Cancel focused) → confirm: no MERGE_HEAD, tree clean, HEAD unchanged, banner gone, Branch/Pop enabled again. Side note: after Abort, focus is on the document body (the banner button is gone). **Re-check after Task 4.0c:** Abort via the banner button (Enter, Tab, Enter) → focus on the commit graph grid (`AXTable "Commit grafiği"`), MERGE_HEAD gone. |
 | M20 | Remote with a `/` in its name: grouping, checkout, merge | macOS | 2026-12-02 / c45779c; re-check: 2026-12-02 / 7700cb6 (release) | **fail**: automated via AX. `update-ref refs/remotes/team/alpha/feature/x` + `remote.team/alpha.*` config. Sidebar: Remotes → `origin` and `team/alpha` groups, `feature/x` under `team/alpha` (pass). Checkout (Shift+F10 → "Checkout: team/alpha/feature/x"; Enter on a remote row does nothing by design) ran `git switch --track team/alpha/feature/x`, which created local **`alpha/feature/x`**, not `feature/x` (git's `--track` name guess strips only the first path component). Its `@{u}` is `team/alpha/feature/x` (correct). Merge from `main` via the remote's menu: `merge --no-edit team/alpha/feature/x` → "Merge remote-tracking branch 'team/alpha/feature/x'" (pass). **Re-check after Task 4.0c: pass** (automated via AX). Shift+F10 on `feature/x` under `team/alpha` → "Checkout: team/alpha/feature/x" → the preview shows `git switch -c feature/x --track team/alpha/feature/x` → Run: HEAD `feature/x`, `@{u}` = `team/alpha/feature/x`, `branch.feature/x.remote=team/alpha`, `branch.feature/x.merge=refs/heads/feature/x`; no `alpha/feature/x` branch. Sidebar: "feature/x , geçerli branch". |
+| M21 | Clone over HTTPS with credential-helper prompts (native window) | macOS | | |
+| M22 | ssh first-connect host-key confirmation | macOS | | |
+| M23 | Cancel a large clone: the folder it created is removed | macOS | | |
+| M24 | Pull on diverged history with "remember" | macOS | | |
+| M25 | Force push with lease against a moved remote | macOS | | |
+| M26 | Linux askpass under Wayland and X11 with an `ssh-agent` passphrase | Linux | | |

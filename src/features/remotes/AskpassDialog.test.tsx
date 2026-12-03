@@ -77,6 +77,18 @@ describe("AskpassDialog", () => {
     expect(within(again).getByLabelText("Password")).toHaveValue("");
   });
 
+  it("names a clone, which has no Repository Tab, by its label", async () => {
+    useNetworkOps.setState({
+      ops: {
+        c1: { planId: "c1", repoId: null, kind: "clone", label: "Cloning repo", progress: null },
+      },
+    });
+    await renderDialog();
+    act(() => emit(prompt({ opId: "c1", repoId: null })));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Cloning repo is asking:");
+  });
+
   it("answers nothing (null) on Esc, and clears what was typed", async () => {
     const user = userEvent.setup();
     await renderDialog();

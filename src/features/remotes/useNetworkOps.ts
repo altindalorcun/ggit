@@ -10,8 +10,14 @@ export type NetworkKind = "fetch" | "pull" | "push";
 export interface NetworkOp {
   /** The plan it runs: what `op-progress`, `cancel_plan` and askpass prompts name. */
   planId: string;
-  repoId: string;
-  kind: NetworkKind;
+  /** The repository it runs in; `null` for a clone, which belongs to none yet. */
+  repoId: string | null;
+  kind: NetworkKind | "clone";
+  /**
+   * What a credential prompt calls it, when no Repository Tab names it ("Cloning repo"),
+   * already translated and escaped.
+   */
+  label?: string;
   /** The latest progress line, `null` until git reports one. */
   progress: Progress | null;
   /** Cancel was asked for; the run is ending. */

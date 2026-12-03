@@ -311,6 +311,8 @@ describe("useRepoActions", () => {
       "toggleCommandPreview",
       "refresh",
       "openRepository",
+      "cloneRepository",
+      "newRepository",
       "newTab",
     ]);
     expect(byId(result.current, "fetch").shortcut).toBe("Mod+Shift+F");

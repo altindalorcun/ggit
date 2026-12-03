@@ -212,20 +212,6 @@
   }
 }
 
-.action[aria-disabled="true"] {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.action[aria-disabled="true"]:hover {
-  background-image: none;
-  background-color: var(--bg-panel);
-}
-
-.action[aria-disabled="true"]:active {
-  transform: none;
-}
-
 /* Recent repositories */
 .recentList {
   display: flex;

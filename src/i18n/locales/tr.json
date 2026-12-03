@@ -17,8 +17,42 @@
     "openRepositoryHint": "Bilgisayarınızdaki bir repoyu seçin",
     "cloneRepositoryHint": "Bir URL'den repo kopyalayın",
     "newRepositoryHint": "Sıfırdan yeni bir proje başlatın",
-    "comingSoon": "Yakında",
-    "removeRecent": "{{name}} reposunu son kullanılanlardan kaldır"
+    "removeRecent": "{{name}} reposunu son kullanılanlardan kaldır",
+    "folder": {
+      "choose": "Seç…",
+      "none": "Klasör seçilmedi"
+    },
+    "clone": {
+      "title": "Repo Klonla",
+      "description": "Bir repoyu URL'den bu bilgisayarda yeni bir klasöre kopyalayın.",
+      "url": "URL",
+      "urlPlaceholder": "https://example.com/owner/repo.git",
+      "location": "Konum",
+      "name": "Klasör adı",
+      "destination": "Şuraya klonlanacak: {{path}}",
+      "submit": "Klonla",
+      "hint": "Repoyu bu klasöre klonlayın ve ardından açın.",
+      "cancel": "Klonlamayı İptal Et",
+      "opLabel": "{{name}} reposunun klonlanması",
+      "urlReasons": {
+        "empty": "Reponun URL'sini girin.",
+        "leadingDash": "Bir URL tireyle başlayamaz.",
+        "extTransport": "Bu tür bir URL komut çalıştırabilir, bu yüzden ggit buna izin vermiyor.",
+        "controlCharacter": "URL bir kontrol karakteri içeriyor."
+      },
+      "nameReasons": {
+        "separator": "Klasör adı / ya da \\ içeremez.",
+        "dots": "Başka bir klasör adı seçin."
+      }
+    },
+    "init": {
+      "title": "Yeni Repo",
+      "description": "Yeni repo için bir klasör seçin. Klasör boş olabilir ya da projenizin dosyalarını zaten içerebilir.",
+      "folder": "Klasör",
+      "submit": "Burada Repo Oluştur",
+      "hint": "Bu klasörü bir Git reposuna dönüştürün ve ardından açın.",
+      "openInstead": "Mevcut Repoyu Aç"
+    }
   },
   "toolbar": {
     "commandLog": "Komut Günlüğü",
@@ -425,6 +459,14 @@
     "openRepository": {
       "title": "Repoyu Aç…",
       "description": "Bu bilgisayardaki bir klasörden Git reposu açın."
+    },
+    "cloneRepository": {
+      "title": "Repo Klonla…",
+      "description": "Bir repoyu URL'den bu bilgisayara kopyalayın."
+    },
+    "newRepository": {
+      "title": "Yeni Repo…",
+      "description": "Bu bilgisayardaki bir klasörde Git reposu oluşturun."
     },
     "newTab": {
       "title": "Yeni Sekme",

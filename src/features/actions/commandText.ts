@@ -152,7 +152,9 @@ export type WriteCommandKind =
   | "forcePush"
   | "rebaseAbort"
   | "addRemote"
-  | "removeRemote";
+  | "removeRemote"
+  | "clone"
+  | "init";
 
 const COMMANDS: Record<WriteCommandKind, string> = {
   stage: "git add -- <file>",
@@ -191,6 +193,8 @@ const COMMANDS: Record<WriteCommandKind, string> = {
   rebaseAbort: "git rebase --abort",
   addRemote: "git remote add <name> <url>",
   removeRemote: "git remote remove <name>",
+  clone: "git clone <url> <folder>",
+  init: "git init <folder>",
 };
 
 /**

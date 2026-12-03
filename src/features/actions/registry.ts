@@ -51,6 +51,10 @@ export type ActionId =
   // The app (any state, also with no repository open)
   /** Native folder picker, then a Repository Tab. */
   | "openRepository"
+  /** Clone Repository dialog: URL and destination, then a Repository Tab. */
+  | "cloneRepository"
+  /** New Repository dialog: `git init` in a folder, then a Repository Tab. */
+  | "newRepository"
   /** An empty tab showing the Welcome Screen. */
   | "newTab"
   // One ref or commit (context and More menus)
@@ -102,6 +106,8 @@ export const ACTION_SPECS: Record<ActionId, ActionSpec> = {
   toggleCommandPreview: { git: false, command: null },
   refresh: { git: false, command: null },
   openRepository: { git: false, command: null, shortcut: "openRepository" },
+  cloneRepository: { git: false, command: null },
+  newRepository: { git: false, command: null },
   newTab: { git: false, command: null, shortcut: "newTab" },
   checkout: { git: true, command: "checkout" },
   checkoutDetached: { git: true, command: "checkoutDetached" },

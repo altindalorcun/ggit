@@ -1,10 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../../design/primitives";
 import { initI18n } from "../../i18n";
 import { summaryFor } from "../../test/summary";
 import { useRecentRepos } from "../repo/recent";
+import { useRepoDialogs } from "./repoDialogs";
 import { WelcomeScreen } from "./WelcomeScreen";
 
 const repo = vi.hoisted(() => ({
@@ -30,6 +31,7 @@ describe("WelcomeScreen", () => {
     vi.resetAllMocks();
     localStorage.clear();
     useRecentRepos.setState({ items: [] });
+    useRepoDialogs.setState({ current: null });
   });
 
   it("Open Repository asks for a folder and opens it", async () => {
@@ -39,13 +41,25 @@ describe("WelcomeScreen", () => {
     expect(repo.pickDirectory).toHaveBeenCalledTimes(1);
   });
 
-  it("Clone and New are aria-disabled and inert", async () => {
+  it("Clone and New are enabled and keyboard reachable, and open their dialogs", async () => {
+    const user = userEvent.setup();
     renderWelcome();
-    for (const name of [/Clone Repository/, /New Repository/]) {
-      const b = screen.getByRole("button", { name });
-      expect(b).toHaveAttribute("aria-disabled", "true");
-      await userEvent.click(b);
-    }
+    const open = screen.getByRole("button", { name: /Open Repository/ });
+    open.focus();
+    await user.tab();
+    const clone = screen.getByRole("button", { name: /Clone Repository/ });
+    expect(clone).toHaveFocus();
+    expect(clone).not.toHaveAttribute("aria-disabled");
+    await user.keyboard("{Enter}");
+    expect(useRepoDialogs.getState().current).toEqual({ kind: "clone", fromNewTab: false });
+    act(() => useRepoDialogs.getState().close());
+
+    await user.tab();
+    const create = screen.getByRole("button", { name: /New Repository/ });
+    expect(create).toHaveFocus();
+    expect(create).not.toHaveAttribute("aria-disabled");
+    await user.keyboard(" ");
+    expect(useRepoDialogs.getState().current).toEqual({ kind: "init", fromNewTab: false });
     expect(repo.pickDirectory).not.toHaveBeenCalled();
   });
 

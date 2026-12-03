@@ -66,6 +66,22 @@ function ProgressRing({ percent }: { percent: number | null }) {
   );
 }
 
+/**
+ * A thin bar filled to `percent`, or a short segment sliding along while git reports
+ * none (still under reduced motion). Decorative: the line next to it says the same.
+ */
+export function ProgressBar({ percent }: { percent: number | null }) {
+  return (
+    <div
+      className={styles.bar}
+      data-indeterminate={percent === null ? "" : undefined}
+      aria-hidden="true"
+    >
+      <span style={{ width: `${percent ?? 30}%` }} />
+    </div>
+  );
+}
+
 export interface NetworkToolbarActionProps {
   action: RepoAction;
   label: string;
@@ -169,13 +185,7 @@ export function NetworkToolbarAction({
                 <p className={styles.line} role="status">
                   {status}
                 </p>
-                <div
-                  className={styles.bar}
-                  data-indeterminate={percent === null ? "" : undefined}
-                  aria-hidden="true"
-                >
-                  <span style={{ width: `${percent ?? 30}%` }} />
-                </div>
+                <ProgressBar percent={percent} />
               </div>
               <MenuSeparator />
               <MenuItem onSelect={cancel} disabled={op.cancelling}>

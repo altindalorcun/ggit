@@ -10,20 +10,32 @@ import { useRecentRepos } from "./recent";
 /** Opens in flight (key: path, or "" for the picker): a double-click must not stack dialogs. */
 const inFlight = new Set<string>();
 
+export interface OpenRepositoryOptions {
+  /**
+   * Whether the repository takes the New Tab's place; by default, whether the New Tab is
+   * active now. A clone decides it when its dialog opened.
+   */
+  replaceNewTab?: boolean;
+}
+
 /**
  * Opens a repository into a Repository Tab. Without `path` it asks the user to pick a
  * folder; cancelling is a no-op. Failures surface as a toast, never an unhandled rejection.
- * Started from the New Tab, the repository takes the New Tab's place.
+ * Started from the New Tab, the repository takes the New Tab's place. An open repository
+ * is activated instead.
  */
-export function useOpenRepository(): (path?: string) => Promise<void> {
+export function useOpenRepository(): (
+  path?: string,
+  options?: OpenRepositoryOptions,
+) => Promise<void> {
   const { t } = useTranslation();
   return useCallback(
-    async (path?: string) => {
+    async (path?: string, options?: OpenRepositoryOptions) => {
       const key = path ?? "";
       if (inFlight.has(key)) return;
       inFlight.add(key);
       // Decided now: the user may switch tabs while the picker or the open is pending.
-      const fromNewTab = useTabs.getState().activeId === NEW_TAB_ID;
+      const fromNewTab = options?.replaceNewTab ?? useTabs.getState().activeId === NEW_TAB_ID;
       try {
         const target = path ?? (await pickDirectory());
         if (target === null) return;

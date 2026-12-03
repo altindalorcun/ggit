@@ -147,7 +147,7 @@ export function AskpassDialog() {
   }
 
   const prompt = shown;
-  const operation = op ? t(`remotes.kind.${op.kind}`) : t("askpass.unknownOperation");
+  const operation = op ? (op.label ?? t(`remotes.kind.${op.kind}`)) : t("askpass.unknownOperation");
   const repo = tabName ?? current?.repoId?.split(/[\\/]/).pop();
   const confirm = prompt?.kind === "confirm";
 

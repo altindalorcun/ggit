@@ -6,11 +6,12 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import markDark from "../../assets/brand/logo-mark-dark.svg";
 import markLight from "../../assets/brand/logo-mark.svg";
-import { Button, IconButton, Tooltip } from "../../design/primitives";
+import { Button, IconButton } from "../../design/primitives";
 import { spring, useReducedMotionSafe } from "../../design/motion";
 import { useRecentRepos } from "../repo/recent";
 import { useOpenRepository } from "../repo/useOpenRepository";
 import { WELCOME_FIRST_ACTION_ID } from "./ids";
+import { useRepoDialogs } from "./repoDialogs";
 import styles from "./WelcomeScreen.module.css";
 
 /** A short, critically damped settle on first paint; reduced motion keeps only the fade. */
@@ -23,14 +24,12 @@ interface EntryAction {
   icon: LucideIcon;
   label: string;
   hint: string;
-  /** Inert until a later phase: announced as disabled but still focusable. */
-  soon?: boolean;
-  onClick?: () => void;
+  onClick: () => void;
 }
 
 /**
- * Shown when no repository is open (GLOSSARY: Welcome Screen). Open Repository and the
- * recent list work; Clone and New are inert until Phase 4.
+ * Shown when no repository is open, and in the New Tab (GLOSSARY: Welcome Screen): Open,
+ * Clone and New Repository, and the recent list.
  */
 export function WelcomeScreen() {
   const { t } = useTranslation();
@@ -41,6 +40,7 @@ export function WelcomeScreen() {
   const openRepository = useOpenRepository();
   const recent = useRecentRepos((s) => s.items);
   const removeRecent = useRecentRepos((s) => s.remove);
+  const openDialog = useRepoDialogs((s) => s.open);
 
   const actions: EntryAction[] = [
     {
@@ -53,13 +53,13 @@ export function WelcomeScreen() {
       icon: CloudDownload,
       label: t("welcome.cloneRepository"),
       hint: t("welcome.cloneRepositoryHint"),
-      soon: true,
+      onClick: () => openDialog("clone"),
     },
     {
       icon: FolderPlus,
       label: t("welcome.newRepository"),
       hint: t("welcome.newRepositoryHint"),
-      soon: true,
+      onClick: () => openDialog("init"),
     },
   ];
 
@@ -75,14 +75,13 @@ export function WelcomeScreen() {
       </div>
 
       <ul className={styles.actions} aria-label={t("welcome.actions")}>
-        {actions.map(({ icon: Icon, label, hint, soon, onClick }, index) => {
-          const button = (
+        {actions.map(({ icon: Icon, label, hint, onClick }, index) => (
+          <li key={label}>
             <button
               type="button"
               id={index === 0 ? WELCOME_FIRST_ACTION_ID : undefined}
               className={styles.action}
-              aria-disabled={soon || undefined}
-              onClick={soon ? undefined : onClick}
+              onClick={onClick}
             >
               <span className={styles.actionIcon} aria-hidden="true">
                 <Icon size={18} strokeWidth={1.75} />
@@ -90,13 +89,8 @@ export function WelcomeScreen() {
               <span className={styles.actionLabel}>{label}</span>
               <span className={styles.actionHint}>{hint}</span>
             </button>
-          );
-          return (
-            <li key={label}>
-              {soon ? <Tooltip content={t("welcome.comingSoon")}>{button}</Tooltip> : button}
-            </li>
-          );
-        })}
+          </li>
+        ))}
       </ul>
 
       <div className={styles.lower}>

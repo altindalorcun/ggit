@@ -201,10 +201,12 @@ describe("AppShell", () => {
         .map((o) => o.textContent),
     ).toEqual([
       "Open Repository…⌘O",
+      "Clone Repository…",
+      "New Repository…",
       "Show or Hide Command Log⌘J",
       "Show Command Preview Before Running",
     ]);
-    await user.keyboard("{ArrowDown}{Enter}");
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{Enter}");
     expect(useCommandLog.getState().open).toBe(true);
   });
 

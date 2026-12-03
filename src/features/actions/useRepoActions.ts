@@ -29,6 +29,7 @@ import { useOpenRepository } from "../repo/useOpenRepository";
 import { useRefs } from "../repo/useRefs";
 import { useSettings } from "../settings/store";
 import { showNewTab } from "../welcome/newTab";
+import { useRepoDialogs } from "../welcome/repoDialogs";
 import { describeCommand, escapeHidden } from "./commandText";
 import type { WriteCommandKind } from "./commandText";
 import { useActionDialogs } from "./dialogs";
@@ -331,14 +332,19 @@ function useCommandPreviewAction(): RepoAction {
 }
 
 /**
- * Open Repository… and New Tab: offered in every state. New Tab only once a Repository
- * Tab is open (with none, the Welcome Screen is already showing).
+ * Open, Clone and New Repository…, and New Tab: offered in every state. New Tab only once
+ * a Repository Tab is open (with none, the Welcome Screen is already showing).
  */
 function useWindowActions(inRepoTab: boolean): RepoAction[] {
   const app = useAppAction();
   const openRepository = useOpenRepository();
+  const openDialog = useRepoDialogs((s) => s.open);
   const hasTabs = useTabs((s) => s.tabs.length > 0);
-  const actions = [app("openRepository", () => void openRepository())];
+  const actions = [
+    app("openRepository", () => void openRepository()),
+    app("cloneRepository", () => openDialog("clone")),
+    app("newRepository", () => openDialog("init")),
+  ];
   if (inRepoTab || hasTabs) actions.push(app("newTab", showNewTab));
   return actions;
 }

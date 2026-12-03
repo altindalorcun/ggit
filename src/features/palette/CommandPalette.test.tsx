@@ -29,6 +29,7 @@ import { useGitActionStore } from "../actions/useGitAction";
 import { useCommandLog } from "../command-log/store";
 import { resetGitReadiness } from "../git/useGitReady";
 import { useSettings } from "../settings/store";
+import { useRepoDialogs } from "../welcome/repoDialogs";
 import { PaletteHost } from "./CommandPalette";
 import { usePalette } from "./store";
 
@@ -127,6 +128,7 @@ describe("CommandPalette", () => {
   });
 
   beforeEach(() => {
+    useRepoDialogs.setState({ current: null });
     resetGitReadiness();
     usePalette.setState({ step: null, target: null, trail: [], canGoBack: false });
     useTabs.setState({ tabs: [TAB], activeId: TAB.id, restoring: false, newTab: null });
@@ -643,11 +645,28 @@ describe("CommandPalette", () => {
     await screen.findByRole("combobox");
     expect(optionNames()).toEqual([
       "Open Repository…",
+      "Clone Repository…",
+      "New Repository…",
       "Show or Hide Command Log",
       "Show Command Preview Before Running",
     ]);
-    await user.keyboard("{ArrowDown}{Enter}");
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{Enter}");
     expect(useCommandLog.getState().open).toBe(true);
+  });
+
+  it("opens the Clone and New Repository dialogs from a Repository Tab", async () => {
+    const user = userEvent.setup();
+    renderPalette();
+    await openPalette(user);
+    await user.click(
+      options().find((o) => o.textContent?.includes("Clone Repository…")) as HTMLElement,
+    );
+    expect(useRepoDialogs.getState().current).toEqual({ kind: "clone", fromNewTab: false });
+    await openPalette(user);
+    await user.click(
+      options().find((o) => o.textContent?.includes("New Repository…")) as HTMLElement,
+    );
+    expect(useRepoDialogs.getState().current).toEqual({ kind: "init", fromNewTab: false });
   });
 
   it("lists Open Repository… and New Tab with their shortcuts in a Repository Tab", async () => {
@@ -672,6 +691,8 @@ describe("CommandPalette", () => {
     await screen.findByRole("combobox");
     expect(optionNames()).toEqual([
       "Open Repository…",
+      "Clone Repository…",
+      "New Repository…",
       "New Tab",
       "Show or Hide Command Log",
       "Show Command Preview Before Running",
