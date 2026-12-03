@@ -4,15 +4,18 @@
 //! Security boundary: the UI never sends git arguments. A `plan_*` call validates its
 //! input, builds an [`OpPlan`] in the backend and stores it under a random id; the UI
 //! only sees a preview ([`OpPlanView`]) and can run a stored plan once, within
-//! [`PLAN_TTL`], by id ([`Sessions::run_plan`]).
+//! [`PLAN_TTL`], by id ([`Sessions::run_plan`]). Network plans run streamed, under the
+//! repository's network lock (see [`crate::netops`]).
 
+use crate::askpass::AskpassServer;
+use crate::netops::NetOp;
 use crate::session::{blocking, AppError, InvalidateScope, RepoSession, Sessions};
 use ggit_core::cli::{GitCli, GitInvocation};
 use ggit_core::diff::{worktree_diff, DiffSide, FileDiff, Hunk, LineKind};
 use ggit_core::error::ErrorKind;
 use ggit_core::error::GitError;
 use ggit_core::ops::{
-    self, classify_error, CheckoutTarget, CommandView, OpKind, OpPlan, RiskyConsequence,
+    self, classify_error, CheckoutTarget, CommandView, OpKind, OpPlan, PullMode, RiskyConsequence,
 };
 use ggit_core::refs::{check_ref_name, ref_path_clash, RefKind};
 use ggit_core::repo::{Repo, RepoError};
@@ -139,7 +142,7 @@ impl HunkOp {
 
 /// What `run_plan` re-checks before executing a stored plan.
 #[derive(Clone, Debug)]
-enum Fingerprint {
+pub(crate) enum Fingerprint {
     None,
     /// An amend rewrites the commit HEAD named when it was planned (`None`: unborn);
     /// HEAD must still name it.
@@ -178,11 +181,16 @@ enum Fingerprint {
     /// The abort plan is rebuilt and must be the same: a merge is still in progress and
     /// the files it would reset are as many as the preview said.
     MergeAbort,
+    /// Like `MergeAbort`, for a rebase.
+    RebaseAbort,
+    /// The plan is rebuilt from the current repository (its configuration included) and
+    /// must be the same; nothing is pinned.
+    Rebuild(RefsAction),
 }
 
 /// The parameters of an Action whose plan depends on refs; [`build_refs_plan`] builds it.
 #[derive(Clone, Debug)]
-enum RefsAction {
+pub(crate) enum RefsAction {
     CreateBranch {
         name: String,
         start: String,
@@ -205,6 +213,19 @@ enum RefsAction {
         include_untracked: bool,
     },
     Merge(String),
+    Pull(PullMode),
+    Push {
+        remote: Option<String>,
+        force_with_lease: bool,
+    },
+    AddRemote {
+        name: String,
+        url: String,
+    },
+    RemoveRemote(String),
+    RememberPull {
+        rebase: bool,
+    },
 }
 
 fn build_refs_plan(repo: &Repo, action: &RefsAction) -> Result<OpPlan, RepoError> {
@@ -228,6 +249,14 @@ fn build_refs_plan(repo: &Repo, action: &RefsAction) -> Result<OpPlan, RepoError
             include_untracked,
         } => ops::plan_stash_push(repo, message.as_deref(), *include_untracked),
         RefsAction::Merge(source) => ops::plan_merge(repo, source),
+        RefsAction::Pull(mode) => ops::plan_pull(repo, *mode),
+        RefsAction::Push {
+            remote,
+            force_with_lease,
+        } => ops::plan_push(repo, remote.as_deref(), *force_with_lease),
+        RefsAction::AddRemote { name, url } => ops::plan_add_remote(repo, name, url),
+        RefsAction::RemoveRemote(name) => ops::plan_remove_remote(repo, name),
+        RefsAction::RememberPull { rebase } => ops::plan_remember_pull(repo, *rebase),
     }
 }
 
@@ -239,31 +268,41 @@ pub enum StashOp {
     Drop,
 }
 
-struct StoredPlan {
+struct StoredPlan<F> {
     plan: OpPlan,
     created_at: Instant,
     /// Insertion order, for evicting the oldest plan.
     seq: u64,
-    fingerprint: Fingerprint,
+    fingerprint: F,
 }
 
 /// A plan taken out of the registry to run.
-struct TakenPlan {
-    plan: OpPlan,
-    created_at: Instant,
-    fingerprint: Fingerprint,
+pub(crate) struct TakenPlan<F> {
+    pub(crate) plan: OpPlan,
+    pub(crate) created_at: Instant,
+    /// What is checked again before it runs.
+    pub(crate) fingerprint: F,
 }
 
-/// Plans issued by one session, each runnable once within [`PLAN_TTL`]. Expired entries
-/// are dropped whenever the registry is touched.
-#[derive(Default)]
-pub(crate) struct PlanRegistry {
-    inner: Mutex<Plans>,
+/// Plans issued by one session (or, for clone and init, by the app), each runnable once
+/// within [`PLAN_TTL`]. Expired entries are dropped whenever the registry is touched.
+pub(crate) struct PlanRegistry<F = Fingerprint> {
+    inner: Mutex<Plans<F>>,
 }
 
-#[derive(Default)]
-struct Plans {
-    map: HashMap<String, StoredPlan>,
+impl<F> Default for PlanRegistry<F> {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(Plans {
+                map: HashMap::new(),
+                next_seq: 0,
+            }),
+        }
+    }
+}
+
+struct Plans<F> {
+    map: HashMap<String, StoredPlan<F>>,
     next_seq: u64,
 }
 
@@ -271,14 +310,14 @@ fn expired(created_at: Instant, now: Instant) -> bool {
     now.saturating_duration_since(created_at) >= PLAN_TTL
 }
 
-impl PlanRegistry {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Plans> {
+impl<F> PlanRegistry<F> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Plans<F>> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Stores `plan` and returns its new id: a random (v4) UUID, which carries 122
     /// random bits, as 32 hex digits. At most [`MAX_PLANS`] are kept; the oldest goes.
-    fn insert(&self, plan: OpPlan, fingerprint: Fingerprint, now: Instant) -> String {
+    pub(crate) fn insert(&self, plan: OpPlan, fingerprint: F, now: Instant) -> String {
         let id = format!("{:032x}", uuid::Uuid::new_v4().as_u128());
         let mut plans = self.lock();
         plans.map.retain(|_, p| !expired(p.created_at, now));
@@ -308,7 +347,7 @@ impl PlanRegistry {
     }
 
     /// Removes and returns the plan `id` unless it is unknown or expired.
-    fn take(&self, id: &str, now: Instant) -> Option<TakenPlan> {
+    pub(crate) fn take(&self, id: &str, now: Instant) -> Option<TakenPlan<F>> {
         let mut plans = self.lock();
         plans.map.retain(|_, p| !expired(p.created_at, now));
         plans.map.remove(id).map(|p| TakenPlan {
@@ -390,8 +429,8 @@ pub enum IndexRefresh {
 }
 
 /// The runner a plan executes with: commands that run hooks (commit, switch, merge) get
-/// [`COMMIT_TIMEOUT`]. Network kinds never reach it ([`Sessions::run_plan`] refuses
-/// them); they will run without a wall clock, through `run_streaming`.
+/// [`COMMIT_TIMEOUT`]. Network kinds never reach it: they run without a wall clock,
+/// through `run_streaming` ([`NetOp::run`]).
 fn runner_for(plan: &OpPlan, cli: &GitCli) -> GitCli {
     match plan.kind {
         OpKind::Commit | OpKind::Checkout | OpKind::Merge => {
@@ -412,7 +451,7 @@ fn runner_for(plan: &OpPlan, cli: &GitCli) -> GitCli {
 }
 
 /// A failed execution as the UI sees it: a recognized git failure keeps its kind.
-fn exec_error(kind: OpKind, e: GitError) -> AppError {
+pub(crate) fn exec_error(kind: OpKind, e: GitError) -> AppError {
     if let GitError::Failed { stderr, .. } = &e {
         if let Some(kind) = classify_error(kind, stderr) {
             return AppError::Op {
@@ -505,6 +544,26 @@ fn refs_plan(
     let head = head_symbolic(repo)?;
     let plan = build_refs_plan(repo, &action)?;
     Ok((plan, Fingerprint::Refs { pins, head, action }))
+}
+
+/// A plan rebuilt and compared before it runs, nothing pinned.
+fn rebuilt_plan(repo: &Repo, action: RefsAction) -> Result<(OpPlan, Fingerprint), RepoError> {
+    let plan = build_refs_plan(repo, &action)?;
+    Ok((plan, Fingerprint::Rebuild(action)))
+}
+
+/// What a push of HEAD's branch pins: HEAD (its oid; `verify` also keeps its branch)
+/// and the remote-tracking refs it may push to or lease against, its upstream's and,
+/// for an explicit `remote`, `refs/remotes/<remote>/<branch>`. A pinned ref that does
+/// not exist stays pinned as absent.
+fn push_pins(repo: &Repo, remote: Option<&str>) -> Result<Vec<String>, RepoError> {
+    let mut names = vec!["HEAD".to_string()];
+    if let Some(branch) = repo.refs()?.local.into_iter().find(|b| b.is_head) {
+        names.extend(branch.upstream.map(|u| format!("refs/remotes/{u}")));
+        names.extend(remote.map(|r| format!("refs/remotes/{r}/{}", branch.name)));
+    }
+    names.dedup();
+    Ok(names)
 }
 
 /// `start` or `target` as the ref it names, or nothing for an (immutable) object id.
@@ -655,6 +714,22 @@ fn verify(repo: &Repo, fingerprint: &Fingerprint, stored: &OpPlan) -> Result<(),
                 "no merge is in progress any more; review it again".into(),
             )),
         },
+        Fingerprint::RebaseAbort => match ops::plan_rebase_abort(repo) {
+            Ok(r) if r.invocations == stored.invocations && r.risky == stored.risky => Ok(()),
+            Ok(_) => Err(AppError::PlanExpired(
+                "the rebase's changes differ from the preview; review it again".into(),
+            )),
+            Err(_) => Err(AppError::PlanExpired(
+                "no rebase is in progress any more; review it again".into(),
+            )),
+        },
+        Fingerprint::Rebuild(action) => match build_refs_plan(repo, action) {
+            Ok(r) if r.invocations == stored.invocations && r.risky == stored.risky => Ok(()),
+            Err(e @ RepoError::OperationInProgress(_)) => Err(e.into()),
+            _ => Err(AppError::PlanExpired(
+                "the repository changed since the preview; review it again".into(),
+            )),
+        },
     }
 }
 
@@ -674,7 +749,8 @@ fn refs_moved(name: &str) -> AppError {
 /// only refs; a checkout, merge, stash, commit or pull refs and the worktree; index plans
 /// the worktree; remote configuration refs and config. Clone and init belong to no open
 /// repository and invalidate nothing. Failure: the worktree (git may have touched it),
-/// plus refs after a conflict, where git left a merge or stash state behind.
+/// plus refs after a conflict, where git left a merge or stash state behind, and after a
+/// failed or cancelled fetch or pull, which may have updated some remote-tracking refs.
 fn invalidation_for(kind: OpKind, outcome: Result<(), ErrorKind>) -> InvalidateScope {
     let (refs, worktree, config) = match outcome {
         Ok(()) => match kind {
@@ -687,7 +763,8 @@ fn invalidation_for(kind: OpKind, outcome: Result<(), ErrorKind>) -> InvalidateS
             OpKind::Clone | OpKind::Init => (false, false, false),
         },
         Err(e) => (
-            matches!(e, ErrorKind::MergeConflict | ErrorKind::StashConflict),
+            matches!(e, ErrorKind::MergeConflict | ErrorKind::StashConflict)
+                || matches!(kind, OpKind::Fetch | OpKind::Pull),
             true,
             false,
         ),
@@ -1014,6 +1091,78 @@ impl Sessions {
         .await
     }
 
+    /// Plans `git fetch --all`; nothing is pinned (a fetch only adds what the remotes
+    /// have).
+    pub async fn plan_fetch_all(&self, id: &str) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, |repo| {
+            Ok((ops::plan_fetch_all(repo)?, Fingerprint::None))
+        })
+        .await
+    }
+
+    /// Plans a pull of HEAD's branch; HEAD (branch and commit) is pinned.
+    pub async fn plan_pull(&self, id: &str, mode: PullMode) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            refs_plan(repo, &["HEAD"], RefsAction::Pull(mode))
+        })
+        .await
+    }
+
+    /// Plans remembering merge or rebase as this repository's `pull.rebase`.
+    pub async fn plan_remember_pull(&self, id: &str, rebase: bool) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            rebuilt_plan(repo, RefsAction::RememberPull { rebase })
+        })
+        .await
+    }
+
+    /// Plans a push of HEAD's branch. HEAD and the remote-tracking ref are pinned, and
+    /// the plan (a force-with-lease's expected oid included) is rebuilt before it runs:
+    /// once the remote-tracking ref moved, it is `planExpired`.
+    pub async fn plan_push(
+        &self,
+        id: &str,
+        remote: Option<String>,
+        force_with_lease: bool,
+    ) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            let names = push_pins(repo, remote.as_deref())?;
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let action = RefsAction::Push {
+                remote,
+                force_with_lease,
+            };
+            refs_plan(repo, &names, action)
+        })
+        .await
+    }
+
+    pub async fn plan_add_remote(
+        &self,
+        id: &str,
+        name: String,
+        url: String,
+    ) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            rebuilt_plan(repo, RefsAction::AddRemote { name, url })
+        })
+        .await
+    }
+
+    pub async fn plan_remove_remote(&self, id: &str, name: String) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            rebuilt_plan(repo, RefsAction::RemoveRemote(name))
+        })
+        .await
+    }
+
+    pub async fn plan_rebase_abort(&self, id: &str) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, |repo| {
+            Ok((ops::plan_rebase_abort(repo)?, Fingerprint::RebaseAbort))
+        })
+        .await
+    }
+
     /// Whether `name` is a valid branch or tag name, and whether one exists. A read: no
     /// write lock.
     pub async fn check_ref_name(
@@ -1062,29 +1211,38 @@ impl Sessions {
     /// successful commit (index-only plans move no ref, so the graph stays cached; a hook
     /// that moves one is caught by the watcher), and `repo-changed` is emitted; refusals
     /// before git runs emit nothing.
+    ///
+    /// Fetch, pull and push run streamed (see [`Sessions::run_network`]); `askpass` is
+    /// the bridge their credential prompts go through.
     pub async fn run_plan(
         &self,
         id: &str,
         plan_id: &str,
         cli: &GitCli,
+        askpass: Option<&AskpassServer>,
     ) -> Result<ExecResult, AppError> {
         let session = self.get(id)?;
+        let taken = session
+            .plans
+            .take(plan_id, session.now())
+            .ok_or_else(AppError::plan_expired)?;
+        // Clone and init have no repository to run in (`run_detached_plan`).
+        if matches!(taken.plan.kind, OpKind::Clone | OpKind::Init) {
+            return Err(AppError::Internal(format!(
+                "{:?} plans do not run through run_plan",
+                taken.plan.kind
+            )));
+        }
+        if taken.plan.kind.is_network() {
+            return self
+                .run_network(session, plan_id, taken, cli, askpass)
+                .await;
+        }
         let TakenPlan {
             plan,
             created_at,
             fingerprint,
-        } = session
-            .plans
-            .take(plan_id, session.now())
-            .ok_or_else(AppError::plan_expired)?;
-        // Network plans need progress, cancel and askpass (`run_streaming`); clone and
-        // init have no repository to run in. None of them runs through `execute`.
-        if plan.kind.is_network() || plan.kind == OpKind::Init {
-            return Err(AppError::Internal(format!(
-                "{:?} plans do not run through run_plan",
-                plan.kind
-            )));
-        }
+        } = taken;
         let cli = runner_for(&plan, cli);
         self.with_write_lock(id, move || async move {
             #[cfg(test)]
@@ -1117,6 +1275,74 @@ impl Sessions {
             }
         })
         .await
+    }
+
+    /// Runs a fetch, pull or push plan streamed: progress as `op-progress` events,
+    /// cancellable with `cancel_plan(planId)`, credential prompts through `askpass`.
+    ///
+    /// - The repository's network lock is tried, never waited for: while another
+    ///   network plan runs, this one is `busy` (and used up).
+    /// - A pull holds the write lock for its whole run, so other writes wait for it. A
+    ///   fetch or push takes it only while a pinned plan is verified, so staging or
+    ///   committing goes on meanwhile.
+    /// - Afterwards the repository is invalidated as for any plan, a failed or
+    ///   cancelled run included.
+    async fn run_network(
+        &self,
+        session: Arc<RepoSession>,
+        plan_id: &str,
+        taken: TakenPlan<Fingerprint>,
+        cli: &GitCli,
+        askpass: Option<&AskpassServer>,
+    ) -> Result<ExecResult, AppError> {
+        let TakenPlan {
+            plan,
+            created_at,
+            fingerprint,
+        } = taken;
+        let Ok(_network) = session.network_lock.try_lock() else {
+            return Err(AppError::Busy);
+        };
+        let pinned = !matches!(fingerprint, Fingerprint::None);
+        let mut write = match plan.kind == OpKind::Pull || pinned {
+            true => Some(session.write_lock.lock().await),
+            false => None,
+        };
+        // Waiting for the lock may have outlived the plan.
+        if expired(created_at, session.now()) {
+            return Err(AppError::plan_expired());
+        }
+        let repo = session.repo()?;
+        let stored = plan.clone();
+        match tokio::task::spawn_blocking(move || verify(&repo, &fingerprint, &stored)).await {
+            Ok(checked) => checked?,
+            Err(e) => return Err(AppError::Internal(format!("background task failed: {e}"))),
+        }
+        if plan.kind != OpKind::Pull {
+            write.take();
+        }
+        let repo_id = session.id();
+        let op = NetOp::begin(
+            &self.running,
+            askpass,
+            plan_id,
+            Some(repo_id),
+            session.events.clone(),
+        );
+        let result = op.run(cli, Some(&session.root), &plan).await;
+        drop(op);
+        let outcome = result.as_ref().map(|_| ()).map_err(AppError::kind);
+        let changed = session
+            .invalidate(invalidation_for(plan.kind, outcome))
+            .await;
+        drop(write);
+        match (result, changed) {
+            (Err(e), _) => Err(e),
+            (Ok(_), Err(e)) => Err(e),
+            (Ok(_), Ok(changed)) => Ok(ExecResult {
+                generation: changed.generation,
+            }),
+        }
     }
 }
 
@@ -1204,7 +1430,9 @@ mod tests {
         }
 
         async fn run(&self, plan: &OpPlanView) -> Result<ExecResult, AppError> {
-            self.s.run_plan(&self.id, &plan.plan_id, &self.cli).await
+            self.s
+                .run_plan(&self.id, &plan.plan_id, &self.cli, None)
+                .await
         }
 
         async fn plan(&self, op: PathOp, paths: &[&str]) -> Result<OpPlanView, AppError> {
@@ -1337,7 +1565,7 @@ mod tests {
         let f = fixture().await;
         assert_eq!(
             kind(
-                f.s.run_plan(&f.id, "0123456789abcdef0123456789abcdef", &f.cli)
+                f.s.run_plan(&f.id, "0123456789abcdef0123456789abcdef", &f.cli, None)
                     .await
             ),
             K::PlanExpired
@@ -1677,21 +1905,24 @@ mod tests {
         let cli = &outer.cli;
         // Not invalidated yet: the session still holds its old handle, so git itself
         // must refuse to fall back to `outer`.
-        assert!(s.run_plan(&id, &stage.plan_id, cli).await.is_err());
-        assert!(s.run_plan(&id, &discard.plan_id, cli).await.is_err());
+        assert!(s.run_plan(&id, &stage.plan_id, cli, None).await.is_err());
+        assert!(s.run_plan(&id, &discard.plan_id, cli, None).await.is_err());
         assert!(inner_root.join("u.txt").exists());
         // A commit plan is not rebuilt before it runs: only the ceiling stops git here.
-        assert!(s.run_plan(&id, &early_commit.plan_id, cli).await.is_err());
+        assert!(s
+            .run_plan(&id, &early_commit.plan_id, cli, None)
+            .await
+            .is_err());
         assert_eq!(outer.t.git(&["rev-parse", "HEAD"]), outer_head);
         assert_eq!(outer_state(), before);
         // Re-opening now finds `outer` instead of `inner`: the session counts as broken.
         s.invalidate(&id, InvalidateScope::ALL).await.unwrap();
         assert_eq!(
-            kind(s.run_plan(&id, &hunk.plan_id, cli).await),
+            kind(s.run_plan(&id, &hunk.plan_id, cli, None).await),
             K::NotARepository
         );
         assert_eq!(
-            kind(s.run_plan(&id, &commit.plan_id, cli).await),
+            kind(s.run_plan(&id, &commit.plan_id, cli, None).await),
             K::NotARepository
         );
         assert_eq!(
@@ -2389,31 +2620,31 @@ mod tests {
             invalidation_for(OpKind::Push, Err(K::PushRejected)),
             scope(false, true, false)
         );
+        // A failed or cancelled fetch (or pull) may have updated some remote-tracking refs.
+        for k in [OpKind::Fetch, OpKind::Pull] {
+            for e in [K::Cancelled, K::AuthFailed, K::Timeout] {
+                assert_eq!(invalidation_for(k, Err(e)), scope(true, true, false));
+            }
+        }
     }
 
     #[tokio::test]
-    async fn run_plan_refuses_network_clone_and_init_plans() {
+    async fn run_plan_refuses_clone_and_init_plans() {
         let f = fixture().await;
-        let net = |kind| OpPlan {
+        let detached = |kind| OpPlan {
             kind,
             invocations: vec![ggit_core::cli::GitInvocation {
-                args: vec!["fetch".into(), "--all".into()],
+                args: vec!["init".into(), "--".into(), "/nowhere".into()],
                 stdin: None,
             }],
             risky: None,
         };
-        for kind in [
-            OpKind::Fetch,
-            OpKind::Pull,
-            OpKind::Push,
-            OpKind::Clone,
-            OpKind::Init,
-        ] {
-            let view = f.session().issue(net(kind), Fingerprint::None);
+        for kind in [OpKind::Clone, OpKind::Init] {
+            let view = f.session().issue(detached(kind), Fingerprint::None);
             let err = f.run(&view).await.expect_err("refused");
             assert_eq!(err.kind(), K::Internal, "{kind:?}");
         }
-        assert!(f.log.with("fetch").is_empty(), "git never ran");
+        assert!(f.log.with("init").is_empty(), "git never ran");
     }
 
     #[tokio::test]

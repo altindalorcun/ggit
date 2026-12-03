@@ -334,6 +334,7 @@
       "noUpstream": "This branch has no upstream branch.",
       "notRebasing": "No rebase is in progress.",
       "alreadyRepository": "This folder is already a Git repository.",
+      "busy": "Another network operation is still running in this repository. Wait for it to finish or cancel it.",
       "unknown": "Something went wrong."
     }
   },

@@ -1,6 +1,7 @@
 pub mod askpass;
 mod commands;
 mod events;
+mod netops;
 mod ops;
 mod session;
 mod state;
@@ -84,7 +85,28 @@ pub fn run() {
             commands::ops::plan_merge_abort,
             commands::ops::check_ref_name,
             commands::ops::run_plan,
+            commands::ops::plan_fetch_all,
+            commands::ops::plan_pull,
+            commands::ops::plan_remember_pull,
+            commands::ops::plan_push,
+            commands::ops::plan_add_remote,
+            commands::ops::plan_remove_remote,
+            commands::ops::plan_rebase_abort,
+            commands::ops::check_url,
+            commands::ops::plan_clone,
+            commands::ops::plan_init,
+            commands::ops::run_detached_plan,
+            commands::ops::cancel_plan,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+                // Tauri may never drop its managed state: remove the askpass socket now.
+                if let Some(askpass) = app.state::<state::AppState>().askpass() {
+                    askpass.shutdown();
+                }
+            }
+        });
 }

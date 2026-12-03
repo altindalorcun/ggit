@@ -42,6 +42,15 @@ const MAX_MESSAGE: usize = 64 * 1024;
 /// How long a connection may take to send its request line.
 const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// A leftover socket directory younger than this is never swept: another launch may be
+/// binding its socket right now.
+#[cfg(unix)]
+const STALE_MIN_AGE: Duration = Duration::from_secs(10);
+
+/// Socket directories are named this plus 16 lowercase hex digits.
+#[cfg(unix)]
+const SOCKET_DIR_PREFIX: &str = "askpass-";
+
 /// What the helper prints to stderr when it cannot get an answer from ggit; the only
 /// thing it ever prints there.
 const HELPER_FAILURE: &str = "ggit: the credential prompt could not reach ggit";
@@ -138,6 +147,9 @@ struct Op {
     paused: Arc<AtomicBool>,
     /// Prompts of this op currently waiting for an answer.
     open: usize,
+    /// The op was cancelled: its later prompts (ssh asks up to three times) are rejected
+    /// without reaching the UI.
+    cancelled: bool,
 }
 
 /// A prompt waiting for `answer`.
@@ -279,6 +291,7 @@ impl AskpassServer {
                 repo_id,
                 paused,
                 open: 0,
+                cancelled: false,
             },
         );
     }
@@ -290,23 +303,47 @@ impl AskpassServer {
         registry.cancel_prompts_of(op_id);
     }
 
-    /// Answers every open prompt of op `op_id` with cancel.
+    /// Answers every open prompt of op `op_id` with cancel; its later prompts are
+    /// rejected without reaching the UI until the id is registered again.
     pub fn cancel_op(&self, op_id: &str) {
-        self.inner.registry().cancel_prompts_of(op_id);
+        let mut registry = self.inner.registry();
+        if let Some(op) = registry.ops.get_mut(op_id) {
+            op.cancelled = true;
+        }
+        registry.cancel_prompts_of(op_id);
     }
 
-    /// Answers every open prompt of every op of repository `repo_id` with cancel (its
-    /// tab was closed).
+    /// [`cancel_op`](Self::cancel_op) for every op of repository `repo_id` (its tab was
+    /// closed).
     pub fn cancel_repo(&self, repo_id: &str) {
         let mut registry = self.inner.registry();
         let ops: Vec<String> = registry
             .ops
-            .iter()
+            .iter_mut()
             .filter(|(_, op)| op.repo_id.as_deref() == Some(repo_id))
-            .map(|(id, _)| id.clone())
+            .map(|(id, op)| {
+                op.cancelled = true;
+                id.clone()
+            })
             .collect();
         for op_id in ops {
             registry.cancel_prompts_of(&op_id);
+        }
+    }
+
+    /// Op `op_id` is registered (between a run's start and its end).
+    #[cfg(test)]
+    pub(crate) fn has_op(&self, op_id: &str) -> bool {
+        self.inner.registry().ops.contains_key(op_id)
+    }
+
+    /// Stops listening and removes this launch's socket directory (at app exit: Tauri
+    /// may never drop its managed state). Dropping the server does the same.
+    pub fn shutdown(&self) {
+        self.listener.abort();
+        #[cfg(unix)]
+        if let Some(dir) = &self.dir {
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 
@@ -327,11 +364,7 @@ impl AskpassServer {
 
 impl Drop for AskpassServer {
     fn drop(&mut self) {
-        self.listener.abort();
-        #[cfg(unix)]
-        if let Some(dir) = &self.dir {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+        self.shutdown();
     }
 }
 
@@ -362,8 +395,8 @@ fn listen(base_dir: &Path, suffix: &str) -> io::Result<(TokioListener, OsString,
     use interprocess::local_socket::{GenericFilePath, ListenerOptions, ToFsName};
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::create_dir_all(base_dir)?;
-    sweep_stale(base_dir);
-    let dir = base_dir.join(format!("askpass-{suffix}"));
+    sweep_stale(base_dir, STALE_MIN_AGE);
+    let dir = base_dir.join(format!("{SOCKET_DIR_PREFIX}{suffix}"));
     std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
     // The umask can only clear bits, but make the mode exact regardless.
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
@@ -393,21 +426,44 @@ fn listen(
     Ok((listener, pipe, None))
 }
 
-/// Removes `askpass-*` directories left by earlier launches that exited without
-/// cleaning up: those whose socket no longer accepts connections. A live launch's
-/// socket accepts, so it is left alone.
+/// A socket directory's name: `askpass-` and exactly 16 lowercase hex digits.
 #[cfg(unix)]
-fn sweep_stale(base_dir: &Path) {
+fn is_socket_dir_name(name: &OsStr) -> bool {
+    name.to_str()
+        .and_then(|n| n.strip_prefix(SOCKET_DIR_PREFIX))
+        .is_some_and(|hex| {
+            hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
+/// Removes socket directories left by earlier launches that exited without cleaning up.
+/// Only a real directory (not a symlink) with a socket directory's exact name, a `sock`
+/// entry, at least `min_age` old (by its last change, i.e. when its socket was made) and
+/// whose socket no longer accepts connections is removed. A live launch's socket
+/// accepts; a launch still creating its directory has no `sock` yet, or a young one.
+#[cfg(unix)]
+fn sweep_stale(base_dir: &Path, min_age: Duration) {
     let Ok(entries) = std::fs::read_dir(base_dir) else {
         return;
     };
     for entry in entries.flatten() {
+        // `file_type` does not follow symlinks.
         let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
-        if !is_dir || !entry.file_name().to_string_lossy().starts_with("askpass-") {
+        if !is_dir || !is_socket_dir_name(&entry.file_name()) {
             continue;
         }
         let dir = entry.path();
-        if std::os::unix::net::UnixStream::connect(dir.join("sock")).is_err() {
+        let sock = dir.join("sock");
+        if sock.symlink_metadata().is_err() {
+            continue;
+        }
+        let old_enough = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= min_age);
+        if old_enough && std::os::unix::net::UnixStream::connect(&sock).is_err() {
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
@@ -453,7 +509,7 @@ fn encode_reply(answer: Option<&str>) -> Zeroizing<Vec<u8>> {
 }
 
 /// Checks the request, emits the prompt and waits for its answer. `None` for a
-/// rejected request, a cancel or a timeout.
+/// rejected request (wrong token, unknown or cancelled op), a cancel or a timeout.
 async fn ask(inner: &Arc<Inner>, request: IncomingRequest) -> Option<Zeroizing<String>> {
     if !token_matches(&inner.token, &request.token) {
         return None;
@@ -462,7 +518,10 @@ async fn ask(inner: &Arc<Inner>, request: IncomingRequest) -> Option<Zeroizing<S
     let (tx, rx) = oneshot::channel();
     let (repo_id, paused) = {
         let mut registry = inner.registry();
-        let op = registry.ops.get_mut(&request.op_id)?;
+        let op = registry
+            .ops
+            .get_mut(&request.op_id)
+            .filter(|op| !op.cancelled)?;
         op.open += 1;
         op.paused.store(true, Ordering::SeqCst);
         let found = (op.repo_id.clone(), op.paused.clone());
@@ -623,6 +682,95 @@ mod tests {
         assert_eq!(&cancel[..], b"{\"ok\":false,\"answer\":null}\n");
         let parsed: IncomingReply = serde_json::from_slice(trim_newline(&cancel)).unwrap();
         assert!(!parsed.ok && parsed.answer.is_none());
+    }
+
+    #[cfg(unix)]
+    mod sweep {
+        use super::super::*;
+        use std::time::Duration;
+
+        const HEX16: &str = "0123456789abcdef";
+
+        /// `base/<name>` with a regular file as its `sock` (a dead socket: connecting
+        /// fails), unless `sock` is false.
+        fn socket_dir(base: &Path, name: &str, sock: bool) -> PathBuf {
+            let dir = base.join(name);
+            std::fs::create_dir(&dir).unwrap();
+            if sock {
+                std::fs::write(dir.join("sock"), "").unwrap();
+            }
+            dir
+        }
+
+        #[test]
+        fn removes_only_real_dirs_named_askpass_and_16_lowercase_hex() {
+            let base = tempfile::tempdir().unwrap();
+            let stale = socket_dir(base.path(), &format!("askpass-{HEX16}"), true);
+            // Distinct digits each: the test may run on a case-insensitive filesystem.
+            let kept: Vec<PathBuf> = [
+                "askpass-ABCDEF0123456789".to_string(),
+                format!("askpass-{HEX16}0"),
+                "askpass-0123456789abcde".to_string(),
+                "askpass-0123456789abcdeg".to_string(),
+                "Askpass-2222222222222222".to_string(),
+                format!("x-askpass-{HEX16}"),
+                "unrelated".to_string(),
+            ]
+            .iter()
+            .map(|name| socket_dir(base.path(), name, true))
+            .collect();
+            // A symlink with a matching name, to a dead socket dir elsewhere.
+            let elsewhere = tempfile::tempdir().unwrap();
+            let target = socket_dir(elsewhere.path(), "target", true);
+            let link = base.path().join("askpass-1111111111111111");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+
+            sweep_stale(base.path(), Duration::ZERO);
+
+            assert!(!stale.exists(), "the stale socket dir is removed");
+            for dir in kept {
+                assert!(dir.join("sock").exists(), "{dir:?} was touched");
+            }
+            assert!(link.symlink_metadata().is_ok(), "the symlink stays");
+            assert!(target.join("sock").exists(), "the link's target stays");
+        }
+
+        #[test]
+        fn skips_dirs_without_a_socket_or_younger_than_the_minimum_age() {
+            let base = tempfile::tempdir().unwrap();
+            // A launch that created its dir but not yet its socket.
+            let creating = socket_dir(base.path(), "askpass-00000000000000aa", false);
+            sweep_stale(base.path(), Duration::ZERO);
+            assert!(creating.exists());
+
+            // A dead socket only just created: a concurrent launch may be binding it.
+            let young = socket_dir(base.path(), "askpass-00000000000000bb", true);
+            sweep_stale(base.path(), STALE_MIN_AGE);
+            assert!(young.join("sock").exists());
+            sweep_stale(base.path(), Duration::ZERO);
+            assert!(!young.exists());
+        }
+
+        #[tokio::test]
+        async fn a_live_socket_is_kept_and_shutdown_removes_this_launchs_dir() {
+            struct Silent;
+            impl AskpassEvents for Silent {
+                fn askpass_prompt(&self, _: &AskpassPrompt) {}
+            }
+            let base = tempfile::tempdir().unwrap();
+            let config = || AskpassConfig {
+                helper: PathBuf::from("/bin/false"),
+                prompt_timeout: Duration::from_secs(1),
+            };
+            let live = AskpassServer::start(base.path(), Arc::new(Silent), config()).unwrap();
+            let dir = live.dir.clone().unwrap();
+            sweep_stale(base.path(), Duration::ZERO);
+            assert!(dir.join("sock").exists(), "a live launch's socket is kept");
+            live.shutdown();
+            assert!(!dir.exists(), "shutdown removes the socket dir");
+            // Idempotent with the drop that follows.
+            drop(live);
+        }
     }
 
     #[test]

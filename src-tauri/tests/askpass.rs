@@ -260,6 +260,43 @@ async fn a_request_for_an_unregistered_op_is_rejected_and_never_emitted() {
     assert!(bridge.seen().is_empty());
 }
 
+/// ssh asks again after a failed answer (up to three times): once the op is cancelled,
+/// none of its later prompts reach the UI.
+#[tokio::test]
+async fn a_cancelled_op_rejects_later_prompts_without_emitting() {
+    let bridge = Bridge::start(Duration::from_secs(60));
+    for (op, repo) in [("op1", "/repo"), ("op2", "/other")] {
+        bridge
+            .server
+            .register_op(op, Some(repo.into()), Arc::new(AtomicBool::new(false)));
+    }
+    bridge.server.cancel_op("op1");
+    bridge.server.cancel_repo("/other");
+    for op in ["op1", "op2"] {
+        for _ in 0..3 {
+            let (code, stdout, _) = run_helper(&bridge.server.env_for(op), "Password: ").await;
+            assert_eq!((code, stdout.as_str()), (1, ""), "{op}");
+        }
+    }
+    assert!(
+        bridge.seen().is_empty(),
+        "a cancelled op's prompt was emitted"
+    );
+    // Registering the id again (a new run) starts uncancelled.
+    bridge
+        .server
+        .register_op("op1", None, Arc::new(AtomicBool::new(false)));
+    let server = bridge.server.clone();
+    let env = server.env_for("op1");
+    let mut bridge = bridge;
+    let answerer = async {
+        let prompt = bridge.rx.recv().await.unwrap();
+        assert!(server.answer(&prompt.request_id, Some("pw".into())));
+    };
+    let ((code, stdout, _), ()) = tokio::join!(run_helper(&env, "Password: "), answerer);
+    assert_eq!((code, stdout.as_str()), (0, "pw\n"));
+}
+
 #[tokio::test]
 async fn the_helper_fails_with_one_generic_line_when_ggit_is_unreachable() {
     let bridge = Bridge::start(Duration::from_secs(60));

@@ -1,10 +1,14 @@
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CommitRow } from "./bindings/CommitRow";
+import type { DetachedResult } from "./bindings/DetachedResult";
 import type { ExecResult } from "./bindings/ExecResult";
 import type { OpPlanView } from "./bindings/OpPlanView";
 import type { RepoChanged } from "./bindings/RepoChanged";
+import type { UrlCheck } from "./bindings/UrlCheck";
 import {
+  cancelPlan,
+  checkUrl,
   closeRepository,
   findCommitRow,
   getCommitDetail,
@@ -17,14 +21,24 @@ import {
   getStatus,
   getWorktreeDiff,
   openRepository,
+  planAddRemote,
+  planClone,
   planCommit,
   planDiscard,
   planDiscardHunk,
+  planFetchAll,
+  planInit,
+  planPull,
+  planPush,
+  planRebaseAbort,
+  planRememberPull,
+  planRemoveRemote,
   planStage,
   planStageHunk,
   planUnstage,
   planUnstageHunk,
   refreshRepository,
+  runDetachedPlan,
   runPlan,
 } from "./repo";
 
@@ -195,5 +209,68 @@ describe("working-copy ipc wrappers", () => {
     const calls = record(result);
     await expect(runPlan("/r", plan.planId)).resolves.toEqual(result);
     expect(calls).toEqual([{ cmd: "run_plan", args: { id: "/r", planId: plan.planId } }]);
+  });
+});
+
+describe("network ipc wrappers", () => {
+  afterEach(() => clearMocks());
+
+  const plan: OpPlanView = {
+    planId: "fedcba9876543210fedcba9876543210",
+    commands: [{ args: ["-c", "protocol.ext.allow=never", "fetch", "--all"], stdinPreview: null }],
+    risky: null,
+  };
+
+  it("repository-bound network and remote plans send camelCase parameters", async () => {
+    const calls = record(plan);
+    await expect(planFetchAll("/r")).resolves.toEqual(plan);
+    await planPull("/r", "ffOnly");
+    await planRememberPull("/r", true);
+    await planPush("/r", null, false);
+    await planPush("/r", "upstream", true);
+    await planAddRemote("/r", "up", "https://example.com/r.git");
+    await planRemoveRemote("/r", "up");
+    await planRebaseAbort("/r");
+    expect(calls).toEqual([
+      { cmd: "plan_fetch_all", args: { id: "/r" } },
+      { cmd: "plan_pull", args: { id: "/r", mode: "ffOnly" } },
+      { cmd: "plan_remember_pull", args: { id: "/r", rebase: true } },
+      { cmd: "plan_push", args: { id: "/r", remote: null, forceWithLease: false } },
+      { cmd: "plan_push", args: { id: "/r", remote: "upstream", forceWithLease: true } },
+      {
+        cmd: "plan_add_remote",
+        args: { id: "/r", name: "up", url: "https://example.com/r.git" },
+      },
+      { cmd: "plan_remove_remote", args: { id: "/r", name: "up" } },
+      { cmd: "plan_rebase_abort", args: { id: "/r" } },
+    ]);
+  });
+
+  it("checkUrl resolves the check", async () => {
+    const check: UrlCheck = { ok: false, reason: "leadingDash" };
+    const calls = record(check);
+    await expect(checkUrl("-x")).resolves.toEqual(check);
+    expect(calls).toEqual([{ cmd: "check_url", args: { url: "-x" } }]);
+  });
+
+  it("clone and init plan without a repository and run detached", async () => {
+    const calls = record(plan);
+    await planClone("https://example.com/r.git", "/home/u/r");
+    await planInit("/home/u/new");
+    expect(calls).toEqual([
+      { cmd: "plan_clone", args: { url: "https://example.com/r.git", dest: "/home/u/r" } },
+      { cmd: "plan_init", args: { dir: "/home/u/new" } },
+    ]);
+    clearMocks();
+    const result: DetachedResult = { repoPath: "/home/u/r" };
+    const runs = record(result);
+    await expect(runDetachedPlan(plan.planId)).resolves.toEqual(result);
+    expect(runs).toEqual([{ cmd: "run_detached_plan", args: { planId: plan.planId } }]);
+  });
+
+  it("cancelPlan sends only the plan id", async () => {
+    const calls = record();
+    await cancelPlan(plan.planId);
+    expect(calls).toEqual([{ cmd: "cancel_plan", args: { planId: plan.planId } }]);
   });
 });

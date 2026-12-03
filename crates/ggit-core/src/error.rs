@@ -101,6 +101,8 @@ pub enum ErrorKind {
     /// A write needs git, but no usable git executable was found (or the probe is still
     /// running after a short wait).
     GitUnavailable,
+    /// Another network operation (fetch, pull, push) is running in this repository.
+    Busy,
 }
 
 /// Serializes an error as the IPC shape `{ kind, message }`.

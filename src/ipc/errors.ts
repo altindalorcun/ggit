@@ -59,6 +59,7 @@ const ERROR_KINDS: Record<ErrorKind, true> = {
   noUpstream: true,
   notRebasing: true,
   alreadyRepository: true,
+  busy: true,
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {

@@ -1,6 +1,7 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AskpassPrompt } from "./bindings/AskpassPrompt";
 import type { CommandLogEntry } from "./bindings/CommandLogEntry";
+import type { OpProgress } from "./bindings/OpProgress";
 import type { RepoChanged } from "./bindings/RepoChanged";
 import type { RepoWatchFailed } from "./bindings/RepoWatchFailed";
 
@@ -9,6 +10,7 @@ export const COMMAND_LOG_EVENT = "command-log";
 export const REPO_CHANGED_EVENT = "repo-changed";
 export const REPO_WATCH_FAILED_EVENT = "repo-watch-failed";
 export const ASKPASS_PROMPT_EVENT = "askpass-prompt";
+export const OP_PROGRESS_EVENT = "op-progress";
 
 export function onCommandLog(cb: (e: CommandLogEntry) => void): Promise<UnlistenFn> {
   return listen<CommandLogEntry>(COMMAND_LOG_EVENT, (event) => cb(event.payload));
@@ -33,4 +35,12 @@ export function onRepoWatchFailed(cb: (e: RepoWatchFailed) => void): Promise<Unl
  */
 export function onAskpassPrompt(cb: (e: AskpassPrompt) => void): Promise<UnlistenFn> {
   return listen<AskpassPrompt>(ASKPASS_PROMPT_EVENT, (event) => cb(event.payload));
+}
+
+/**
+ * Progress of a running network operation (`planId`; `repoId` is `null` for a clone), at
+ * most about ten updates a second per operation.
+ */
+export function onOpProgress(cb: (e: OpProgress) => void): Promise<UnlistenFn> {
+  return listen<OpProgress>(OP_PROGRESS_EVENT, (event) => cb(event.payload));
 }

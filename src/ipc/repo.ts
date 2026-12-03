@@ -4,15 +4,18 @@ import type { BranchDivergence } from "./bindings/BranchDivergence";
 import type { CheckoutTargetDto } from "./bindings/CheckoutTargetDto";
 import type { CommitDetail } from "./bindings/CommitDetail";
 import type { CommitRow } from "./bindings/CommitRow";
+import type { DetachedResult } from "./bindings/DetachedResult";
 import type { DiffSide } from "./bindings/DiffSide";
 import type { ExecResult } from "./bindings/ExecResult";
 import type { FileDiff } from "./bindings/FileDiff";
 import type { GraphPage } from "./bindings/GraphPage";
 import type { OpPlanView } from "./bindings/OpPlanView";
+import type { PullMode } from "./bindings/PullMode";
 import type { RefNameCheck } from "./bindings/RefNameCheck";
 import type { RefsSnapshot } from "./bindings/RefsSnapshot";
 import type { RepoChanged } from "./bindings/RepoChanged";
 import type { RepoSummary } from "./bindings/RepoSummary";
+import type { UrlCheck } from "./bindings/UrlCheck";
 import type { WorkingStatus } from "./bindings/WorkingStatus";
 
 export function openRepository(path: string): Promise<RepoSummary> {
@@ -231,6 +234,87 @@ export function checkRefName(
  */
 export function runPlan(id: string, planId: string): Promise<ExecResult> {
   return invoke<ExecResult>("run_plan", { id, planId });
+}
+
+/*
+ * Network operations. `runPlan` runs them streamed: `op-progress` events report progress
+ * (`onOpProgress`), `cancelPlan(planId)` stops one, and the run then rejects with
+ * `cancelled`. A second network operation on the same repository while one runs rejects
+ * with `busy`. Credential prompts arrive as `askpass-prompt` events.
+ */
+
+/** `git fetch --all`. `noRemote` when the repository has none. */
+export function planFetchAll(id: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_fetch_all", { id });
+}
+
+/** Pulls HEAD's branch from its upstream; `noUpstream` without one. */
+export function planPull(id: string, mode: PullMode): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_pull", { id, mode });
+}
+
+/** Remembers merge (`rebase: false`) or rebase as this repository's `pull.rebase`. */
+export function planRememberPull(id: string, rebase: boolean): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_remember_pull", { id, rebase });
+}
+
+/**
+ * Pushes HEAD's branch to `remote` (`null`: its upstream's remote, else the only remote).
+ * Risky with `forceWithLease`: the plan's `risky` says how many remote commits are
+ * overwritten, and the run fails with `planExpired` once the remote-tracking ref moved.
+ */
+export function planPush(
+  id: string,
+  remote: string | null,
+  forceWithLease: boolean,
+): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_push", { id, remote, forceWithLease });
+}
+
+export function planAddRemote(id: string, name: string, url: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_add_remote", { id, name, url });
+}
+
+export function planRemoveRemote(id: string, name: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_remove_remote", { id, name });
+}
+
+/** Risky: `git rebase --abort`. `notRebasing` when no rebase is in progress. */
+export function planRebaseAbort(id: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_rebase_abort", { id });
+}
+
+/**
+ * Whether `url` may be used as a remote or clone URL. `reason` is a stable code
+ * (`empty`, `leadingDash`, `extTransport`, `controlCharacter`); it never repeats the URL.
+ */
+export function checkUrl(url: string): Promise<UrlCheck> {
+  return invoke<UrlCheck>("check_url", { url });
+}
+
+/*
+ * Clone and init belong to no open repository: their plans run with `runDetachedPlan`,
+ * which resolves to the new repository's path (open it as a Repository Tab). A cancelled
+ * or failed clone removes the folder only if the clone created it.
+ */
+
+/** `git clone` of `url` into `dest`, an absolute path that is absent or an empty folder. */
+export function planClone(url: string, dest: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_clone", { url, dest });
+}
+
+/** `git init` of `dir`, an absolute path; `alreadyRepository` if it is one. */
+export function planInit(dir: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_init", { dir });
+}
+
+export function runDetachedPlan(planId: string): Promise<DetachedResult> {
+  return invoke<DetachedResult>("run_detached_plan", { planId });
+}
+
+/** Stops a running network operation (repository-bound or a clone) and returns at once. */
+export function cancelPlan(planId: string): Promise<void> {
+  return invoke<void>("cancel_plan", { planId });
 }
 
 /** Native folder picker; `null` when the user cancels. */

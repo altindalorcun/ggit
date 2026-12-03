@@ -2,6 +2,7 @@
 //! `src/ipc/events.ts`. Sessions produce payloads; only the helpers here touch Tauri.
 
 use crate::askpass::{AskpassEvents, AskpassPrompt};
+use ggit_core::cli::Progress;
 use ggit_core::repo::RepoId;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -20,6 +21,10 @@ pub const REPO_WATCH_FAILED_EVENT: &str = "repo-watch-failed";
 /// git or ssh asks for a password, passphrase, username or host-key confirmation
 /// (`AskpassPrompt`); answer with `answer_askpass`.
 pub const ASKPASS_PROMPT_EVENT: &str = "askpass-prompt";
+
+/// Progress of a running network operation (`OpProgress`), at most ten a second per
+/// operation.
+pub const OP_PROGRESS_EVENT: &str = "op-progress";
 
 /// Payload of `repo-changed`, emitted after every `Sessions::invalidate`.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
@@ -51,11 +56,25 @@ pub struct RepoWatchFailed {
     pub message: String,
 }
 
+/// Payload of `op-progress`.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OpProgress {
+    /// The running plan, as `run_plan` / `run_detached_plan` got it.
+    pub plan_id: String,
+    /// `None` for a clone, which belongs to no open repository.
+    pub repo_id: Option<RepoId>,
+    pub progress: Progress,
+}
+
 /// Where sessions send their events. Plain Rust, so sessions stay testable without a
 /// Tauri runtime; [`TauriEvents`] forwards to the UI.
 pub trait SessionEvents: Send + Sync {
     fn repo_changed(&self, changed: &RepoChanged);
     fn repo_watch_failed(&self, failed: &RepoWatchFailed);
+    /// Called inline from git's stderr reader: must not block.
+    fn op_progress(&self, progress: &OpProgress);
 }
 
 /// Emits session events to every window. A closed window must not fail the caller, so
@@ -78,6 +97,10 @@ impl SessionEvents for TauriEvents {
     fn repo_watch_failed(&self, failed: &RepoWatchFailed) {
         let _ = self.app.emit(REPO_WATCH_FAILED_EVENT, failed);
     }
+
+    fn op_progress(&self, progress: &OpProgress) {
+        let _ = self.app.emit(OP_PROGRESS_EVENT, progress);
+    }
 }
 
 impl AskpassEvents for TauriEvents {
@@ -98,6 +121,7 @@ pub(crate) mod testing {
     pub(crate) struct Recorder {
         pub changed: Mutex<Vec<RepoChanged>>,
         pub failed: Mutex<Vec<RepoWatchFailed>>,
+        pub progress: Mutex<Vec<OpProgress>>,
     }
 
     impl Recorder {
@@ -108,6 +132,10 @@ pub(crate) mod testing {
         pub fn failed(&self) -> Vec<RepoWatchFailed> {
             self.failed.lock().unwrap().clone()
         }
+
+        pub fn progress(&self) -> Vec<OpProgress> {
+            self.progress.lock().unwrap().clone()
+        }
     }
 
     impl SessionEvents for Recorder {
@@ -117,6 +145,10 @@ pub(crate) mod testing {
 
         fn repo_watch_failed(&self, failed: &RepoWatchFailed) {
             self.failed.lock().unwrap().push(failed.clone());
+        }
+
+        fn op_progress(&self, progress: &OpProgress) {
+            self.progress.lock().unwrap().push(progress.clone());
         }
     }
 

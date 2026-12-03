@@ -13,7 +13,8 @@
 //! Every invalidation emits `repo-changed` through the [`SessionEvents`] sink given to
 //! [`Sessions::attach`], which also turns on one filesystem watcher per session.
 
-use crate::events::{RepoChanged, RepoWatchFailed, SessionEvents};
+use crate::events::{OpProgress, RepoChanged, RepoWatchFailed, SessionEvents};
+use crate::netops::{Detached, RunningOps};
 use crate::ops::{PlanRegistry, RefreshBackoff};
 use crate::watcher::{self, RepoWatcher, WatchTargets};
 use ggit_core::diff::{self, CommitDetail, FileDiff};
@@ -64,6 +65,8 @@ pub enum AppError {
     PlanExpired(String),
     /// A write needs git and none is usable.
     GitUnavailable,
+    /// Another network operation runs in the repository; nothing ran.
+    Busy,
     /// A failed write whose git output `ops::classify_error` recognized.
     Op {
         kind: ErrorKind,
@@ -85,6 +88,7 @@ impl AppError {
             AppError::Internal(_) => ErrorKind::Internal,
             AppError::PlanExpired(_) => ErrorKind::PlanExpired,
             AppError::GitUnavailable => ErrorKind::GitUnavailable,
+            AppError::Busy => ErrorKind::Busy,
             AppError::Op { kind, .. } => *kind,
         }
     }
@@ -111,6 +115,7 @@ impl std::fmt::Display for AppError {
             AppError::Internal(msg) => msg.clone(),
             AppError::PlanExpired(msg) => msg.clone(),
             AppError::GitUnavailable => "git is not available".to_string(),
+            AppError::Busy => "another network operation is running in this repository".to_string(),
             AppError::Op { message, .. } => message.clone(),
         };
         f.write_str(&message)
@@ -278,8 +283,12 @@ pub struct RepoSession {
     broken: Mutex<Option<RepoError>>,
     /// Builds run under this async mutex, so concurrent requests share one build.
     graph: tokio::sync::Mutex<Option<Arc<CachedGraph>>>,
-    /// Held for the whole of every write to this repository.
+    /// Held for the whole of every write to this repository (a pull included; a fetch
+    /// or push only while its plan is verified).
     pub(crate) write_lock: tokio::sync::Mutex<()>,
+    /// Held for the whole of a fetch, pull or push; never waited for: a second one is
+    /// `busy`.
+    pub(crate) network_lock: tokio::sync::Mutex<()>,
     /// Plans issued to the UI and not yet run.
     pub(crate) plans: PlanRegistry,
     /// Throttle and backoff of the background `git update-index --refresh`.
@@ -287,7 +296,7 @@ pub struct RepoSession {
     /// Memoized ahead/behind counts; locked only inside blocking tasks (a count can take
     /// seconds) and cleared on close.
     divergence: Mutex<DivergenceCache>,
-    events: Arc<dyn SessionEvents>,
+    pub(crate) events: Arc<dyn SessionEvents>,
     /// Dropped on close, which stops it.
     watcher: Mutex<Option<RepoWatcher>>,
     /// `repo-watch-failed` was emitted (it is sent at most once).
@@ -312,6 +321,7 @@ impl RepoSession {
             broken: Mutex::new(None),
             graph: tokio::sync::Mutex::new(None),
             write_lock: tokio::sync::Mutex::new(()),
+            network_lock: tokio::sync::Mutex::new(()),
             plans: PlanRegistry::default(),
             index_refresh: Mutex::new(RefreshBackoff::default()),
             divergence: Mutex::new(DivergenceCache::default()),
@@ -616,6 +626,7 @@ struct NoEvents;
 impl SessionEvents for NoEvents {
     fn repo_changed(&self, _: &RepoChanged) {}
     fn repo_watch_failed(&self, _: &RepoWatchFailed) {}
+    fn op_progress(&self, _: &OpProgress) {}
 }
 
 /// A session's two counters as of one invalidation.
@@ -707,6 +718,10 @@ where
 pub struct Sessions {
     map: Mutex<HashMap<RepoId, Arc<RepoSession>>>,
     runtime: OnceLock<SessionRuntime>,
+    /// Network operations running now (repository-bound and clones), for `cancel_plan`.
+    pub(crate) running: RunningOps,
+    /// Clone and init plans: single-use and short-lived like a session's.
+    pub(crate) detached: PlanRegistry<Detached>,
 }
 
 /// Set once by [`Sessions::attach`].
@@ -743,6 +758,14 @@ impl Sessions {
         let _ = self.runtime.set(SessionRuntime { events, watch });
     }
 
+    /// Where events go: the sink given to [`Sessions::attach`], else nowhere.
+    pub(crate) fn events(&self) -> Arc<dyn SessionEvents> {
+        match self.runtime.get() {
+            Some(r) => r.events.clone(),
+            None => Arc::new(NoEvents),
+        }
+    }
+
     /// Opens (or reuses) the session for the repository containing `path`. A new
     /// session starts its watcher (when attached with `watch`) in the background, so the
     /// first page is not delayed by it.
@@ -753,10 +776,8 @@ impl Sessions {
             Ok((repo, summary))
         })
         .await?;
-        let (events, watch) = match self.runtime.get() {
-            Some(r) => (r.events.clone(), r.watch),
-            None => (Arc::new(NoEvents) as Arc<dyn SessionEvents>, false),
-        };
+        let events = self.events();
+        let watch = self.runtime.get().is_some_and(|r| r.watch);
         let created = match self.lock().entry(summary.id.clone()) {
             Entry::Occupied(_) => None,
             Entry::Vacant(v) => Some(v.insert(Arc::new(RepoSession::new(repo, events))).clone()),

@@ -236,7 +236,9 @@ pub async fn execute(
     Ok(outputs)
 }
 
-fn failure_text(out: &CommandOutput) -> String {
+/// What a failed invocation reports: git's stderr followed by its stdout (git prints
+/// some refusals, like "nothing to commit", on stdout). Pass it to [`classify_error`].
+pub fn failure_text(out: &CommandOutput) -> String {
     match (out.stderr.trim().is_empty(), out.stdout.trim().is_empty()) {
         (_, true) => out.stderr.clone(),
         (true, false) => out.stdout.clone(),

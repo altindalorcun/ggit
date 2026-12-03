@@ -334,6 +334,7 @@
       "noUpstream": "Bu branch'in upstream'i yok.",
       "notRebasing": "Devam eden bir rebase yok.",
       "alreadyRepository": "Bu klasör zaten bir Git reposu.",
+      "busy": "Bu repoda başka bir ağ işlemi hâlâ sürüyor. Bitmesini bekleyin veya iptal edin.",
       "unknown": "Bir şeyler ters gitti."
     }
   },

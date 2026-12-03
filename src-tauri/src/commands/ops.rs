@@ -1,13 +1,15 @@
 //! Working-copy queries and plan-based write commands: thin wrappers over
-//! [`crate::session::Sessions`] (see `crate::ops`). The UI never sends git arguments;
-//! it previews a backend-built plan and runs it by id.
+//! [`crate::session::Sessions`] (see `crate::ops` and `crate::netops`). The UI never
+//! sends git arguments; it previews a backend-built plan and runs it by id.
 
+use crate::netops::{DetachedResult, UrlCheck};
 use crate::ops::{
     CheckoutTargetDto, ExecResult, HunkOp, OpPlanView, PathOp, RefNameCheck, RefNameKind, StashOp,
 };
 use crate::session::AppError;
 use crate::state::AppState;
 use ggit_core::diff::{DiffSide, FileDiff};
+use ggit_core::ops::PullMode;
 use ggit_core::repo::RepoId;
 use ggit_core::status::WorkingStatus;
 use std::time::Duration;
@@ -278,5 +280,114 @@ pub async fn run_plan(
     plan_id: String,
 ) -> Result<ExecResult, AppError> {
     let cli = state.git_for_write(GIT_READY_WAIT).await?;
-    state.sessions.run_plan(&id, &plan_id, &cli).await
+    state
+        .sessions
+        .run_plan(&id, &plan_id, &cli, state.askpass())
+        .await
+}
+
+#[tauri::command]
+pub async fn plan_fetch_all(
+    state: State<'_, AppState>,
+    id: RepoId,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_fetch_all(&id).await
+}
+
+#[tauri::command]
+pub async fn plan_pull(
+    state: State<'_, AppState>,
+    id: RepoId,
+    mode: PullMode,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_pull(&id, mode).await
+}
+
+#[tauri::command]
+pub async fn plan_remember_pull(
+    state: State<'_, AppState>,
+    id: RepoId,
+    rebase: bool,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_remember_pull(&id, rebase).await
+}
+
+#[tauri::command]
+pub async fn plan_push(
+    state: State<'_, AppState>,
+    id: RepoId,
+    remote: Option<String>,
+    force_with_lease: bool,
+) -> Result<OpPlanView, AppError> {
+    state
+        .sessions
+        .plan_push(&id, remote, force_with_lease)
+        .await
+}
+
+#[tauri::command]
+pub async fn plan_add_remote(
+    state: State<'_, AppState>,
+    id: RepoId,
+    name: String,
+    url: String,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_add_remote(&id, name, url).await
+}
+
+#[tauri::command]
+pub async fn plan_remove_remote(
+    state: State<'_, AppState>,
+    id: RepoId,
+    name: String,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_remove_remote(&id, name).await
+}
+
+#[tauri::command]
+pub async fn plan_rebase_abort(
+    state: State<'_, AppState>,
+    id: RepoId,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_rebase_abort(&id).await
+}
+
+/// Whether a URL may be used for a remote or a clone; a cheap read.
+#[tauri::command]
+pub fn check_url(url: String) -> UrlCheck {
+    crate::netops::check_url(&url)
+}
+
+#[tauri::command]
+pub async fn plan_clone(
+    state: State<'_, AppState>,
+    url: String,
+    dest: String,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_clone(url, dest).await
+}
+
+#[tauri::command]
+pub async fn plan_init(state: State<'_, AppState>, dir: String) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_init(dir).await
+}
+
+/// Runs a clone or init plan, once; resolves to the new repository's path.
+#[tauri::command]
+pub async fn run_detached_plan(
+    state: State<'_, AppState>,
+    plan_id: String,
+) -> Result<DetachedResult, AppError> {
+    let cli = state.git_for_write(GIT_READY_WAIT).await?;
+    state
+        .sessions
+        .run_detached_plan(&plan_id, &cli, state.askpass())
+        .await
+}
+
+/// Stops a running network operation; returns at once (its run rejects with
+/// `cancelled`).
+#[tauri::command]
+pub fn cancel_plan(state: State<'_, AppState>, plan_id: String) {
+    state.sessions.cancel_plan(&plan_id, state.askpass());
 }
