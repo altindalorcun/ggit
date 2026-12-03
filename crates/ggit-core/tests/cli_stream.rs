@@ -105,8 +105,8 @@ mod process {
         CancellationToken, CommandLogEntry, CommandSink, GitCli, GitInvocation, StreamOpts,
     };
     use ggit_core::error::GitError;
+    use ggit_core::testing::write_executable;
     use std::ffi::OsString;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -132,8 +132,9 @@ mod process {
         fn new(body: &str) -> FakeGit {
             let dir = tempfile::tempdir().unwrap();
             let script = dir.path().join("git");
-            std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // Written by a child process, so no writable fd of ours can leak into a
+            // concurrent test's fork and make exec fail with ETXTBSY.
+            write_executable(&script, &format!("#!/bin/sh\n{body}\n"));
             let sink = Arc::new(VecSink::default());
             let cli = GitCli::with_path(script, sink.clone());
             FakeGit { dir, cli, sink }
@@ -174,7 +175,7 @@ mod process {
 sleep 0.05
 printf 'Receiving objects:  50%% (5/10)\r' >&2
 printf 'Receiving objects: 100%% (10/10), done.\n' >&2
-printf 'remote: Counting objects:  50%% (1/2)\x1b[K\rremote: Counting objects: 100%% (2/2), done.\x1b[K\n' >&2
+printf 'remote: Counting objects:  50%% (1/2)\033[K\rremote: Counting objects: 100%% (2/2), done.\033[K\n' >&2
 printf 'some unknown line\n' >&2
 echo out"#,
         );
@@ -288,6 +289,100 @@ wait"#,
         );
     }
 
+    /// The runner may get no chance to read output git wrote just before the cancel
+    /// (here the runtime is blocked meanwhile); that output must still be kept.
+    #[tokio::test]
+    async fn cancel_keeps_output_written_before_it() {
+        let git = FakeGit::new(
+            r#"echo before-cancel
+echo remote: still here >&2
+: > "$GGIT_READY"
+sleep 30"#,
+        );
+        let ready = git.path().join("ready");
+        let cancel = CancellationToken::new();
+        let mut o = opts(Duration::from_secs(60));
+        o.cancel = cancel.clone();
+        o.env = vec![(OsString::from("GGIT_READY"), ready.clone().into())];
+        let fetch = inv(&["fetch"]);
+        let mut run = std::pin::pin!(git.cli.run_streaming(Some(git.path()), &fetch, o, |_| {}));
+        // One poll spawns git; the runner is then pending on its pipes.
+        tokio::select! {
+            biased;
+            r = &mut run => panic!("finished early: {r:?}"),
+            _ = std::future::ready(()) => {}
+        }
+        // Block this current-thread runtime until git has written, so the runner
+        // cannot read before it sees the cancel.
+        let start = Instant::now();
+        while !ready.exists() {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "git never got ready"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        cancel.cancel();
+        let result = run.await;
+        assert!(matches!(result, Err(GitError::Cancelled)), "{result:?}");
+        let entries = git.entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].stdout, "before-cancel\n", "{:?}", entries[0]);
+        assert_eq!(
+            entries[0].stderr, "remote: still here\ncancelled",
+            "{:?}",
+            entries[0]
+        );
+    }
+
+    /// Once git has exited and been reaped, its group id may be reused: dropping the
+    /// future during the pipe grace must not signal that group.
+    #[tokio::test]
+    async fn dropping_the_future_after_git_exited_signals_nothing() {
+        // The grandchild keeps stdout open, so the runner sits in its pipe grace.
+        let git = FakeGit::new(
+            r#"sleep 30 &
+echo $! > "$GGIT_PIDFILE"
+echo $$ > "$GGIT_PIDFILE.git"
+exit 0"#,
+        );
+        let pidfile = git.path().join("pid");
+        let mut o = opts(Duration::from_secs(60));
+        o.env = vec![(OsString::from("GGIT_PIDFILE"), pidfile.clone().into())];
+        let fetch = inv(&["fetch"]);
+        let mut run = Box::pin(git.cli.run_streaming(Some(git.path()), &fetch, o, |_| {}));
+        // Drive the runner until it has reaped git (a zombie still answers kill(0) on
+        // Linux and macOS, so a vanished pid means reaped); the grandchild holds stdout,
+        // so the runner is now in its pipe grace.
+        let reaped = async {
+            let git_pid = wait_for_pid(&git.path().join("pid.git")).await;
+            while pid_exists(git_pid) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::select! {
+            r = &mut run => panic!("finished before the drop: {r:?}"),
+            () = reaped => {}
+        }
+        drop(run);
+        let pid = wait_for_pid(&pidfile).await;
+        // A killed process can linger briefly as a zombie; give it time to go.
+        let mut survived = true;
+        for _ in 0..25 {
+            if !pid_exists(pid) {
+                survived = false;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // SAFETY: cleanup of the test's own grandchild.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        assert!(
+            survived,
+            "the dropped future killed a group whose leader was gone"
+        );
+    }
+
     async fn wait_for_pid(pidfile: &PathBuf) -> i32 {
         let start = Instant::now();
         loop {
@@ -328,14 +423,35 @@ wait"#,
 
     #[tokio::test]
     async fn output_keeps_the_inactivity_clock_from_running_out() {
-        let git = FakeGit::new("for i in 1 2 3 4 5 6 7 8; do echo tick; sleep 0.1; done");
+        // 1.5 s of steady output against a 1 s limit (wide margins: CI may be loaded).
+        let git =
+            FakeGit::new("i=0; while [ $i -lt 15 ]; do echo tick; sleep 0.1; i=$((i + 1)); done");
         let out = git
             .cli
             .run_streaming(
                 Some(git.path()),
                 &inv(&["fetch"]),
-                opts(Duration::from_millis(300)),
+                opts(Duration::from_secs(1)),
                 |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(out.exit_code, 0);
+    }
+
+    /// Time spent inside `on_progress` is the caller's, not git's silence.
+    #[tokio::test]
+    async fn a_slow_progress_callback_is_not_inactivity() {
+        // git exits while the callback runs; after it returns, the runner has the full
+        // limit to notice the exit.
+        let git = FakeGit::new("printf 'Receiving objects:  10%% (1/10)\\r' >&2");
+        let out = git
+            .cli
+            .run_streaming(
+                Some(git.path()),
+                &inv(&["fetch"]),
+                opts(Duration::from_secs(1)),
+                |_| std::thread::sleep(Duration::from_millis(1500)),
             )
             .await
             .unwrap();

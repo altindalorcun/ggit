@@ -229,14 +229,16 @@ impl GitCli {
     ///   stripped, `LC_MESSAGES=C` and `GIT_TERMINAL_PROMPT=0` are set, then
     ///   [`StreamOpts::env`] is applied.
     /// - `on_progress` gets each stderr line that [`parse_progress`] recognizes, in
-    ///   stderr order. Add `--progress` to the args: git prints none to a pipe otherwise.
+    ///   stderr order. It runs inline in the read loop, so it must not block (hand the
+    ///   update off, e.g. emit an event or send on a channel). Add `--progress` to the
+    ///   args: git prints none to a pipe otherwise.
     /// - No wall-clock limit; [`StreamOpts::inactivity`] applies instead
     ///   ([`GitError::Timeout`]). Cancelling [`StreamOpts::cancel`] gives
     ///   [`GitError::Cancelled`]. Both stop git's whole process group.
     /// - `Ok` for any exit code. stdout is returned as is; stderr with each `\r` run of
     ///   progress collapsed to its last update.
     /// - One Command Log entry is written at the end: full args, exit code (none when
-    ///   stopped) and the truncated output. Environment values are never logged.
+    ///   stopped) and the truncated output, including what git wrote before a stop. Environment values are never logged.
     pub async fn run_streaming(
         &self,
         cwd: Option<&Path>,
@@ -389,12 +391,16 @@ impl GitCli {
                 status = child.wait(), if exit.is_none() => {
                     exit = Some(status?.code());
                     grace_until = Some(Instant::now() + PIPE_GRACE);
+                    // git is reaped: its pid (the group id) may be reused, so a dropped
+                    // future must no longer signal that group.
+                    guard.pid = None;
                 }
                 read = read_some(&mut stderr, &mut err_chunk) => match read {
                     Ok(n) if n > 0 => {
-                        last_activity = Instant::now();
                         err_buf.extend_from_slice(&err_chunk[..n]);
                         splitter.push(&err_chunk[..n], on_progress);
+                        // Stamped after the callback: its time is not git's silence.
+                        last_activity = Instant::now();
                     }
                     _ => {
                         stderr = None;
@@ -417,6 +423,17 @@ impl GitCli {
         }
         if !matches!(ending, Ending::Exited(_)) {
             terminate(&mut child, pid).await;
+            // Keep what git wrote before the stop that the loop had not read yet (the
+            // cancel branch wins over ready pipes). The group is gone, so the pipes end
+            // promptly; the bound covers anything outside the group holding them open.
+            // Progress is not reported for this output any more.
+            let _ = tokio::time::timeout(PIPE_GRACE, async {
+                tokio::join!(
+                    read_rest(&mut stdout, &mut out_buf),
+                    read_rest(&mut stderr, &mut err_buf)
+                )
+            })
+            .await;
         }
         // Stopped or not, the group is left alone from here (a normal exit keeps
         // detached grandchildren such as `gc --auto`, as `run_in_repo` does).
@@ -437,6 +454,14 @@ async fn read_some<R: AsyncRead + Unpin>(
     match pipe {
         Some(p) => p.read(chunk).await,
         None => std::future::pending().await,
+    }
+}
+
+/// Appends everything left in `pipe` until EOF (bytes read before a cancellation of
+/// this future stay in `buf`).
+async fn read_rest<R: AsyncRead + Unpin>(pipe: &mut Option<R>, buf: &mut Vec<u8>) {
+    if let Some(p) = pipe {
+        let _ = p.read_to_end(buf).await;
     }
 }
 
