@@ -49,6 +49,16 @@ pub async fn reprobe_git(app: AppHandle) -> AppInfo {
     build_app_info(state.git_status(), state.git_version().as_ref(), platform())
 }
 
+/// Answers an `askpass-prompt`: the typed text, or `None` to cancel. An answer for a
+/// prompt that is no longer open (timed out, cancelled) is ignored.
+#[tauri::command]
+pub fn answer_askpass(state: State<'_, AppState>, request_id: String, answer: Option<String>) {
+    if let Some(askpass) = state.askpass() {
+        askpass.answer(&request_id, answer);
+    }
+    // Without a bridge the answer is dropped here; nothing else ever sees it.
+}
+
 /// Recent Command Log entries, oldest first, for entries emitted before the UI subscribed.
 #[tauri::command]
 pub fn command_log_backlog(state: State<'_, AppState>) -> Vec<CommandLogEntry> {

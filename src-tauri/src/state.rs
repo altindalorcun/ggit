@@ -1,3 +1,4 @@
+use crate::askpass::AskpassServer;
 use crate::events::COMMAND_LOG_EVENT;
 use crate::session::{AppError, Sessions};
 use ggit_core::cli::{env, CommandLogEntry, CommandSink, GitCli, GitVersion};
@@ -94,6 +95,8 @@ pub struct AppState {
     path_provider: PathProvider,
     pub sessions: Sessions,
     pub backlog: CommandBacklog,
+    /// The askpass bridge, set once at startup; `None` if it could not start.
+    askpass: OnceLock<AskpassServer>,
 }
 
 impl AppState {
@@ -116,7 +119,18 @@ impl AppState {
             path_provider,
             sessions: Sessions::new(),
             backlog: CommandBacklog::default(),
+            askpass: OnceLock::new(),
         }
+    }
+
+    /// Installs the askpass bridge (once, at startup; later calls are ignored).
+    pub fn set_askpass(&self, server: AskpassServer) {
+        let _ = self.askpass.set(server);
+    }
+
+    /// The askpass bridge, unless it failed to start.
+    pub fn askpass(&self) -> Option<&AskpassServer> {
+        self.askpass.get()
     }
 
     /// The ready git, or `None` while probing / when git is unusable.

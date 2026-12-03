@@ -1,9 +1,28 @@
+pub mod askpass;
 mod commands;
 mod events;
 mod ops;
 mod session;
 mod state;
 mod watcher;
+
+/// Starts the askpass bridge under the app's cache directory. Without it the app still
+/// runs; network operations then get no credential prompts.
+fn start_askpass(app: &tauri::App, events: std::sync::Arc<events::TauriEvents>) {
+    use tauri::Manager;
+    let started = app
+        .path()
+        .app_cache_dir()
+        .map_err(std::io::Error::other)
+        .and_then(|dir| {
+            // The server's listener registers with the async runtime's reactor.
+            tauri::async_runtime::block_on(async move { askpass::AskpassServer::new(&dir, events) })
+        });
+    match started {
+        Ok(server) => app.state::<state::AppState>().set_askpass(server),
+        Err(e) => eprintln!("ggit: credential prompts unavailable: {e}"),
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -14,7 +33,10 @@ pub fn run() {
             use tauri::Manager;
             app.manage(state::AppState::new());
             let events = std::sync::Arc::new(events::TauriEvents::new(app.handle().clone()));
-            app.state::<state::AppState>().sessions.attach(events, true);
+            app.state::<state::AppState>()
+                .sessions
+                .attach(events.clone(), true);
+            start_askpass(app, events);
             // Probe git off the setup path so the window appears immediately.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -27,6 +49,7 @@ pub fn run() {
             commands::app::app_info,
             commands::app::reprobe_git,
             commands::app::command_log_backlog,
+            commands::app::answer_askpass,
             commands::repo::open_repository,
             commands::repo::close_repository,
             commands::repo::get_refs,

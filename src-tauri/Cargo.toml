@@ -21,12 +21,16 @@ serde = { version = "1", features = ["derive"] }
 ts-rs = "10"
 tauri-plugin-os = "2.4.0"
 tauri-plugin-dialog = "2"
-tokio = { version = "1", features = ["sync", "rt", "time"] }
+tokio = { version = "1", features = ["sync", "rt", "time", "io-util"] }
 notify = "8"
 uuid = { version = "1", features = ["v4"] }
+interprocess = { version = "2.4.11", features = ["tokio"] }
+zeroize = "1.9.2"
+subtle = "2.6.1"
+getrandom = "0.3"
+serde_json = "1"
 
 [dev-dependencies]
 ggit-core = { path = "../crates/ggit-core", features = ["testing"] }
-serde_json = "1"
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "process"] }

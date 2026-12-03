@@ -1,6 +1,7 @@
 //! Event names and payloads the backend emits to the UI. Keep the names in sync with
 //! `src/ipc/events.ts`. Sessions produce payloads; only the helpers here touch Tauri.
 
+use crate::askpass::{AskpassEvents, AskpassPrompt};
 use ggit_core::repo::RepoId;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -15,6 +16,10 @@ pub const REPO_CHANGED_EVENT: &str = "repo-changed";
 /// A repository's filesystem watcher stopped working, or its folder disappeared
 /// (`RepoWatchFailed`). Sent at most once per session.
 pub const REPO_WATCH_FAILED_EVENT: &str = "repo-watch-failed";
+
+/// git or ssh asks for a password, passphrase, username or host-key confirmation
+/// (`AskpassPrompt`); answer with `answer_askpass`.
+pub const ASKPASS_PROMPT_EVENT: &str = "askpass-prompt";
 
 /// Payload of `repo-changed`, emitted after every `Sessions::invalidate`.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, TS)]
@@ -72,6 +77,12 @@ impl SessionEvents for TauriEvents {
 
     fn repo_watch_failed(&self, failed: &RepoWatchFailed) {
         let _ = self.app.emit(REPO_WATCH_FAILED_EVENT, failed);
+    }
+}
+
+impl AskpassEvents for TauriEvents {
+    fn askpass_prompt(&self, prompt: &AskpassPrompt) {
+        let _ = self.app.emit(ASKPASS_PROMPT_EVENT, prompt);
     }
 }
 

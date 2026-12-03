@@ -15,3 +15,11 @@ export function reprobeGit(): Promise<AppInfo> {
 export function commandLogBacklog(): Promise<CommandLogEntry[]> {
   return invoke<CommandLogEntry[]>("command_log_backlog");
 }
+
+/**
+ * Answers an `askpass-prompt`: the typed text, or `null` to cancel. The only IPC call
+ * that carries a secret; never log its argument.
+ */
+export function answerAskpass(requestId: string, answer: string | null): Promise<void> {
+  return invoke<void>("answer_askpass", { requestId, answer });
+}

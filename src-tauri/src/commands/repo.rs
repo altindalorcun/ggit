@@ -16,10 +16,14 @@ pub async fn open_repository(
     state.sessions.open(path).await
 }
 
-/// Closes the session and stops its watcher.
+/// Closes the session and stops its watcher; open credential prompts of its operations
+/// are cancelled.
 #[tauri::command]
 pub async fn close_repository(state: State<'_, AppState>, id: RepoId) -> Result<(), AppError> {
     state.sessions.close(&id);
+    if let Some(askpass) = state.askpass() {
+        askpass.cancel_repo(&id);
+    }
     Ok(())
 }
 
