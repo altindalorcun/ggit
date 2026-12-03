@@ -357,7 +357,13 @@ async fn push_with_an_upstream() {
     assert_eq!(plan.kind, OpKind::Push);
     assert_eq!(
         args(&plan),
-        [net(&["push", "--progress", "--", "origin", "main:main"])]
+        [net(&[
+            "push",
+            "--progress",
+            "--",
+            "origin",
+            "refs/heads/main:refs/heads/main"
+        ])]
     );
     assert!(plan.risky.is_none());
     run(&a, &plan).await.unwrap();
@@ -385,7 +391,7 @@ async fn push_without_an_upstream_sets_it() {
             "--set-upstream",
             "--",
             "origin",
-            "topic"
+            "refs/heads/topic:refs/heads/topic"
         ])]
     );
     run(&a, &plan).await.unwrap();
@@ -426,7 +432,7 @@ async fn push_picks_the_remote_and_validates_it() {
             "--set-upstream",
             "--",
             "upstream",
-            "topic"
+            "refs/heads/topic:refs/heads/topic"
         ])]
     );
     run(&a, &plan).await.unwrap();
@@ -457,6 +463,81 @@ async fn push_needs_a_branch_and_an_idle_repo() {
     assert_eq!(
         rejected(plan_push(&repo(&b), None, false)),
         ErrorKind::OperationInProgress
+    );
+}
+
+#[tokio::test]
+async fn a_plus_named_branch_pushes_only_itself_without_force() {
+    // `+x` is a valid branch name, but as a refspec `+x` means "force-push x".
+    let remote = remote_with_commit();
+    let a = clone_of(&remote);
+    let b = clone_of(&remote);
+    b.git(&["switch", "-q", "-c", "x"]);
+    let theirs_x = b.commit("x.txt", "x\n", "x on the remote");
+    b.git(&["push", "-q", "origin", "x"]);
+    a.git(&["switch", "-q", "-c", "+x"]);
+    let ours = a.commit("p.txt", "p\n", "on +x");
+
+    let plan = plan_push(&repo(&a), None, false).unwrap();
+    assert_eq!(
+        args(&plan),
+        [net(&[
+            "push",
+            "--progress",
+            "--set-upstream",
+            "--",
+            "origin",
+            "refs/heads/+x:refs/heads/+x"
+        ])]
+    );
+    run(&a, &plan).await.unwrap();
+    assert_eq!(rev(&remote, "refs/heads/x"), theirs_x, "x is untouched");
+    assert_eq!(rev(&remote, "refs/heads/+x"), ours);
+    assert_eq!(a.git(&["rev-parse", "--abbrev-ref", "+x@{u}"]), "origin/+x");
+
+    // With the upstream now set: the same full refspec, still no force.
+    let more = a.commit("q.txt", "q\n", "more on +x");
+    let plan = plan_push(&repo(&a), None, false).unwrap();
+    assert_eq!(
+        args(&plan),
+        [net(&[
+            "push",
+            "--progress",
+            "--",
+            "origin",
+            "refs/heads/+x:refs/heads/+x"
+        ])]
+    );
+    run(&a, &plan).await.unwrap();
+    assert_eq!(rev(&remote, "refs/heads/+x"), more);
+    assert_eq!(rev(&remote, "refs/heads/x"), theirs_x);
+}
+
+#[tokio::test]
+async fn a_tag_shadowing_the_branch_name_still_pushes_the_branch() {
+    let remote = remote_with_commit();
+    let a = clone_of(&remote);
+    let old = rev(&a, "HEAD");
+    a.git(&["tag", "main", &old]);
+    let ours = a.commit("c.txt", "c\n", "ours");
+    let plan = plan_push(&repo(&a), None, false).unwrap();
+    assert_eq!(
+        args(&plan),
+        [net(&[
+            "push",
+            "--progress",
+            "--",
+            "origin",
+            "refs/heads/main:refs/heads/main"
+        ])]
+    );
+    run(&a, &plan).await.unwrap();
+    assert_eq!(rev(&remote, "refs/heads/main"), ours);
+    assert!(
+        remote
+            .try_git(&["rev-parse", "-q", "--verify", "refs/tags/main"])
+            .is_err(),
+        "the tag is not pushed"
     );
 }
 
@@ -495,7 +576,7 @@ async fn force_with_lease_overwrites_and_counts_remote_only_commits() {
             &format!("--force-with-lease=refs/heads/main:{lease}"),
             "--",
             "origin",
-            "main:main"
+            "refs/heads/main:refs/heads/main"
         ])]
     );
     assert_eq!(
@@ -816,6 +897,60 @@ async fn credentials_in_a_clone_url_never_reach_the_command_log() {
             entry.args
         );
     }
+}
+
+#[tokio::test]
+async fn clone_destination_recheck_catches_a_destination_that_appeared() {
+    cli();
+    let url = "https://h/r.git";
+    let dir = tempfile::tempdir().unwrap();
+
+    // Absent at planning time: it must still be absent.
+    let fresh = dir.path().join("fresh");
+    let (_, cd) = plan_clone(url, &fresh, true).unwrap();
+    assert!(cd.created_by_us);
+    cd.recheck().unwrap();
+    std::fs::create_dir(&fresh).unwrap();
+    assert_eq!(
+        rejected(cd.recheck()),
+        ErrorKind::DestinationNotEmpty,
+        "now exists, empty"
+    );
+    std::fs::write(fresh.join("mine"), "x").unwrap();
+    assert_eq!(
+        rejected(cd.recheck()),
+        ErrorKind::DestinationNotEmpty,
+        "now exists, full"
+    );
+    assert!(fresh.join("mine").exists(), "recheck never touches it");
+
+    // An empty directory at planning time: it must still be an empty directory.
+    let empty = dir.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let (_, cd) = plan_clone(url, &empty, true).unwrap();
+    assert!(!cd.created_by_us);
+    cd.recheck().unwrap();
+    std::fs::write(empty.join("mine"), "x").unwrap();
+    assert_eq!(
+        rejected(cd.recheck()),
+        ErrorKind::DestinationNotEmpty,
+        "filled"
+    );
+    std::fs::remove_file(empty.join("mine")).unwrap();
+    cd.recheck().unwrap();
+    std::fs::remove_dir(&empty).unwrap();
+    std::fs::write(&empty, "x").unwrap();
+    assert_eq!(
+        rejected(cd.recheck()),
+        ErrorKind::DestinationNotEmpty,
+        "now a file"
+    );
+    std::fs::remove_file(&empty).unwrap();
+    assert_eq!(
+        rejected(cd.recheck()),
+        ErrorKind::DestinationNotEmpty,
+        "now gone"
+    );
 }
 
 // ---- init ----------------------------------------------------------------------------

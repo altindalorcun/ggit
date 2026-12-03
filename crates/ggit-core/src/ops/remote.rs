@@ -168,9 +168,12 @@ pub fn plan_remember_pull(repo: &Repo, rebase: bool) -> Result<OpPlan, RepoError
 /// Pushes HEAD's branch.
 ///
 /// - Its upstream on a configured remote (and `remote` is `None` or names that
-///   remote): `git push --progress -- <remote> <branch>:<upstream-branch>`.
-/// - Otherwise `git push --progress --set-upstream -- <remote> <branch>`, to `remote`,
-///   else the only configured remote (`noRemote` when there are none or several).
+///   remote): `git push --progress -- <remote> refs/heads/<branch>:<upstream ref>`.
+/// - Otherwise `git push --progress --set-upstream -- <remote>
+///   refs/heads/<branch>:refs/heads/<branch>`, to `remote`, else the only configured
+///   remote (`noRemote` when there are none or several).
+/// - The refspec is always full ref names on both sides: a short one would be read as
+///   "force" when the branch is named `+x`, and could resolve to a tag of the same name.
 /// - `force_with_lease` adds `--force-with-lease=<remote ref>:<oid>`, the oid our
 ///   remote-tracking ref has now (empty, "must not exist", without one), and makes the
 ///   plan risky ([`RiskyConsequence::OverwriteRemote`]).
@@ -197,15 +200,9 @@ pub fn plan_push(
     let up = upstream(&git, &remotes, full.as_ref())
         .filter(|u| remote.is_none_or(|name| name == u.remote));
 
-    let (target, lease_ref, dest, tracking) = match up {
-        Some(u) => {
-            let dest = u
-                .merge
-                .strip_prefix("refs/heads/")
-                .unwrap_or(&u.merge)
-                .to_string();
-            (u.remote, u.merge, Some(dest), u.tracking)
-        }
+    // `dest`: the full ref name on the remote, also what the lease protects.
+    let (target, dest, tracking, set_upstream) = match up {
+        Some(u) => (u.remote, u.merge, u.tracking, false),
         None => {
             let target = match (remote, remotes.as_slice()) {
                 (Some(name), _) => name.to_string(),
@@ -219,26 +216,26 @@ pub fn plan_push(
             };
             let tracking =
                 gix::refs::FullName::try_from(format!("refs/remotes/{target}/{short}")).ok();
-            (target, format!("refs/heads/{short}"), None, tracking)
+            (target, format!("refs/heads/{short}"), tracking, true)
         }
     };
 
     let mut args = vec!["push".to_string(), "--progress".to_string()];
-    if dest.is_none() {
+    if set_upstream {
         args.push("--set-upstream".into());
     }
     let mut risky = None;
     if force_with_lease {
         let expected = tracking.and_then(|t| ref_target(&git, t.as_ref()));
         let expected_hex = expected.map(|id| id.to_string()).unwrap_or_default();
-        args.push(format!("--force-with-lease={lease_ref}:{expected_hex}"));
+        args.push(format!("--force-with-lease={dest}:{expected_hex}"));
         let commits = match expected {
             Some(id) => count_exclusive(&git, id, [tip])?,
             None => 0,
         };
-        let branch = lease_ref
+        let branch = dest
             .strip_prefix("refs/heads/")
-            .unwrap_or(&lease_ref)
+            .unwrap_or(&dest)
             .to_string();
         risky = Some(RiskyConsequence::OverwriteRemote {
             remote: target.clone(),
@@ -248,10 +245,9 @@ pub fn plan_push(
     }
     args.push("--".into());
     args.push(target);
-    args.push(match dest {
-        Some(dest) => format!("{short}:{dest}"),
-        None => short,
-    });
+    // `full` comes from HEAD, so it starts with `refs/heads/`; neither side can start
+    // with `+` or hold a `:` (ref names cannot).
+    args.push(format!("{}:{dest}", full.as_bstr()));
     Ok(OpPlan {
         kind: OpKind::Push,
         invocations: vec![GitInvocation {

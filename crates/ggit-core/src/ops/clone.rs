@@ -30,14 +30,71 @@ pub fn check_url(url: &str) -> Result<(), RepoError> {
     })
 }
 
-/// Where a clone goes, for the caller's cleanup.
+/// Where a clone goes, and what the caller may clean up after a cancelled or failed
+/// clone.
+///
+/// The destination can change between planning and running (a plan lives up to five
+/// minutes), so the caller runs [`CloneDest::recheck`] right before spawning git, and
+/// does not run the clone if it fails. Cleanup is allowed only when `created_by_us` is
+/// true **and** `recheck` passed for this very run: then the directory is git's
+/// creation and may be removed. Never clean up after a `destinationNotEmpty` failure
+/// (from `recheck` or from git's "destination path already exists"): the directory is
+/// someone else's. With `created_by_us` false, nothing is removed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CloneDest {
     pub path: PathBuf,
-    /// The directory did not exist before the clone, so the caller may remove it after
-    /// a cancelled or failed clone. `false` for an existing empty directory, whose
-    /// contents only may be removed.
+    /// `path` did not exist when the plan was built.
     pub created_by_us: bool,
+}
+
+impl CloneDest {
+    /// The destination is still as it was planned: absent when `created_by_us`, else
+    /// an empty directory. Anything else is `destinationNotEmpty`; nothing is touched.
+    pub fn recheck(&self) -> Result<(), RepoError> {
+        let still = match dest_state(&self.path)? {
+            DestState::Absent => self.created_by_us,
+            DestState::EmptyDir => !self.created_by_us,
+        };
+        if still {
+            Ok(())
+        } else {
+            Err(RepoError::DestinationNotEmpty(format!(
+                "{} changed since the preview",
+                self.path.display()
+            )))
+        }
+    }
+}
+
+/// A clone destination git may use.
+enum DestState {
+    Absent,
+    EmptyDir,
+}
+
+/// What is at `dest` now: absent or an empty directory, else `destinationNotEmpty`
+/// (a file, a symlink, a non-empty directory). Unreadable is `invalidPath`.
+fn dest_state(dest: &Path) -> Result<DestState, RepoError> {
+    let unreadable = |e: std::io::Error| RepoError::InvalidPath(format!("{}: {e}", dest.display()));
+    match std::fs::symlink_metadata(dest) {
+        Ok(meta) => {
+            let empty_dir = meta.is_dir()
+                && std::fs::read_dir(dest)
+                    .map_err(unreadable)?
+                    .next()
+                    .is_none();
+            if empty_dir {
+                Ok(DestState::EmptyDir)
+            } else {
+                Err(RepoError::DestinationNotEmpty(format!(
+                    "{} exists and is not an empty directory",
+                    dest.display()
+                )))
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(DestState::Absent),
+        Err(e) => Err(unreadable(e)),
+    }
 }
 
 /// `path` as an argument: absolute (clone and init run outside any repository, so a
@@ -85,22 +142,9 @@ pub fn plan_clone(
             dest.display()
         )));
     }
-    let created_by_us = match std::fs::symlink_metadata(dest) {
-        Ok(meta) => {
-            let empty_dir = meta.is_dir()
-                && std::fs::read_dir(dest)
-                    .map_err(|e| RepoError::InvalidPath(format!("{}: {e}", dest.display())))?
-                    .next()
-                    .is_none();
-            if !empty_dir {
-                return Err(RepoError::DestinationNotEmpty(format!(
-                    "{} exists and is not an empty directory",
-                    dest.display()
-                )));
-            }
-            false
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+    let created_by_us = match dest_state(dest)? {
+        DestState::EmptyDir => false,
+        DestState::Absent => {
             if parent_must_exist && !dest.parent().is_some_and(Path::is_dir) {
                 return Err(RepoError::InvalidPath(format!(
                     "{}: the parent folder does not exist",
@@ -109,7 +153,6 @@ pub fn plan_clone(
             }
             true
         }
-        Err(e) => return Err(RepoError::InvalidPath(format!("{}: {e}", dest.display()))),
     };
     let plan = OpPlan::single(
         OpKind::Clone,
