@@ -15,6 +15,7 @@ which = "7"
 gix = { version = "0.91", default-features = false, features = ["sha1", "parallel", "revision", "blob-diff", "status", "index"] }
 tempfile = { version = "3", optional = true }
 similar = { version = "2", features = ["bytes"] }
+tokio-util = "0.7"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -28,3 +29,6 @@ ggit-core = { path = ".", features = ["testing"] }
 tempfile = "3"
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

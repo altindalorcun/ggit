@@ -2,8 +2,14 @@
 
 pub mod env;
 mod log;
+mod stream;
 
 pub use log::{CommandLogEntry, CommandSink, MAX_LOGGED_BYTES};
+pub use stream::{
+    network_args, parse_progress, Progress, StreamOpts, DEFAULT_INACTIVITY, KILL_GRACE,
+};
+/// Cancels a [`GitCli::run_streaming`] call (re-exported so callers need no `tokio-util`).
+pub use tokio_util::sync::CancellationToken;
 
 use crate::error::GitError;
 use std::ffi::{OsStr, OsString};
@@ -195,10 +201,7 @@ impl GitCli {
         repo_id: Option<&str>,
         confine: bool,
     ) -> Result<CommandOutput, GitError> {
-        let started_at_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        let started_at_ms = now_ms();
         let start = Instant::now();
         // A missing working directory would otherwise surface as a misleading spawn error.
         let cwd_missing = !cwd.is_dir();
@@ -212,19 +215,7 @@ impl GitCli {
         };
         let duration_ms = start.elapsed().as_millis() as u64;
 
-        let mut entry = CommandLogEntry {
-            id: log::next_id(),
-            cwd: cwd.to_string_lossy().into_owned(),
-            args: inv.args.clone(),
-            started_at_ms,
-            duration_ms,
-            exit_code: None,
-            stdout: String::new(),
-            stderr: String::new(),
-            repo_id: repo_id.map(str::to_string),
-            stdout_truncated: false,
-            stderr_truncated: false,
-        };
+        let mut entry = log_entry(cwd, inv, repo_id, started_at_ms, duration_ms);
 
         match result {
             Ok((status_code, stdout, stderr)) => {
@@ -262,12 +253,15 @@ impl GitCli {
         }
     }
 
-    /// The child process for `inv` in `cwd`, without stdio set up. With `confine`,
-    /// repository discovery stops at `cwd`.
-    fn command(&self, cwd: &Path, inv: &GitInvocation, confine: bool) -> Command {
+    /// The child process for `inv`, with the sanitized environment and its own process
+    /// group. `cwd` `None` inherits ggit's working directory. With `confine` (and a
+    /// `cwd`), repository discovery stops at `cwd`.
+    fn command(&self, cwd: Option<&Path>, inv: &GitInvocation, confine: bool) -> Command {
         let mut cmd = Command::new(&self.git);
+        if let Some(cwd) = cwd {
+            cmd.current_dir(cwd);
+        }
         cmd.args(&inv.args)
-            .current_dir(cwd)
             .env("GIT_TERMINAL_PROMPT", "0")
             .stdin(if inv.stdin.is_some() {
                 Stdio::piped()
@@ -285,7 +279,7 @@ impl GitCli {
         }
         if confine {
             // A root without a parent (`/`) has nothing above it to discover.
-            if let Some(parent) = cwd.parent() {
+            if let Some(parent) = cwd.and_then(Path::parent) {
                 cmd.env("GIT_CEILING_DIRECTORIES", parent);
             }
         }
@@ -311,7 +305,7 @@ impl GitCli {
         confine: bool,
     ) -> Result<Output, RunFailure> {
         let mut child = self
-            .command(cwd, inv, confine)
+            .command(Some(cwd), inv, confine)
             .spawn()
             .map_err(RunFailure::Io)?;
         let pid = child.id();
@@ -348,10 +342,7 @@ impl GitCli {
             Err(_) => {
                 #[cfg(unix)]
                 if let Some(pid) = pid {
-                    // SAFETY: killpg only signals the process group we created above.
-                    unsafe {
-                        libc::killpg(pid as libc::pid_t, libc::SIGKILL);
-                    }
+                    signal_group(pid, libc::SIGKILL);
                 }
                 let _ = pid;
                 let _ = child.kill().await;
@@ -372,6 +363,46 @@ impl GitCli {
             })
         }
     }
+}
+
+/// Milliseconds since the Unix epoch (0 if the clock is before it).
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// A Command Log entry for `inv` with no exit code and no output yet.
+fn log_entry(
+    cwd: &Path,
+    inv: &GitInvocation,
+    repo_id: Option<&str>,
+    started_at_ms: u64,
+    duration_ms: u64,
+) -> CommandLogEntry {
+    CommandLogEntry {
+        id: log::next_id(),
+        cwd: cwd.to_string_lossy().into_owned(),
+        args: inv.args.clone(),
+        started_at_ms,
+        duration_ms,
+        exit_code: None,
+        stdout: String::new(),
+        stderr: String::new(),
+        repo_id: repo_id.map(str::to_string),
+        stdout_truncated: false,
+        stderr_truncated: false,
+    }
+}
+
+/// Sends `signal` to the process group git leads (see [`GitCli::command`]); `pid` is
+/// git's pid, which is also the group id. `0` only checks that the group exists.
+/// Returns whether the call succeeded.
+#[cfg(unix)]
+fn signal_group(pid: u32, signal: libc::c_int) -> bool {
+    // SAFETY: killpg only signals the process group our child was spawned into.
+    unsafe { libc::killpg(pid as libc::pid_t, signal) == 0 }
 }
 
 /// Exit code (`None` when killed by a signal), stdout and stderr bytes.
@@ -418,7 +449,7 @@ mod tests {
     fn env_of(confine: bool) -> std::collections::HashMap<String, Option<String>> {
         let cli = GitCli::with_path(PathBuf::from("git"), Arc::new(NullSink));
         let root = std::env::temp_dir().join("repo");
-        let cmd = cli.command(&root, &GitInvocation::default(), confine);
+        let cmd = cli.command(Some(&root), &GitInvocation::default(), confine);
         cmd.as_std()
             .get_envs()
             .map(|(k, v)| {

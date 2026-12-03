@@ -305,6 +305,17 @@
       "stashBlocked": "The stash wasn't applied: local changes to these files would be overwritten. The stash is still in the list.",
       "operationInProgress": "Another operation is still in progress. Finish or abort it first.",
       "notMerging": "No merge is in progress.",
+      "cancelled": "The operation was cancelled.",
+      "authFailed": "Authentication failed. Check your credentials and try again.",
+      "hostUnreachable": "The remote host couldn't be reached. Check your network connection and the remote URL.",
+      "repoNotFound": "The remote repository wasn't found, or you don't have access to it.",
+      "pushRejected": "The push was rejected because the remote has commits you don't have. Pull first, then push again.",
+      "pullDiverged": "Your branch and its upstream have diverged. Choose whether to merge or rebase.",
+      "staleLease": "The remote branch changed since the preview, so the force push was refused. Fetch and review it first.",
+      "destinationNotEmpty": "The destination folder isn't empty. Choose an empty or new folder.",
+      "invalidUrl": "This URL can't be used for a remote.",
+      "noRemote": "This repository has no remote.",
+      "noUpstream": "This branch has no upstream branch.",
       "unknown": "Something went wrong."
     }
   },

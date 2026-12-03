@@ -46,6 +46,17 @@ const ERROR_KINDS: Record<ErrorKind, true> = {
   stashBlocked: true,
   operationInProgress: true,
   notMerging: true,
+  cancelled: true,
+  authFailed: true,
+  hostUnreachable: true,
+  repoNotFound: true,
+  pushRejected: true,
+  pullDiverged: true,
+  staleLease: true,
+  destinationNotEmpty: true,
+  invalidUrl: true,
+  noRemote: true,
+  noUpstream: true,
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {

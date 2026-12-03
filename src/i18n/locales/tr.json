@@ -305,6 +305,17 @@
       "stashBlocked": "Stash uygulanmadı: bu dosyalardaki yerel değişiklikler üzerine yazılacaktı. Stash listede duruyor.",
       "operationInProgress": "Başka bir işlem hâlâ sürüyor. Önce onu bitirin ya da iptal edin.",
       "notMerging": "Devam eden bir merge yok.",
+      "cancelled": "İşlem iptal edildi.",
+      "authFailed": "Kimlik doğrulama başarısız oldu. Bilgilerinizi kontrol edip tekrar deneyin.",
+      "hostUnreachable": "Uzak sunucuya ulaşılamadı. Ağ bağlantınızı ve remote URL'sini kontrol edin.",
+      "repoNotFound": "Uzak repo bulunamadı ya da bu repoya erişiminiz yok.",
+      "pushRejected": "Remote'ta sizde olmayan commit'ler olduğu için push reddedildi. Önce pull yapın, sonra tekrar push edin.",
+      "pullDiverged": "Branch'iniz ile upstream'i birbirinden ayrıldı. Merge mi rebase mi yapılacağını seçin.",
+      "staleLease": "Remote branch önizlemeden beri değişti, bu yüzden force push reddedildi. Önce fetch yapıp değişiklikleri inceleyin.",
+      "destinationNotEmpty": "Hedef klasör boş değil. Boş ya da yeni bir klasör seçin.",
+      "invalidUrl": "Bu URL bir remote için kullanılamaz.",
+      "noRemote": "Bu reponun remote'u yok.",
+      "noUpstream": "Bu branch'in upstream'i yok.",
       "unknown": "Bir şeyler ters gitti."
     }
   },

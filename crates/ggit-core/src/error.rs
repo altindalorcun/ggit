@@ -58,6 +58,29 @@ pub enum ErrorKind {
     OperationInProgress,
     /// A merge abort or continue was requested but no merge is in progress.
     NotMerging,
+    // Remotes (Phase 4); classified from git's output by the network builders
+    /// The user cancelled a running operation (`GitError::Cancelled`).
+    Cancelled,
+    /// The remote rejected the credentials, or the credential prompt was dismissed.
+    AuthFailed,
+    /// The remote host could not be resolved or reached.
+    HostUnreachable,
+    /// The remote repository does not exist, or the user may not see it.
+    RepoNotFound,
+    /// A push was rejected as non-fast-forward; pull first.
+    PushRejected,
+    /// A pull found diverged history and no `pull.rebase`/`pull.ff` choice.
+    PullDiverged,
+    /// A force-with-lease push found the remote-tracking ref moved since the preview.
+    StaleLease,
+    /// A clone destination exists and is not an empty directory.
+    DestinationNotEmpty,
+    /// A remote URL was rejected before git ran (leading `-`, `ext::`, ...).
+    InvalidUrl,
+    /// The repository has no remote to fetch from or push to.
+    NoRemote,
+    /// The branch has no upstream to pull from or push to.
+    NoUpstream,
     // GitError
     /// The git executable is missing (not on PATH).
     GitNotFound,
@@ -102,6 +125,9 @@ pub enum GitError {
     Io(String),
     #[error("git timed out after {after_ms} ms")]
     Timeout { after_ms: u64 },
+    /// The caller cancelled a streaming invocation; its process group was killed.
+    #[error("cancelled")]
+    Cancelled,
 }
 
 impl GitError {
@@ -112,6 +138,7 @@ impl GitError {
             GitError::Failed { .. } => ErrorKind::Failed,
             GitError::Io(_) => ErrorKind::Io,
             GitError::Timeout { .. } => ErrorKind::Timeout,
+            GitError::Cancelled => ErrorKind::Cancelled,
         }
     }
 }
@@ -157,6 +184,7 @@ mod tests {
                 ErrorKind::Timeout,
                 "timeout",
             ),
+            (GitError::Cancelled, ErrorKind::Cancelled, "cancelled"),
         ];
         for (err, kind, wire) in cases {
             assert_eq!(err.kind(), kind);
