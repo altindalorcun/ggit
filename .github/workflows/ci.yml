@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Same toolchain as local development and scripts/linux/Dockerfile.
+  RUST_VERSION: 1.100.1
+
+jobs:
+  frontend:
+    name: Frontend (lint, typecheck, test, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    steps:
+      # Keep LF endings on Windows: tests compare bytes and the bindings check diffs files.
+      - name: Disable CRLF conversion
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev pkg-config
+
+      - name: Install Rust ${{ env.RUST_VERSION }}
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy,rustfmt
+          rustup default "$RUST_VERSION"
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Tests create commits; give git an identity.
+      - name: Configure git identity
+        shell: bash
+        run: |
+          git config --global user.name "ggit CI"
+          git config --global user.email "ci@ggit.invalid"
+          git --version
+
+      # The Tauri shell embeds the built UI at compile time; an empty one is enough for tests.
+      - name: Placeholder frontend bundle
+        shell: bash
+        run: mkdir -p dist && echo '<!doctype html><title>ggit</title>' > dist/index.html
+
+      - name: rustfmt
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+
+      - name: Tests
+        run: cargo test --workspace --no-fail-fast
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      # cargo test regenerated src/ipc/bindings (ts-rs); they must match the committed ones.
+      - name: Bindings are up to date
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          git diff --exit-code src/ipc/bindings
+          test -z "$(git status --porcelain src/ipc/bindings)"
+          ! grep -rnF '../' src/ipc/bindings
