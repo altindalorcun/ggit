@@ -631,12 +631,14 @@ exec sleep 30"#;
     #[test]
     fn the_detached_registry_is_single_use_and_expires() {
         let reg: PlanRegistry<Detached> = PlanRegistry::default();
-        let plan = ggit_core::ops::plan_init(Path::new("/tmp/x")).unwrap();
+        // Absolute on every platform ("/tmp/x" is not absolute on Windows).
+        let dir = std::env::temp_dir().join("x");
+        let plan = ggit_core::ops::plan_init(&dir).unwrap();
         let now = Instant::now();
-        let a = reg.insert(plan.clone(), Detached::Init("/tmp/x".into()), now);
+        let a = reg.insert(plan.clone(), Detached::Init(dir.clone()), now);
         assert!(reg.take(&a, now).is_some());
         assert!(reg.take(&a, now).is_none(), "single use");
-        let b = reg.insert(plan, Detached::Init("/tmp/x".into()), now);
+        let b = reg.insert(plan, Detached::Init(dir), now);
         assert!(reg.take(&b, now + PLAN_TTL).is_none(), "expired");
     }
 

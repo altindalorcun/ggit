@@ -1857,14 +1857,19 @@ mod tests {
             f
         }
 
-        /// Active watches as root-relative strings ("" is the root) with their modes.
+        /// Active watches as root-relative strings ("" is the root) with their modes,
+        /// `/`-separated on every platform so expectations read the same on Windows.
         fn watches(&self, root: &Path) -> Vec<(String, RecursiveMode)> {
             let s = self.0.lock().unwrap();
             s.active
                 .iter()
                 .map(|(p, m)| {
                     let rel = p.strip_prefix(root).expect("a watch under the root");
-                    (rel.to_string_lossy().into_owned(), *m)
+                    let parts: Vec<_> = rel
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                        .collect();
+                    (parts.join("/"), *m)
                 })
                 .collect()
         }
