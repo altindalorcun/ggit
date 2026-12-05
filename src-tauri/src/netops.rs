@@ -403,8 +403,10 @@ impl Sessions {
 mod tests {
     use super::*;
     use crate::events::testing::{eventually, Recorder};
+    #[cfg(unix)]
+    use crate::ops::PathOp;
     use crate::ops::PlanRegistry;
-    use crate::ops::{ExecResult, PathOp, PLAN_TTL};
+    use crate::ops::{ExecResult, PLAN_TTL};
     use ggit_core::cli::{CommandLogEntry, CommandSink};
     use ggit_core::error::ErrorKind as K;
     use ggit_core::ops::{PullMode, RiskyConsequence};

@@ -331,8 +331,9 @@ impl AskpassServer {
         }
     }
 
-    /// Op `op_id` is registered (between a run's start and its end).
-    #[cfg(test)]
+    /// Op `op_id` is registered (between a run's start and its end). Only the Unix tests,
+    /// whose fake `git` is a shell script, use it.
+    #[cfg(all(test, unix))]
     pub(crate) fn has_op(&self, op_id: &str) -> bool {
         self.inner.registry().ops.contains_key(op_id)
     }
