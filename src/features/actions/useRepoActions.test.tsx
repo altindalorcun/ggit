@@ -11,6 +11,7 @@ import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { appInfo } from "../../ipc/commands";
 import {
   getRefs,
+  getConflict,
   getMergetoolConfig,
   getStatus,
   planCheckout,
@@ -47,6 +48,7 @@ vi.mock("../../ipc/repo", () => ({
   planRebaseContinue: vi.fn(),
   planTakeSide: vi.fn(),
   planMarkResolved: vi.fn(),
+  getConflict: vi.fn(),
   getMergetoolConfig: vi.fn(),
   refreshRepository: vi.fn(),
   runPlan: vi.fn(),
@@ -491,6 +493,17 @@ describe("useConflictActions", () => {
     vi.mocked(runPlan).mockResolvedValue({ generation: 2 });
     vi.mocked(getMergetoolConfig).mockReset();
     vi.mocked(getMergetoolConfig).mockResolvedValue({ tool: "meld", gui: false });
+    // No markers left: Mark Resolved runs without asking.
+    vi.mocked(getConflict).mockImplementation(async (_repo, path) => ({
+      path,
+      kind: "bothModified",
+      base: null,
+      ours: null,
+      theirs: null,
+      worktreeOid: null,
+      text: { kind: "unavailable", reason: "noMarkers" },
+      markerCount: 0,
+    }));
   });
 
   async function conflictActions() {

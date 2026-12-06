@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { SHORTCUTS } from "../../app/shortcuts";
 import { useTabs } from "../../app/store/tabs";
@@ -23,6 +24,7 @@ import {
 } from "../../ipc/repo";
 import { useComposerFocus } from "../changes/composerFocus";
 import { useStatus } from "../changes/useStatus";
+import { markersLeftIn, shouldAsk } from "../conflicts/markersLeft";
 import { openInMergetool } from "../conflicts/mergetool";
 import { useMergetoolConfig } from "../conflicts/useMergetoolConfig";
 import { useCommandLog } from "../command-log/store";
@@ -346,7 +348,9 @@ export function useConflictActions(tab: RepoTab): {
   mergetool(path: string): RepoAction;
 } {
   const { t } = useTranslation();
-  const { build, write } = useActionContext(tab);
+  const { build, write, toastError } = useActionContext(tab);
+  const client = useQueryClient();
+  const openDialog = useActionDialogs((s) => s.open);
   const config = useMergetoolConfig(tab.repoId);
   let noTool: Reason | undefined;
   if (config.data === undefined) noTool = config.error ? undefined : reason("loading");
@@ -362,7 +366,19 @@ export function useConflictActions(tab: RepoTab): {
         duringOperation: true,
       }),
       build("markResolved", {
-        perform: write((id) => planMarkResolved(id, [...paths])),
+        // Files are staged as they are on disk: any still holding conflict markers (or,
+        // past the check's bound, not read) are named first, and staged once agreed.
+        perform: (options) => {
+          const repoId = tab.repoId;
+          if (repoId === null) return;
+          const list = [...paths];
+          const stage = write((id) => planMarkResolved(id, list));
+          markersLeftIn(client, repoId, list).then((left) => {
+            if (!shouldAsk(left)) return stage(options);
+            const returnFocus = options?.returnFocus;
+            openDialog({ kind: "markResolved", paths: list, left, returnFocus }, tab.id);
+          }, toastError);
+        },
         duringOperation: true,
       }),
     ],

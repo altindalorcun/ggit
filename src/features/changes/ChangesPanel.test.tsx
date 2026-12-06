@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../app/queryClient";
+import { useTabs } from "../../app/store/tabs";
 import type { RepoTab } from "../../app/store/tabs";
 import { Toaster, toast } from "../../design/primitives";
 import { initI18n } from "../../i18n";
@@ -19,6 +20,7 @@ import {
   getOperationState,
   getStatus,
   planTakeSide,
+  planMarkResolved,
   planDiscard,
   planStage,
   planCommit,
@@ -26,6 +28,7 @@ import {
   refreshRepository,
   runPlan,
 } from "../../ipc/repo";
+import { ActionDialogHost } from "../actions/ActionDialogHost";
 import { GitActionHost } from "../actions/GitActionHost";
 import { useGitActionStore } from "../actions/useGitAction";
 import { useDiffView } from "../commit-detail/diffStore";
@@ -118,6 +121,7 @@ function renderPanel(client = createQueryClient()) {
     <QueryClientProvider client={client}>
       <ChangesPanel tab={TAB} />
       <GitActionHost />
+      <ActionDialogHost />
       <Toaster dismissLabel="Dismiss" />
     </QueryClientProvider>,
   );
@@ -170,6 +174,8 @@ describe("ChangesPanel", () => {
     vi.mocked(refreshRepository).mockReset();
     vi.mocked(planTakeSide).mockReset();
     vi.mocked(planTakeSide).mockResolvedValue(plan("take"));
+    vi.mocked(planMarkResolved).mockReset();
+    vi.mocked(planMarkResolved).mockResolvedValue(plan("mark"));
     vi.mocked(getOperationState).mockResolvedValue({
       operation: "merging",
       ours: { name: "main", summary: null },
@@ -397,6 +403,93 @@ describe("ChangesPanel", () => {
     );
     expect(planTakeSide).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "take"));
+  });
+
+  describe("Mark Resolved from the row menu", () => {
+    // The Action dialog host shows dialogs for open tabs only.
+    beforeEach(() => {
+      useTabs.setState({ tabs: [TAB], activeId: TAB.id, newTab: null, restoring: false });
+    });
+    afterEach(() => {
+      useTabs.setState({ tabs: [], activeId: null });
+      localStorage.clear();
+    });
+    async function markResolvedFromMenu(user: ReturnType<typeof userEvent.setup>, path: string) {
+      await user.pointer({ keys: "[MouseRight]", target: row(path) });
+      const menu = await screen.findByRole("menu");
+      const item = within(menu).getByRole("menuitem", { name: "Mark Resolved" });
+      await waitFor(() => expect(item).not.toHaveAttribute("data-disabled"));
+      await user.click(item);
+    }
+
+    it("runs straight away when the file has no markers left", async () => {
+      const user = userEvent.setup();
+      renderPanel();
+      await ready();
+      await markResolvedFromMenu(user, "src/merge.ts");
+      await waitFor(() => expect(planMarkResolved).toHaveBeenCalledWith("/r/a", ["src/merge.ts"]));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+
+    it("asks first while the file still has markers, counting them", async () => {
+      vi.mocked(getConflict).mockImplementation(async (_id, path) => conflictFile(path, 3));
+      const user = userEvent.setup();
+      renderPanel();
+      await ready();
+      await markResolvedFromMenu(user, "src/merge.ts");
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveTextContent(
+        "src/merge.ts still has 3 conflict markers. Mark it resolved anyway?",
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      expect(planMarkResolved).not.toHaveBeenCalled();
+
+      await markResolvedFromMenu(user, "src/merge.ts");
+      await user.click(
+        within(await screen.findByRole("alertdialog")).getByRole("button", {
+          name: "Mark Resolved",
+        }),
+      );
+      await waitFor(() => expect(planMarkResolved).toHaveBeenCalledWith("/r/a", ["src/merge.ts"]));
+      await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "mark"));
+    });
+
+    it("says how many of a selection still have markers, then marks them all", async () => {
+      vi.mocked(getStatus).mockResolvedValue(TWO_CONFLICTS);
+      vi.mocked(getConflict).mockImplementation(async (_id, path) =>
+        conflictFile(path, path === "src/other.ts" ? 2 : 0),
+      );
+      const user = userEvent.setup();
+      renderPanel();
+      await ready();
+      await user.click(row("src/merge.ts"));
+      await user.keyboard("{Shift>}");
+      await user.click(row("src/other.ts"));
+      await user.keyboard("{/Shift}");
+      await markResolvedFromMenu(user, "src/other.ts");
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveTextContent(
+        "1 of the 2 selected files still has conflict markers. Mark them all resolved anyway?",
+      );
+      expect(planMarkResolved).not.toHaveBeenCalled();
+      await user.click(within(dialog).getByRole("button", { name: "Mark Resolved" }));
+      await waitFor(() =>
+        expect(planMarkResolved).toHaveBeenCalledWith("/r/a", ["src/merge.ts", "src/other.ts"]),
+      );
+    });
+
+    it("asks when a file could not be read for markers", async () => {
+      vi.mocked(getConflict).mockRejectedValue({ kind: "io", message: "unreadable" });
+      const user = userEvent.setup();
+      renderPanel();
+      await ready();
+      await markResolvedFromMenu(user, "src/merge.ts");
+      expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+        "1 file couldn't be checked for conflict markers. Mark it resolved anyway?",
+      );
+      expect(planMarkResolved).not.toHaveBeenCalled();
+    });
   });
 
   it("the Menu key opens a conflicted row's menu for that row alone", async () => {

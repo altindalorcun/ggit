@@ -5,6 +5,7 @@ import type { RepoTab } from "../../app/store/tabs";
 import { CreateBranchDialog } from "../branches/CreateBranchDialog";
 import { CreateTagDialog } from "../branches/CreateTagDialog";
 import { RenameBranchDialog } from "../branches/RenameBranchDialog";
+import { MarkResolvedDialog } from "../conflicts/MarkResolvedDialog";
 import { AddRemoteDialog } from "../remotes/AddRemoteDialog";
 import { PullDivergedDialog } from "../remotes/PullDivergedDialog";
 import { PushDialog } from "../remotes/PushDialog";
@@ -34,6 +35,7 @@ const DIALOGS: ActionDialogComponents = {
   pullDiverged: PullDivergedDialog,
   push: PushDialog,
   addRemote: AddRemoteDialog,
+  markResolved: MarkResolvedDialog,
 };
 
 function Shown({
@@ -78,6 +80,10 @@ function Shown({
     }
     case "addRemote": {
       const C = components.addRemote;
+      return C ? <C dialog={dialog} tab={tab} open={open} onClose={onClose} /> : null;
+    }
+    case "markResolved": {
+      const C = components.markResolved;
       return C ? <C dialog={dialog} tab={tab} open={open} onClose={onClose} /> : null;
     }
   }

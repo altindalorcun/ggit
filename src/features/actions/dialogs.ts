@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import type { ReturnFocus } from "../../design/primitives";
+import type { MarkersLeft } from "../conflicts/markersLeft";
 import type { RefTarget } from "./registry";
 
 /** A dialog an Action opens to ask for input before it plans a write. */
@@ -11,7 +13,9 @@ export type ActionDialog =
   | { kind: "pullDiverged"; upstream: string }
   /** Push (or force push) of a branch without an upstream: pick the remote. */
   | { kind: "push"; force: boolean }
-  | { kind: "addRemote" };
+  | { kind: "addRemote" }
+  /** Mark Resolved of conflicted files that still have markers (or weren't all checked). */
+  | { kind: "markResolved"; paths: string[]; left: MarkersLeft; returnFocus?: ReturnFocus };
 
 export type ActionDialogKind = ActionDialog["kind"];
 
