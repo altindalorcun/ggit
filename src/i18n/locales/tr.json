@@ -292,6 +292,7 @@
     "saveHint": "Sonucu dosyaya yazın ve stage edin.",
     "editResult": "Sonucu düzenle",
     "backToChoices": "Seçimlere dön",
+    "mixedEolHint": "Bu dosyada satır sonları karışık olduğu için burada elle düzenlenemez. Bunun yerine her çakışma ya da dosyanın tamamı için bir taraf seçin.",
     "result": "{{path}} için sonuç",
     "discardEdits": {
       "title": "Düzenlemeleriniz atılsın mı?",

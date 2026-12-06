@@ -266,6 +266,52 @@ describe("ConflictView", () => {
     );
   });
 
+  it("offers no result editor for a file that mixes line endings, and says why", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getConflict).mockResolvedValue(
+      fileOf({ kind: "regions", eol: "mixed", regions: REGIONS }),
+    );
+    renderView();
+    await loaded();
+    const edit = screen.getByRole("button", { name: "Edit Result" });
+    expect(edit).toBeDisabled();
+    expect(edit).toHaveAccessibleDescription(
+      "This file mixes line endings, so it can't be edited by hand here. Choose a side for each conflict or for the whole file instead.",
+    );
+    await user.click(edit);
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    // Choosing per conflict still works.
+    await user.click(within(group("Conflict 1 of 2")).getByRole("button", { name: "Use Ours" }));
+    await user.click(within(group("Conflict 2 of 2")).getByRole("button", { name: "Use Ours" }));
+    await user.click(screen.getByRole("button", { name: "Save and Mark Resolved" }));
+    await waitFor(() =>
+      expect(planResolveHunks).toHaveBeenCalledWith(REPO, PATH, ["ours", "ours"], OID),
+    );
+  });
+
+  it("other files keep the result editor, without the mixed-endings hint", async () => {
+    renderView();
+    await loaded();
+    expect(screen.getByRole("button", { name: "Edit Result" })).toBeEnabled();
+    expect(screen.queryByText(/mixes line endings/)).not.toBeInTheDocument();
+  });
+
+  it("steps the side passed over back by colour, not opacity", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await loaded();
+    const card = group("Conflict 1 of 2");
+    await user.click(within(card).getByRole("button", { name: "Use Ours" }));
+    const theirs = card.querySelector<HTMLElement>('[data-side="theirs"]');
+    const ours = card.querySelector<HTMLElement>('[data-side="ours"]');
+    expect(theirs).toHaveAttribute("data-state", "passed");
+    expect(ours).toHaveAttribute("data-state", "chosen");
+    // No opacity on the column or anything holding text in it (AA for its secondary text).
+    for (const el of [theirs, ...(theirs?.querySelectorAll<HTMLElement>("*") ?? [])]) {
+      if (el && el.getAttribute("aria-hidden") !== "true") expect(el.style.opacity).toBe("");
+    }
+  });
+
   it("asks before leaving the editor with unsaved text", async () => {
     const user = userEvent.setup();
     renderView();

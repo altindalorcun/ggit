@@ -22,15 +22,10 @@ export function linesOf(text: string): string[] {
 type SideState = "idle" | "chosen" | "passed";
 
 /**
- * A chosen side lights up quickly, critically damped; the side passed over steps back
- * (still readable). Reduced motion: the same, as a cross-fade.
+ * A chosen side lights up quickly, critically damped. The side passed over steps back
+ * by colour, not opacity (its code takes `--text-secondary`, see the CSS), so all of its
+ * text keeps AA contrast. Reduced motion: the highlight cross-fades.
  */
-const sideVariants: Variants = {
-  idle: { opacity: 1, transition: spring.snappy },
-  chosen: { opacity: 1, transition: spring.snappy },
-  passed: { opacity: 0.64, transition: spring.snappy },
-};
-
 const highlightVariants: Variants = {
   idle: { opacity: 0, transition: spring.snappy },
   chosen: { opacity: 1, transition: spring.snappy },
@@ -69,17 +64,9 @@ function SideColumn({
   state: SideState;
 }) {
   const { t } = useTranslation();
-  const variants = useReducedMotionSafe(sideVariants);
   const highlight = useReducedMotionSafe(highlightVariants);
   return (
-    <motion.div
-      className={styles.side}
-      data-side={side}
-      data-state={state}
-      variants={variants}
-      initial={false}
-      animate={state}
-    >
+    <div className={styles.side} data-side={side} data-state={state}>
       <motion.span
         className={styles.highlight}
         aria-hidden="true"
@@ -95,7 +82,7 @@ function SideColumn({
         )}
       </div>
       <Code text={text} />
-    </motion.div>
+    </div>
   );
 }
 

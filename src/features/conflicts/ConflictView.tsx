@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronsUpDown, FileWarning, RotateCw } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { DETAIL_REGION_ID } from "../../app/regions";
@@ -237,6 +237,10 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
   const theirs = sideLabel(operation?.theirs, firstConflict?.theirsLabel);
   const chosen = conflicts.filter((_, i) => (choices[i] ?? null) !== null).length;
   const allChosen = conflicts.length > 0 && chosen === conflicts.length;
+  // A textarea only gives back LF; the backend restores CRLF only for an all-CRLF file, so
+  // editing a file that mixes endings would rewrite lines nobody touched. Choices only.
+  const mixedEol = file?.text.kind === "regions" && file.text.eol === "mixed";
+  const mixedHintId = useId();
 
   function onError(error: IpcError): boolean {
     if (error.kind !== "conflictChanged") return false;
@@ -284,7 +288,7 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
   }
 
   function openEditor() {
-    if (file?.text.kind !== "regions") return;
+    if (file?.text.kind !== "regions" || mixedEol) return;
     // A textarea's value has LF line breaks; a CRLF file gets them back from the backend.
     const prefill = composeResult(file.text.regions, choices, file.text.eol).replace(/\r\n/g, "\n");
     setEditor({ text: prefill, prefill });
@@ -460,6 +464,11 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
         )}
       </div>
       {body}
+      {textView && mixedEol && (
+        <p id={mixedHintId} className={styles.mixedHint}>
+          {t("conflicts.mixedEolHint")}
+        </p>
+      )}
       {textView && (
         <footer className={styles.footer}>
           {editor === null ? (
@@ -472,6 +481,8 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
           <Button
             size="sm"
             variant="ghost"
+            disabled={editor === null && mixedEol}
+            aria-describedby={mixedEol ? mixedHintId : undefined}
             onClick={() => {
               if (editor === null) openEditor();
               else if (dirty) setConfirm("leaveEditor");

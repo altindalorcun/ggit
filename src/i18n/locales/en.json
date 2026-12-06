@@ -292,6 +292,7 @@
     "saveHint": "Write the result to the file and stage it.",
     "editResult": "Edit Result",
     "backToChoices": "Back to Choices",
+    "mixedEolHint": "This file mixes line endings, so it can't be edited by hand here. Choose a side for each conflict or for the whole file instead.",
     "result": "Result for {{path}}",
     "discardEdits": {
       "title": "Discard your edits?",

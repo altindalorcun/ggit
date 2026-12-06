@@ -313,6 +313,15 @@
   position: relative;
   padding: var(--space-1) var(--space-3) var(--space-2);
   color: var(--text-primary);
+  transition: color var(--duration-fade) var(--ease-out);
+}
+
+/*
+ * The side passed over steps back by colour, never opacity: every text in it stays at
+ * AA (--text-secondary is 5.07:1 light, 7.69:1 dark on the window surface).
+ */
+.side[data-state="passed"] .code {
+  color: var(--text-secondary);
 }
 
 .emptySide {
@@ -404,6 +413,22 @@
 
 /* Counter and save */
 
+/* Why Edit Result is off: just above the footer it explains */
+.mixedHint {
+  flex: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-3) 0;
+  border-top: 1px solid var(--separator);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+}
+
+.mixedHint + .footer {
+  border-top: 0;
+}
+
 .footer {
   display: flex;
   flex: none;
@@ -490,6 +515,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .baseChevron {
+    transition: none;
+  }
+
+  .code {
     transition: none;
   }
 }
