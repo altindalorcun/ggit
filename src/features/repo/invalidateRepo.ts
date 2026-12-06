@@ -21,10 +21,11 @@ export interface RepoChangeScope {
 /**
  * The one entry point for refreshing a repository's cached data after it changed
  * (closing a tab uses `forgetRepo`, which drops everything instead):
- * - every change: working-copy status and diffs (`['status', repoId]`,
- *   `['worktreeDiff', repoId, …]`);
- * - refs or config: also the refs (`['refs', repoId]`) and the branch divergence
- *   (`['divergence', repoId]`), and graph pages of a generation
+ * - every change: working-copy status, diffs and open conflicts (`['status', repoId]`,
+ *   `['worktreeDiff', repoId, …]`, `['conflict', repoId, …]`);
+ * - refs or config: also the refs (`['refs', repoId]`), the branch divergence
+ *   (`['divergence', repoId]`) and the operation state (`['operationState', repoId]`,
+ *   even when the refs themselves are skipped), and graph pages of a generation
  *   older than the newest seen are removed. Pages are keyed
  *   `['graph', repoId, graphGeneration, page]`, so the graph refetches under the new key.
  *
@@ -57,10 +58,12 @@ export function invalidateRepo(
     if (scope.generation !== undefined) noteRefsChanged(repoId, scope.generation);
     if (!covered) refetches.push(client.invalidateQueries({ queryKey: ["refs", repoId] }));
     refetches.push(client.invalidateQueries({ queryKey: ["divergence", repoId] }));
+    refetches.push(client.invalidateQueries({ queryKey: ["operationState", repoId] }));
   }
   if (graphChanged || scope.worktree === true) {
     refetches.push(client.invalidateQueries({ queryKey: ["status", repoId] }));
     refetches.push(client.invalidateQueries({ queryKey: ["worktreeDiff", repoId] }));
+    refetches.push(client.invalidateQueries({ queryKey: ["conflict", repoId] }));
   }
   if (scope.generation !== undefined) {
     noteRepoRefresh(repoId, scope.generation, Promise.allSettled(refetches));

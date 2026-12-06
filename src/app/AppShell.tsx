@@ -12,6 +12,7 @@ import { CommitDetailPanel } from "../features/commit-detail/CommitDetailPanel";
 import { GitStatusBanner } from "../features/git/GitStatusBanner";
 import { useDiffView } from "../features/commit-detail/diffStore";
 import { DiffView } from "../features/commit-detail/DiffView";
+import { ConflictView } from "../features/conflicts/ConflictView";
 import { GraphView } from "../features/graph/GraphView";
 import { useSelectedCommit, WIP } from "../features/graph/selection";
 import { MergeBanner } from "../features/merge/MergeBanner";
@@ -88,7 +89,8 @@ interface RepoMainProps {
 }
 
 /**
- * The main region of a Repository Tab: the commit graph, with a file diff laid over it.
+ * The main region of a Repository Tab: the commit graph, with a file diff (or, for a
+ * conflicted file, the Conflict View) laid over it.
  * The graph stays mounted (hidden and inert) under the diff, so returning to it keeps
  * its scroll position and selection. A diff belongs to one tab and commit: switching
  * tabs or selecting another commit closes it. While a merge (or another operation) is in
@@ -112,15 +114,19 @@ function RepoMain({ tab, onScrolledChange }: RepoMainProps) {
         <GraphView tab={tab} topInset={bannerHeight} onScrolledChange={onScrolledChange} />
       </div>
       <GitStatusBanner />
-      {diff && (
-        <DiffView
-          key={`${diff.commitId}:${diff.side ?? ""}:${diff.path}`}
-          tab={tab}
-          commitId={diff.commitId}
-          path={diff.path}
-          side={diff.side}
-          onClose={close}
-        />
+      {diff?.conflict ? (
+        <ConflictView key={`conflict:${diff.path}`} tab={tab} path={diff.path} onClose={close} />
+      ) : (
+        diff && (
+          <DiffView
+            key={`${diff.commitId}:${diff.side ?? ""}:${diff.path}`}
+            tab={tab}
+            commitId={diff.commitId}
+            path={diff.path}
+            side={diff.side}
+            onClose={close}
+          />
+        )
       )}
     </>
   );

@@ -8,6 +8,8 @@ export interface OpenDiff {
   path: string;
   /** Set for working-copy diffs only. */
   side?: DiffSide;
+  /** A conflicted working-copy file (`commitId` is `WIP`): the Conflict View opens instead. */
+  conflict?: true;
 }
 
 interface DiffViewState {

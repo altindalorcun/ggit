@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowLeft, FileWarning } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { RepoTab } from "../../app/store/tabs";
@@ -23,19 +23,8 @@ import { unstagePaths, useStatus } from "../changes/useStatus";
 import { ChangeCounts, StatusIcon } from "./FileList";
 import { splitHighlights, splitPath } from "./format";
 import { useCommitDetail, useFileDiff, useWorktreeDiff } from "./queries";
+import { useDiffFocus } from "./useDiffFocus";
 import styles from "./DiffView.module.css";
-
-function isEditable(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement ||
-    target.isContentEditable ||
-    // jsdom and older engines lack isContentEditable: read the attribute as well.
-    (target.closest("[contenteditable]")?.getAttribute("contenteditable") ?? "false") !== "false"
-  );
-}
 
 /** Above this many lines the diff renders only the rows in view. */
 export const VIRTUALIZE_ABOVE = 1000;
@@ -313,39 +302,6 @@ function QueryBody({
   }
   if (!query.data) return <DiffSkeleton />;
   return render(query.data);
-}
-
-/** Esc closes (unless a dialog, a text field or an IME owns it); focus in, then back out. */
-function useDiffFocus(onClose: () => void) {
-  const viewRef = useRef<HTMLElement | null>(null);
-  const latestClose = useRef(onClose);
-  useLayoutEffect(() => {
-    latestClose.current = onClose;
-  });
-
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      // Dialogs and tooltips (Radix) prevent the Esc they consume; IME composition and
-      // text fields own their Esc too.
-      if (e.key !== "Escape" || e.defaultPrevented || e.repeat || e.isComposing) return;
-      if (isEditable(e.target)) return;
-      e.preventDefault();
-      latestClose.current();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  // Take focus on open; hand it back to whatever opened the diff when it closes.
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    viewRef.current?.focus({ preventScroll: true });
-    return () => {
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, []);
-
-  return viewRef;
 }
 
 interface FrameProps {

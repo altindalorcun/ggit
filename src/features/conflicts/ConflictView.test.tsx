@@ -1,0 +1,470 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createQueryClient } from "../../app/queryClient";
+import { DETAIL_REGION_ID } from "../../app/regions";
+import type { RepoTab } from "../../app/store/tabs";
+import { Toaster, toast } from "../../design/primitives";
+import { initI18n } from "../../i18n";
+import type { ConflictFile } from "../../ipc/bindings/ConflictFile";
+import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
+import type { Region } from "../../ipc/bindings/Region";
+import type { TextUnavailable } from "../../ipc/bindings/TextUnavailable";
+import { appInfo } from "../../ipc/commands";
+import {
+  getConflict,
+  getOperationState,
+  getStatus,
+  planMarkResolved,
+  planResolveHunks,
+  planResolveText,
+  planTakeSide,
+  runPlan,
+} from "../../ipc/repo";
+import { GitActionHost } from "../actions/GitActionHost";
+import { useGitActionStore } from "../actions/useGitAction";
+import { resetGitReadiness } from "../git/useGitReady";
+import { invalidateRepo } from "../repo/invalidateRepo";
+import { resetRepoGenerations } from "../repo/generation";
+import { useSettings } from "../settings/store";
+import { ConflictView } from "./ConflictView";
+
+vi.mock("../../ipc/repo", () => ({
+  getConflict: vi.fn(),
+  getOperationState: vi.fn(),
+  getStatus: vi.fn(),
+  planTakeSide: vi.fn(),
+  planMarkResolved: vi.fn(),
+  planResolveHunks: vi.fn(),
+  planResolveText: vi.fn(),
+  runPlan: vi.fn(),
+}));
+vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
+
+const REPO = "/r/c";
+const TAB: RepoTab = { id: `tab:${REPO}`, repoId: REPO, path: REPO, name: "c" };
+const PATH = "src/greet.ts";
+const OID = "a".repeat(40);
+
+const common = (text: string): Region => ({ kind: "common", text });
+
+const REGIONS: Region[] = [
+  common("l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n"),
+  {
+    kind: "conflict",
+    ours: "o1\n",
+    base: null,
+    theirs: "t1\n",
+    oursLabel: "HEAD",
+    theirsLabel: "feat",
+  },
+  common("m\n"),
+  {
+    kind: "conflict",
+    ours: "o2\n",
+    base: "b2\n",
+    theirs: "t2\n",
+    oursLabel: "HEAD",
+    theirsLabel: "feat",
+  },
+  common("z\n"),
+];
+
+function fileOf(text: ConflictFile["text"], oid: string | null = OID): ConflictFile {
+  const stage = { oid: "b".repeat(40), mode: 0o100644 };
+  return {
+    path: PATH,
+    kind: "bothModified",
+    base: stage,
+    ours: stage,
+    theirs: stage,
+    worktreeOid: oid,
+    text,
+  };
+}
+
+const regionsFile = (oid: string | null = OID) =>
+  fileOf({ kind: "regions", eol: "lf", regions: REGIONS }, oid);
+const unavailableFile = (reason: TextUnavailable) => fileOf({ kind: "unavailable", reason });
+
+const plan = (id: string): OpPlanView => ({
+  planId: id,
+  commands: [{ args: ["add", "-A", "--", PATH], stdinPreview: null }],
+  risky: null,
+});
+
+let client: QueryClient;
+
+function renderView(onClose = vi.fn()) {
+  client = createQueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <ConflictView tab={TAB} path={PATH} onClose={onClose} />
+      <GitActionHost />
+      <Toaster dismissLabel="Dismiss" />
+    </QueryClientProvider>,
+  );
+  return onClose;
+}
+
+const group = (name: string) => screen.getByRole("group", { name });
+
+async function loaded() {
+  await screen.findByRole("group", { name: "Conflict 1 of 2" });
+  await waitFor(() => expect(screen.getByRole("button", { name: /Take Ours/ })).toBeEnabled());
+}
+
+describe("ConflictView", () => {
+  beforeAll(async () => {
+    await initI18n("en-US");
+  });
+
+  beforeEach(() => {
+    resetGitReadiness();
+    resetRepoGenerations();
+    useGitActionStore.setState({ pending: null, busy: false });
+    useSettings.setState({ showCommandPreview: false });
+    vi.mocked(appInfo).mockResolvedValue({
+      appVersion: "0.1.0",
+      gitStatus: "ready",
+      gitVersion: "2.47.0",
+      platform: "macos",
+    });
+    vi.mocked(getStatus).mockResolvedValue({
+      head: { kind: "branch", name: "main", target: null },
+      upstream: null,
+      staged: [],
+      unstaged: [],
+      untracked: [],
+      conflicted: [{ path: PATH, oldPath: null, kind: "modified" }],
+      needsIndexRefresh: false,
+      isClean: false,
+    });
+    vi.mocked(getConflict).mockReset();
+    vi.mocked(getConflict).mockResolvedValue(regionsFile());
+    vi.mocked(getOperationState).mockReset();
+    vi.mocked(getOperationState).mockResolvedValue({
+      operation: "merging",
+      ours: { name: "main", summary: "Ship it" },
+      theirs: { name: "feature", summary: "Add greeting" },
+      mergeMessage: null,
+    });
+    for (const fn of [planTakeSide, planMarkResolved, planResolveHunks, planResolveText]) {
+      vi.mocked(fn).mockReset();
+      vi.mocked(fn).mockResolvedValue(plan("p"));
+    }
+    vi.mocked(runPlan).mockReset();
+    vi.mocked(runPlan).mockResolvedValue({ generation: 2 });
+  });
+
+  afterEach(() => {
+    act(() => toast.dismiss());
+  });
+
+  it("shows the path, the kind and one labelled group per conflict", async () => {
+    renderView();
+    await loaded();
+    expect(screen.getByRole("heading", { name: /greet\.ts/ })).toBeInTheDocument();
+    expect(screen.getByText("Both modified")).toBeInTheDocument();
+    expect(screen.getAllByRole("group", { name: /^Conflict \d of 2$/ })).toHaveLength(2);
+    for (const name of ["Conflict 1 of 2", "Conflict 2 of 2"]) {
+      for (const choice of ["Use Ours", "Use Theirs", "Use Both"]) {
+        expect(within(group(name)).getByRole("button", { name: choice })).toHaveAttribute(
+          "aria-pressed",
+          "false",
+        );
+      }
+    }
+  });
+
+  it("collapses long common runs to three lines around each conflict", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await loaded();
+    // l1..l8 lead the file: only l6..l8 show before conflict 1.
+    expect(screen.queryByText("l5")).not.toBeInTheDocument();
+    expect(screen.getByText("l6")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "5 unchanged lines" }));
+    expect(screen.getByText("l1")).toBeInTheDocument();
+  });
+
+  it("enables Save once every conflict has a choice, then resolves with them and expected", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await loaded();
+    const save = screen.getByRole("button", { name: "Save and Mark Resolved" });
+    expect(save).toBeDisabled();
+    expect(screen.getByText("0 of 2 chosen")).toBeInTheDocument();
+
+    await user.click(within(group("Conflict 1 of 2")).getByRole("button", { name: "Use Ours" }));
+    expect(
+      within(group("Conflict 1 of 2")).getByRole("button", { name: "Use Ours" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("1 of 2 chosen")).toBeInTheDocument();
+    expect(save).toBeDisabled();
+
+    await user.click(within(group("Conflict 2 of 2")).getByRole("button", { name: "Use Both" }));
+    expect(screen.getByText("2 of 2 chosen")).toBeInTheDocument();
+    expect(save).toBeEnabled();
+    await user.click(save);
+    await waitFor(() => expect(runPlan).toHaveBeenCalledWith(REPO, "p"));
+    expect(planResolveHunks).toHaveBeenCalledWith(REPO, PATH, ["ours", "both"], OID);
+  });
+
+  it("Take Ours resolves the whole file with our side", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await loaded();
+    await user.click(screen.getByRole("button", { name: /Take Ours/ }));
+    await waitFor(() => expect(planTakeSide).toHaveBeenCalledWith(REPO, [PATH], "ours"));
+    await user.click(screen.getByRole("button", { name: /Take Theirs/ }));
+    await waitFor(() => expect(planTakeSide).toHaveBeenCalledWith(REPO, [PATH], "theirs"));
+  });
+
+  it("labels the sides from the operation, escaped, else from the markers", async () => {
+    vi.mocked(getOperationState).mockResolvedValue({
+      operation: "merging",
+      ours: { name: "ma‮in", summary: "Ship​it" },
+      theirs: null,
+      mergeMessage: null,
+    });
+    renderView();
+    await loaded();
+    const takeOurs = screen.getByRole("button", { name: /Take Ours/ });
+    await waitFor(() => expect(takeOurs).toHaveTextContent("ma\\u202ein"));
+    expect(takeOurs.textContent).not.toContain("‮");
+    // Theirs has no operation label: the marker label stands in.
+    expect(screen.getByRole("button", { name: /Take Theirs/ })).toHaveTextContent("feat");
+
+    act(() => takeOurs.focus());
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("Ship\\u200bit");
+  });
+
+  it("Edit Result prefills the composed text and saves the textarea's text", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await loaded();
+    await user.click(within(group("Conflict 1 of 2")).getByRole("button", { name: "Use Theirs" }));
+    await user.click(screen.getByRole("button", { name: "Edit Result" }));
+    const editor = screen.getByRole("textbox", { name: `Result for ${PATH}` });
+    // Conflict 2 is still unchosen: it keeps its markers.
+    expect(editor).toHaveValue(
+      "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nt1\nm\n<<<<<<< HEAD\no2\n|||||||\nb2\n=======\nt2\n>>>>>>> feat\nz\n",
+    );
+    expect(screen.queryByRole("group", { name: "Conflict 1 of 2" })).not.toBeInTheDocument();
+
+    fireEvent.change(editor, { target: { value: "resolved\n" } });
+    const save = screen.getByRole("button", { name: "Save and Mark Resolved" });
+    expect(save).toBeEnabled();
+    await user.click(save);
+    await waitFor(() =>
+      expect(planResolveText).toHaveBeenCalledWith(REPO, PATH, "resolved\n", OID),
+    );
+  });
+
+  it("asks before leaving the editor with unsaved text", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Edit Result" }));
+    // Untouched: leaves without asking.
+    await user.click(screen.getByRole("button", { name: "Back to Choices" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit Result" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "mine\n" } });
+    await user.click(screen.getByRole("button", { name: "Back to Choices" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("textbox")).toHaveValue("mine\n");
+    await user.click(screen.getByRole("button", { name: "Back to Choices" }));
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard Edits" }),
+    );
+    expect(await screen.findByRole("group", { name: "Conflict 1 of 2" })).toBeInTheDocument();
+  });
+
+  it("resets the choices and says so when the file changes on disk", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await loaded();
+    await user.click(within(group("Conflict 1 of 2")).getByRole("button", { name: "Use Ours" }));
+    expect(screen.getByText("1 of 2 chosen")).toBeInTheDocument();
+
+    vi.mocked(getConflict).mockResolvedValue(regionsFile("c".repeat(40)));
+    await act(() => client.invalidateQueries({ queryKey: ["conflict", REPO] }));
+    expect(
+      await screen.findByText("The file changed on disk and was reloaded"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("0 of 2 chosen")).toBeInTheDocument();
+    expect(
+      within(group("Conflict 1 of 2")).getByRole("button", { name: "Use Ours" }),
+    ).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("keeps the choices when a refetch brings the same file", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await loaded();
+    await user.click(within(group("Conflict 1 of 2")).getByRole("button", { name: "Use Ours" }));
+    await act(() => client.invalidateQueries({ queryKey: ["conflict", REPO] }));
+    expect(screen.getByText("1 of 2 chosen")).toBeInTheDocument();
+    expect(screen.queryByText("The file changed on disk and was reloaded")).not.toBeInTheDocument();
+  });
+
+  it("a conflictChanged write resets the choices and shows the note instead of a toast", async () => {
+    const user = userEvent.setup();
+    vi.mocked(planResolveHunks).mockRejectedValueOnce({ kind: "conflictChanged", message: "" });
+    renderView();
+    await loaded();
+    await user.click(within(group("Conflict 1 of 2")).getByRole("button", { name: "Use Ours" }));
+    await user.click(within(group("Conflict 2 of 2")).getByRole("button", { name: "Use Theirs" }));
+    await user.click(screen.getByRole("button", { name: "Save and Mark Resolved" }));
+    expect(
+      await screen.findByText("The file changed on disk and was reloaded"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("0 of 2 chosen")).toBeInTheDocument();
+    expect(screen.queryByText("This file changed since it was shown. Review it again.")).toBeNull();
+    await waitFor(() => expect(getConflict).toHaveBeenCalledTimes(2));
+  });
+
+  it("a binary file gets only the whole-file actions", async () => {
+    vi.mocked(getConflict).mockResolvedValue(unavailableFile("binary"));
+    renderView();
+    expect(await screen.findByText("Binary file")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Take Ours/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Take Theirs/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark Resolved" })).toBeInTheDocument();
+    expect(screen.queryByRole("group")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use Ours" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Save and Mark Resolved" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit Result" })).not.toBeInTheDocument();
+  });
+
+  it("a submodule gets no actions, only where to resolve it", async () => {
+    vi.mocked(getConflict).mockResolvedValue(unavailableFile("submodule"));
+    renderView();
+    expect(
+      await screen.findByText("Resolve submodule conflicts in a terminal"),
+    ).toBeInTheDocument();
+    // Only the back button is left.
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Back to graph",
+    ]);
+  });
+
+  it("Mark Resolved asks first while conflict markers remain", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Mark Resolved" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      `${PATH} still has 2 conflict markers. Mark it resolved anyway?`,
+    );
+    expect(planMarkResolved).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Mark Resolved" }));
+    await waitFor(() => expect(planMarkResolved).toHaveBeenCalledWith(REPO, [PATH]));
+  });
+
+  it("Mark Resolved without markers runs straight away", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getConflict).mockResolvedValue(unavailableFile("noMarkers"));
+    renderView();
+    await user.click(await screen.findByRole("button", { name: "Mark Resolved" }));
+    await waitFor(() => expect(planMarkResolved).toHaveBeenCalledWith(REPO, [PATH]));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("Esc closes, and closing gives focus back to what opened it", async () => {
+    const onClose = vi.fn();
+    function Host() {
+      const [open, setOpen] = useState(false);
+      return (
+        <QueryClientProvider client={createQueryClient()}>
+          <button type="button" onClick={() => setOpen(true)}>
+            Opener
+          </button>
+          {open && (
+            <ConflictView
+              tab={TAB}
+              path={PATH}
+              onClose={() => {
+                onClose();
+                setOpen(false);
+              }}
+            />
+          )}
+        </QueryClientProvider>
+      );
+    }
+    const user = userEvent.setup();
+    render(<Host />);
+    await user.click(screen.getByRole("button", { name: "Opener" }));
+    await screen.findByRole("group", { name: "Conflict 1 of 2" });
+    expect(screen.getByTestId("conflict-view")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("conflict-view")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Opener" })).toHaveFocus();
+  });
+
+  it("closes after a successful write and focuses the next conflicted file's row", async () => {
+    const user = userEvent.setup();
+    const OTHER = "src/zz.ts";
+    vi.mocked(getStatus).mockResolvedValue({
+      head: { kind: "branch", name: "main", target: null },
+      upstream: null,
+      staged: [],
+      unstaged: [],
+      untracked: [],
+      conflicted: [
+        { path: PATH, oldPath: null, kind: "modified" },
+        { path: OTHER, oldPath: null, kind: "modified" },
+      ],
+      needsIndexRefresh: false,
+      isClean: false,
+    });
+    vi.mocked(runPlan).mockImplementation(async () => {
+      invalidateRepo(REPO, { worktree: true, generation: 2 }, client);
+      return { generation: 2 };
+    });
+    const onClose = vi.fn();
+    client = createQueryClient();
+    function Host() {
+      const [open, setOpen] = useState(true);
+      return (
+        <QueryClientProvider client={client}>
+          <aside id={DETAIL_REGION_ID}>
+            <ul aria-label="Conflicts">
+              <li data-key={OTHER}>
+                <button type="button">zz.ts</button>
+              </li>
+            </ul>
+          </aside>
+          {open && (
+            <ConflictView
+              tab={TAB}
+              path={PATH}
+              onClose={() => {
+                onClose();
+                setOpen(false);
+              }}
+            />
+          )}
+        </QueryClientProvider>
+      );
+    }
+    render(<Host />);
+    await loaded();
+    await user.click(screen.getByRole("button", { name: /Take Theirs/ }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "zz.ts" })).toHaveFocus();
+  });
+});

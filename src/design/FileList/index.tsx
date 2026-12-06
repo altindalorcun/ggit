@@ -159,6 +159,7 @@ function Row<T>({
     <li
       className={styles.item}
       style={style}
+      data-key={key}
       data-current={current || undefined}
       data-selected={selected || undefined}
       onFocus={() => props.onItemFocus(index)}

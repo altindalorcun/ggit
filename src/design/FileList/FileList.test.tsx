@@ -73,6 +73,15 @@ describe("FileList", () => {
     expect(screen.queryByText("dir/file-0000.ts")).not.toBeInTheDocument();
   });
 
+  it("tags each row with its key, for finding it from outside the list", () => {
+    renderList(items(2));
+    const rows = screen.getAllByRole("listitem");
+    expect(rows.map((row) => row.getAttribute("data-key"))).toEqual([
+      "dir/file-0000.ts",
+      "dir/file-0001.ts",
+    ]);
+  });
+
   it("has one tab stop and moves focus with the arrow keys", async () => {
     const user = userEvent.setup();
     renderList(items(5));

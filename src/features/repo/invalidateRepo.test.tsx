@@ -162,6 +162,20 @@ describe("invalidateRepo and graph generations", () => {
     expect(firstPageFetches()).toBe(1);
   });
 
+  it("refreshes open conflicts with the worktree and the operation state with the refs", () => {
+    queryClient.setQueryData(["conflict", REPO, "a.txt"], { path: "a.txt" });
+    queryClient.setQueryData(["operationState", REPO], { operation: "merging" });
+    act(() => invalidateRepo(REPO, { worktree: true }));
+    expect(queryClient.getQueryState(["conflict", REPO, "a.txt"])?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(["operationState", REPO])?.isInvalidated).toBe(false);
+
+    // Even when the refs themselves were already read fresh after the write.
+    queryClient.setQueryData(["refs", REPO], { local: [] });
+    markRefsFresh(REPO, 9);
+    act(() => invalidateRepo(REPO, { refs: true, generation: 9 }));
+    expect(queryClient.getQueryState(["operationState", REPO])?.isInvalidated).toBe(true);
+  });
+
   it("refreshes the branch divergence with the refs, and skips refs already read fresh", () => {
     queryClient.setQueryData(["refs", REPO], { local: [] });
     queryClient.setQueryData(["divergence", REPO], new Map());

@@ -151,6 +151,10 @@ export type WriteCommandKind =
   | "pushSetUpstream"
   | "forcePush"
   | "rebaseAbort"
+  | "takeOurs"
+  | "takeTheirs"
+  | "markResolved"
+  | "resolveConflict"
   | "addRemote"
   | "removeRemote"
   | "clone"
@@ -191,6 +195,10 @@ const COMMANDS: Record<WriteCommandKind, string> = {
   pushSetUpstream: "git push --set-upstream <remote> <branch>",
   forcePush: "git push --force-with-lease",
   rebaseAbort: "git rebase --abort",
+  takeOurs: "git checkout --ours -- <file>",
+  takeTheirs: "git checkout --theirs -- <file>",
+  markResolved: "git add -A -- <file>",
+  resolveConflict: "git apply -",
   addRemote: "git remote add <name> <url>",
   removeRemote: "git remote remove <name>",
   clone: "git clone <url> <folder>",

@@ -9,7 +9,7 @@ import { resetGitReadiness } from "../features/git/useGitReady";
 import { useSelection, WIP } from "../features/graph/selection";
 import { usePalette } from "../features/palette/store";
 import { appInfo } from "../ipc/commands";
-import { getStatus, openRepository, pickDirectory } from "../ipc/repo";
+import { getConflict, getStatus, openRepository, pickDirectory } from "../ipc/repo";
 import { summaryFor } from "../test/summary";
 import { initI18n } from "../i18n";
 import { AppShell } from "./AppShell";
@@ -60,6 +60,21 @@ vi.mock("../ipc/repo", () => ({
     submodule: false,
     noNewlineAtEof: { old: false, new: false },
     hunks: [],
+  })),
+  getConflict: vi.fn(async () => ({
+    path: "src/a.ts",
+    kind: "bothModified",
+    base: null,
+    ours: null,
+    theirs: null,
+    worktreeOid: null,
+    text: { kind: "unavailable", reason: "binary" },
+  })),
+  getOperationState: vi.fn(async () => ({
+    operation: "merging",
+    ours: null,
+    theirs: null,
+    mergeMessage: null,
   })),
   getFileDiff: vi.fn(async () => ({
     path: "src/a.ts",
@@ -330,6 +345,23 @@ describe("AppShell", () => {
       expect(screen.getByTestId("graph-view")).toBe(graph);
       expect(graph.parentElement).not.toHaveAttribute("inert");
       expect(useSelection.getState().selectedByTab[tabId]).toBe(COMMIT);
+    });
+
+    it("shows the conflict view for a conflicted working-copy file", async () => {
+      const tabId = useTabs.getState().openTab(summaryFor("/work/ggit"));
+      renderShell();
+      act(() => {
+        useSelection.getState().select(tabId, WIP);
+        useDiffView.getState().openDiff({ tabId, commitId: WIP, path: "src/a.ts", conflict: true });
+      });
+      expect(await screen.findByTestId("conflict-view")).toBeInTheDocument();
+      expect(screen.queryByTestId("diff-view")).not.toBeInTheDocument();
+      expect(getConflict).toHaveBeenCalledWith("/work/ggit", "src/a.ts");
+      expect(await screen.findByText("Binary file")).toBeInTheDocument();
+
+      await userEvent.setup().keyboard("{Escape}");
+      expect(screen.queryByTestId("conflict-view")).not.toBeInTheDocument();
+      expect(useDiffView.getState().open).toBeNull();
     });
 
     it("closes the diff when switching tabs", async () => {
