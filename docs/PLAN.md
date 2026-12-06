@@ -22,7 +22,7 @@ Environment notes for every agent:
 | 2 | Working copy | Login-shell PATH resolution for GUI launches (macOS Finder/Dock) before the first write, status via gitoxide, fs watcher, stage/unstage file & hunk, discard, commit/amend, Command Preview, Command Log entries tagged by repo + stdout truncation | [phase-2-working-copy.md](./plans/phase-2-working-copy.md) |
 | 3 | Branches, tags, stash, merge | Branch CRUD/checkout, tags, stash, merge, Risky Action dialogs, Action tooltips, ⌘K palette | [phase-3-branches-tags-stash-merge.md](./plans/phase-3-branches-tags-stash-merge.md) |
 | 4 | Remotes | Clone, init, fetch/pull/push, askpass prompt, divergence dialog, progress streaming | [phase-4-remotes.md](./plans/phase-4-remotes.md) |
-| 5 | Conflicts | Conflict detection, ours/theirs per file & hunk, result editor, mergetool, continue/abort | — |
+| 5 | Conflicts | Conflict detection, ours/theirs per file & hunk, result editor, mergetool, continue/abort | [phase-5-conflicts.md](./plans/phase-5-conflicts.md) |
 | 6 | First run & Tutorial | git/identity check, Settings, Tutorial Missions on Practice Repository | — |
 | 7 | Packaging & polish | .dmg / .deb / AppImage, Debian 12 verification in Docker, perf pass, a11y, i18n completeness | — |
 
