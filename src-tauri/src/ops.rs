@@ -11,11 +11,13 @@ use crate::askpass::AskpassServer;
 use crate::netops::NetOp;
 use crate::session::{blocking, AppError, InvalidateScope, RepoSession, Sessions};
 use ggit_core::cli::{GitCli, GitInvocation};
+use ggit_core::conflict::{conflict_file, operation_state, ConflictFile, OperationState};
 use ggit_core::diff::{worktree_diff, DiffSide, FileDiff, Hunk, LineKind};
 use ggit_core::error::ErrorKind;
 use ggit_core::error::GitError;
 use ggit_core::ops::{
-    self, classify_error, CheckoutTarget, CommandView, OpKind, OpPlan, PullMode, RiskyConsequence,
+    self, classify_error, CheckoutTarget, CommandView, HunkChoice, OpKind, OpPlan, PullMode,
+    RiskyConsequence, Side,
 };
 use ggit_core::refs::{check_ref_name, ref_path_clash, RefKind};
 use ggit_core::repo::{Repo, RepoError};
@@ -186,6 +188,69 @@ pub(crate) enum Fingerprint {
     /// The plan is rebuilt from the current repository (its configuration included) and
     /// must be the same; nothing is pinned.
     Rebuild(RefsAction),
+    /// The conflict resolution is rebuilt from the current index and files and must run
+    /// the same commands, stdin (a text plan's patch) included.
+    Conflict(ConflictAction),
+    /// HEAD must still name the commit it named at the preview (`None`: unborn), and
+    /// `git rebase --continue` is rebuilt and must be the same: no path is conflicted
+    /// and none has unstaged changes.
+    RebaseContinue {
+        head: Option<String>,
+    },
+}
+
+/// The parameters of a conflict resolution; [`build_conflict_plan`] builds it.
+#[derive(Clone, Debug)]
+pub(crate) enum ConflictAction {
+    TakeSide {
+        paths: Vec<String>,
+        side: Side,
+    },
+    MarkResolved(Vec<String>),
+    Hunks {
+        path: String,
+        choices: Vec<HunkChoice>,
+        expected: Option<String>,
+    },
+    Text {
+        path: String,
+        text: String,
+        expected: Option<String>,
+    },
+}
+
+impl ConflictAction {
+    /// The path of a text plan (per-conflict choices or edited text), whose content the
+    /// UI showed; `None` for whole-file plans.
+    fn text_path(&self) -> Option<&str> {
+        match self {
+            ConflictAction::Hunks { path, .. } | ConflictAction::Text { path, .. } => Some(path),
+            ConflictAction::TakeSide { .. } | ConflictAction::MarkResolved(_) => None,
+        }
+    }
+}
+
+fn build_conflict_plan(repo: &Repo, action: &ConflictAction) -> Result<OpPlan, RepoError> {
+    match action {
+        ConflictAction::TakeSide { paths, side } => ops::plan_take_side(repo, paths, *side),
+        ConflictAction::MarkResolved(paths) => ops::plan_mark_resolved(repo, paths),
+        ConflictAction::Hunks {
+            path,
+            choices,
+            expected,
+        } => ops::plan_resolve_hunks(repo, path, choices, expected.as_deref()),
+        ConflictAction::Text {
+            path,
+            text,
+            expected,
+        } => ops::plan_resolve_text(repo, path, text, expected.as_deref()),
+    }
+}
+
+/// Builds a conflict resolution and the fingerprint that rebuilds it before it runs.
+fn conflict_plan(repo: &Repo, action: ConflictAction) -> Result<(OpPlan, Fingerprint), RepoError> {
+    let plan = build_conflict_plan(repo, &action)?;
+    Ok((plan, Fingerprint::Conflict(action)))
 }
 
 /// The parameters of an Action whose plan depends on refs; [`build_refs_plan`] builds it.
@@ -731,6 +796,40 @@ fn verify(repo: &Repo, fingerprint: &Fingerprint, stored: &OpPlan) -> Result<(),
                 "the repository changed since the preview; review it again".into(),
             )),
         },
+        Fingerprint::Conflict(action) => match build_conflict_plan(repo, action) {
+            Ok(r) if r.invocations == stored.invocations && r.risky == stored.risky => Ok(()),
+            // The UI showed this file's text; what would be written now differs.
+            Ok(_) => match action.text_path() {
+                Some(path) => Err(RepoError::ConflictChanged(path.to_string()).into()),
+                None => Err(plan_changed()),
+            },
+            // A precise refusal (`conflictChanged`, `notConflicted` once the file was
+            // resolved elsewhere, `conflictUnsupported`, ...) keeps its kind.
+            Err(e) => Err(rebuild_refusal(e)),
+        },
+        Fingerprint::RebaseContinue { head } => {
+            if head_id(repo).ok().as_ref() != Some(head) {
+                return Err(head_moved());
+            }
+            match ops::plan_rebase_continue(repo) {
+                Ok(r) if r.invocations == stored.invocations && r.risky == stored.risky => Ok(()),
+                Ok(_) => Err(AppError::PlanExpired(
+                    "the rebase changed since the preview; review it again".into(),
+                )),
+                Err(e) => Err(rebuild_refusal(e)),
+            }
+        }
+    }
+}
+
+/// A rebuild that failed: a domain refusal keeps its kind (it says more than
+/// `planExpired`); a failure to read the repository is `planExpired`.
+fn rebuild_refusal(e: RepoError) -> AppError {
+    match e {
+        RepoError::Git(_) => AppError::PlanExpired(
+            "the repository changed since the preview; review it again".into(),
+        ),
+        e => e.into(),
     }
 }
 
@@ -747,19 +846,23 @@ fn refs_moved(name: &str) -> AppError {
 }
 
 /// What a finished plan invalidates. Success: a branch, tag, fetch or push plan moves
-/// only refs; a checkout, merge, stash, commit or pull refs and the worktree; index and
-/// conflict-resolution plans the worktree; remote configuration refs and config. Clone
+/// only refs; a checkout, merge (rebase continue included), stash, commit or pull, and a
+/// conflict resolution (the conflicted count is read with refs), refs and the worktree;
+/// index plans the worktree; remote configuration refs and config. Clone
 /// and init belong to no open repository and invalidate nothing. Failure: the worktree (git may have touched it),
 /// plus refs after a conflict, where git left a merge or stash state behind, and after a
 /// failed or cancelled fetch or pull, which may have updated some remote-tracking refs.
 fn invalidation_for(kind: OpKind, outcome: Result<(), ErrorKind>) -> InvalidateScope {
     let (refs, worktree, config) = match outcome {
         Ok(()) => match kind {
-            OpKind::Paths | OpKind::Apply | OpKind::Resolve => (false, true, false),
+            OpKind::Paths | OpKind::Apply => (false, true, false),
             OpKind::Branch | OpKind::Tag | OpKind::Fetch | OpKind::Push => (true, false, false),
-            OpKind::Commit | OpKind::Checkout | OpKind::Merge | OpKind::Stash | OpKind::Pull => {
-                (true, true, false)
-            }
+            OpKind::Commit
+            | OpKind::Checkout
+            | OpKind::Merge
+            | OpKind::Stash
+            | OpKind::Pull
+            | OpKind::Resolve => (true, true, false),
             OpKind::Remote => (true, false, true),
             OpKind::Clone | OpKind::Init => (false, false, false),
         },
@@ -1160,6 +1263,97 @@ impl Sessions {
     pub async fn plan_rebase_abort(&self, id: &str) -> Result<OpPlanView, AppError> {
         self.plan_with(id, |repo| {
             Ok((ops::plan_rebase_abort(repo)?, Fingerprint::RebaseAbort))
+        })
+        .await
+    }
+
+    /// The conflict at `path`: stages, kind, working-tree blob id and text. A read on the
+    /// blocking pool; `invalidPath` for a path outside the repository, `notConflicted`
+    /// for one without unmerged stages.
+    pub async fn conflict(&self, id: &str, path: String) -> Result<ConflictFile, AppError> {
+        let repo = self.get(id)?.repo()?;
+        blocking(move || conflict_file(&repo, &path)).await
+    }
+
+    /// The operation that stopped on conflicts and the labels of its sides. A read.
+    pub async fn operation_state(&self, id: &str) -> Result<OperationState, AppError> {
+        let repo = self.get(id)?.repo()?;
+        blocking(move || operation_state(&repo)).await
+    }
+
+    /// Plans resolving each conflicted path to one whole side (git's `--ours` /
+    /// `--theirs`).
+    pub async fn plan_take_side(
+        &self,
+        id: &str,
+        paths: Vec<String>,
+        side: Side,
+    ) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            conflict_plan(repo, ConflictAction::TakeSide { paths, side })
+        })
+        .await
+    }
+
+    /// Plans marking each conflicted path resolved as its working-tree file is now.
+    pub async fn plan_mark_resolved(
+        &self,
+        id: &str,
+        paths: Vec<String>,
+    ) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            conflict_plan(repo, ConflictAction::MarkResolved(paths))
+        })
+        .await
+    }
+
+    /// Plans resolving `path` with one choice per conflict region. `expected` is the
+    /// `ConflictFile.worktreeOid` the UI showed; a file that changed since is
+    /// `conflictChanged`, at plan time and at run time.
+    pub async fn plan_resolve_hunks(
+        &self,
+        id: &str,
+        path: String,
+        choices: Vec<HunkChoice>,
+        expected: Option<String>,
+    ) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            let action = ConflictAction::Hunks {
+                path,
+                choices,
+                expected,
+            };
+            conflict_plan(repo, action)
+        })
+        .await
+    }
+
+    /// Plans resolving `path` to `text`; `expected` as for [`Self::plan_resolve_hunks`].
+    pub async fn plan_resolve_text(
+        &self,
+        id: &str,
+        path: String,
+        text: String,
+        expected: Option<String>,
+    ) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            let action = ConflictAction::Text {
+                path,
+                text,
+                expected,
+            };
+            conflict_plan(repo, action)
+        })
+        .await
+    }
+
+    /// Plans `git rebase --continue`, pinned to HEAD's commit: once HEAD moves, the run
+    /// is `planExpired`.
+    pub async fn plan_rebase_continue(&self, id: &str) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, |repo| {
+            let head = head_id(repo)?;
+            let plan = ops::plan_rebase_continue(repo)?;
+            Ok((plan, Fingerprint::RebaseContinue { head }))
         })
         .await
     }
@@ -2593,9 +2787,11 @@ mod tests {
         ] {
             assert_eq!(invalidation_for(k, Ok(())), scope(true, true));
         }
-        for k in [OpKind::Paths, OpKind::Apply, OpKind::Resolve] {
+        for k in [OpKind::Paths, OpKind::Apply] {
             assert_eq!(invalidation_for(k, Ok(())), scope(false, true));
         }
+        // `conflictedCount` is read with refs.
+        assert_eq!(invalidation_for(OpKind::Resolve, Ok(())), scope(true, true));
         for k in [OpKind::Checkout, OpKind::Branch, OpKind::Stash] {
             assert_eq!(invalidation_for(k, Err(K::PatchFailed)), scope(false, true));
         }
@@ -2791,5 +2987,217 @@ mod tests {
         let c = f.last_change();
         assert!(!c.refs && c.worktree && !c.config, "{c:?}");
         assert_eq!(f.t.git(&["stash", "list"]).lines().count(), 1);
+    }
+
+    // --- Conflict reads and resolution plans ---
+
+    use ggit_core::ops::{HunkChoice, Side};
+
+    impl Fixture {
+        /// `git merge feat` stopped on a conflict in `a.txt`.
+        fn merge_conflict(&self) {
+            self.conflicting_branches();
+            assert!(self.t.try_git(&["merge", "feat"]).is_err());
+        }
+
+        /// Paths with unmerged index stages, per `git ls-files -u`.
+        fn unmerged(&self) -> String {
+            self.t.git(&["ls-files", "-u"])
+        }
+
+        fn strings(paths: &[&str]) -> Vec<String> {
+            paths.iter().map(|p| p.to_string()).collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn take_side_previews_then_runs_once() {
+        let f = fixture().await;
+        f.merge_conflict();
+        let state = f.s.operation_state(&f.id).await.unwrap();
+        assert_eq!(state.operation, ggit_core::repo::RepoOperation::Merging);
+        let file = f.s.conflict(&f.id, "a.txt".into()).await.unwrap();
+        assert!(file.worktree_oid.is_some());
+
+        let plan =
+            f.s.plan_take_side(&f.id, Fixture::strings(&["a.txt"]), Side::Theirs)
+                .await
+                .unwrap();
+        let shown: Vec<String> = plan.commands.iter().map(|c| c.args.join(" ")).collect();
+        assert!(
+            shown.iter().any(|c| c.contains("checkout --theirs")),
+            "{shown:?}"
+        );
+        // Previewing ran nothing.
+        assert!(f.log.with("checkout").is_empty());
+        assert!(!f.unmerged().is_empty());
+
+        f.run(&plan).await.unwrap();
+        let text = std::fs::read_to_string(f.t.path().join("a.txt")).unwrap();
+        assert_eq!(text, "feat\n");
+        assert!(f.unmerged().is_empty());
+        assert_eq!(f.log.with("checkout").len(), 1);
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
+        assert_eq!(f.log.with("checkout").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn take_side_reports_not_conflicted_when_resolved_after_the_preview() {
+        let f = fixture().await;
+        f.merge_conflict();
+        let plan =
+            f.s.plan_take_side(&f.id, Fixture::strings(&["a.txt"]), Side::Ours)
+                .await
+                .unwrap();
+        f.write("a.txt", "by hand\n");
+        f.t.git(&["add", "a.txt"]);
+        assert_eq!(kind(f.run(&plan).await), K::NotConflicted);
+        assert!(f.log.with("checkout").is_empty());
+    }
+
+    #[tokio::test]
+    async fn resolve_hunks_refuses_when_file_changed_after_preview() {
+        let f = fixture().await;
+        f.merge_conflict();
+        let file = f.s.conflict(&f.id, "a.txt".into()).await.unwrap();
+        let plan =
+            f.s.plan_resolve_hunks(
+                &f.id,
+                "a.txt".into(),
+                vec![HunkChoice::Theirs],
+                file.worktree_oid.clone(),
+            )
+            .await
+            .unwrap();
+        // Edited in an editor after the preview, markers kept.
+        let raw = std::fs::read_to_string(f.t.path().join("a.txt")).unwrap();
+        f.write("a.txt", &format!("{raw}edited\n"));
+        assert_eq!(kind(f.run(&plan).await), K::ConflictChanged);
+        assert!(f.log.with("apply").is_empty());
+        assert!(!f.unmerged().is_empty());
+
+        // A stale `expected` is refused at plan time too.
+        assert_eq!(
+            kind(
+                f.s.plan_resolve_text(&f.id, "a.txt".into(), "x\n".into(), file.worktree_oid)
+                    .await
+            ),
+            K::ConflictChanged
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_text_runs_through_git_apply() {
+        let f = fixture().await;
+        f.merge_conflict();
+        let file = f.s.conflict(&f.id, "a.txt".into()).await.unwrap();
+        let plan =
+            f.s.plan_resolve_text(&f.id, "a.txt".into(), "merged\n".into(), file.worktree_oid)
+                .await
+                .unwrap();
+        f.run(&plan).await.unwrap();
+        let text = std::fs::read_to_string(f.t.path().join("a.txt")).unwrap();
+        assert_eq!(text, "merged\n");
+        assert!(f.unmerged().is_empty());
+        assert_eq!(f.log.with("apply").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn resolve_invalidates_refs_and_worktree() {
+        let f = fixture().await;
+        f.merge_conflict();
+        f.write("a.txt", "resolved\n");
+        let plan =
+            f.s.plan_mark_resolved(&f.id, Fixture::strings(&["a.txt"]))
+                .await
+                .unwrap();
+        let graph = f.s.graph_page(&f.id, 0, 1).await.unwrap().graph_generation;
+        f.run(&plan).await.unwrap();
+        assert!(f.unmerged().is_empty());
+        let c = f.last_change();
+        assert!(c.refs && c.worktree && !c.config, "{c:?}");
+        assert!(c.graph_generation > graph);
+    }
+
+    /// On the base branch, `git rebase feat` stopped on a conflict in `a.txt`, which
+    /// is then resolved and staged: the rebase can continue.
+    fn resolved_rebase(f: &Fixture) {
+        f.conflicting_branches();
+        assert!(f.t.try_git(&["rebase", "feat"]).is_err());
+        f.write("a.txt", "resolved\n");
+        f.t.git(&["add", "a.txt"]);
+    }
+
+    #[tokio::test]
+    async fn rebase_continue_expires_when_head_moved() {
+        let f = fixture().await;
+        resolved_rebase(&f);
+        let plan = f.s.plan_rebase_continue(&f.id).await.unwrap();
+        // HEAD (detached during the rebase) moves after the preview; the plan itself
+        // would rebuild the same.
+        f.t.git(&["commit", "-q", "--allow-empty", "-m", "sneaked in"]);
+        let err = f.run(&plan).await.unwrap_err();
+        assert_eq!(err.kind(), K::PlanExpired);
+        assert!(err.to_string().contains("HEAD moved"), "{err}");
+        assert!(f.log.with("--continue").is_empty());
+    }
+
+    #[tokio::test]
+    async fn rebase_continue_runs_and_invalidates_refs_and_worktree() {
+        let f = fixture().await;
+        resolved_rebase(&f);
+        let plan = f.s.plan_rebase_continue(&f.id).await.unwrap();
+        f.run(&plan).await.unwrap();
+        assert_eq!(f.log.with("--continue").len(), 1);
+        assert_eq!(
+            f.s.refs(&f.id).await.unwrap().operation,
+            ggit_core::repo::RepoOperation::None
+        );
+        let c = f.last_change();
+        assert!(c.refs && c.worktree, "{c:?}");
+    }
+
+    #[tokio::test]
+    async fn rebase_continue_refuses_while_conflicts_remain() {
+        let f = fixture().await;
+        f.conflicting_branches();
+        assert!(f.t.try_git(&["rebase", "feat"]).is_err());
+        assert_eq!(
+            kind(f.s.plan_rebase_continue(&f.id).await),
+            K::ConflictsRemain
+        );
+    }
+
+    #[tokio::test]
+    async fn conflict_read_rejects_paths_outside_repo() {
+        let f = fixture().await;
+        f.merge_conflict();
+        assert_eq!(
+            kind(f.s.conflict(&f.id, "../x".into()).await),
+            K::InvalidPath
+        );
+        let outside = Fixture::strings(&["../x"]);
+        assert_eq!(
+            kind(f.s.plan_take_side(&f.id, outside.clone(), Side::Ours).await),
+            K::InvalidPath
+        );
+        assert_eq!(
+            kind(f.s.plan_mark_resolved(&f.id, outside).await),
+            K::InvalidPath
+        );
+        assert_eq!(
+            kind(
+                f.s.plan_resolve_hunks(&f.id, "../x".into(), vec![HunkChoice::Ours], None)
+                    .await
+            ),
+            K::InvalidPath
+        );
+        assert_eq!(
+            kind(
+                f.s.plan_resolve_text(&f.id, "../x".into(), "x".into(), None)
+                    .await
+            ),
+            K::InvalidPath
+        );
     }
 }

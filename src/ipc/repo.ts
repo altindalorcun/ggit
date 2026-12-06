@@ -4,17 +4,21 @@ import type { BranchDivergence } from "./bindings/BranchDivergence";
 import type { CheckoutTargetDto } from "./bindings/CheckoutTargetDto";
 import type { CommitDetail } from "./bindings/CommitDetail";
 import type { CommitRow } from "./bindings/CommitRow";
+import type { ConflictFile } from "./bindings/ConflictFile";
 import type { DetachedResult } from "./bindings/DetachedResult";
 import type { DiffSide } from "./bindings/DiffSide";
 import type { ExecResult } from "./bindings/ExecResult";
 import type { FileDiff } from "./bindings/FileDiff";
 import type { GraphPage } from "./bindings/GraphPage";
+import type { HunkChoice } from "./bindings/HunkChoice";
+import type { OperationState } from "./bindings/OperationState";
 import type { OpPlanView } from "./bindings/OpPlanView";
 import type { PullMode } from "./bindings/PullMode";
 import type { RefNameCheck } from "./bindings/RefNameCheck";
 import type { RefsSnapshot } from "./bindings/RefsSnapshot";
 import type { RepoChanged } from "./bindings/RepoChanged";
 import type { RepoSummary } from "./bindings/RepoSummary";
+import type { Side } from "./bindings/Side";
 import type { UrlCheck } from "./bindings/UrlCheck";
 import type { WorkingStatus } from "./bindings/WorkingStatus";
 
@@ -229,7 +233,8 @@ export function checkRefName(
  * ran, whether it succeeded or failed (e.g. `nothingToCommit`, `patchFailed`). Refusals
  * before git runs emit nothing: `planExpired` (unknown, used, older than five minutes,
  * its files changed since the preview, HEAD or a ref the plan names moved, a stash shifted, or the merge ended), `gitUnavailable`, `hunkUnavailable` (the
- * file changed since the hunk was shown), `notARepository` (the repository is gone)
+ * file changed since the hunk was shown), `conflictChanged` / `notConflicted` (a conflicted
+ * file changed, or was resolved elsewhere, since the preview), `notARepository` (the repository is gone)
  * and `notOpen`. Any refusal (`busy` included) consumes the plan id: plan again for the
  * next attempt.
  */
@@ -283,6 +288,66 @@ export function planRemoveRemote(id: string, name: string): Promise<OpPlanView> 
 /** Risky: `git rebase --abort`. `notRebasing` when no rebase is in progress. */
 export function planRebaseAbort(id: string): Promise<OpPlanView> {
   return invoke<OpPlanView>("plan_rebase_abort", { id });
+}
+
+/*
+ * Conflicts. The UI sends paths, a side, per-conflict choices or result text, and the
+ * `worktreeOid` it was shown; the backend rebuilds each plan before it runs. A file that
+ * changed since it was read fails with `conflictChanged`, one resolved elsewhere with
+ * `notConflicted`; a submodule, or a file without a text view for a text plan, with
+ * `conflictUnsupported`; a path outside the repository with `invalidPath`.
+ */
+
+/** One conflicted file: its stages, kind, working-tree blob id (`worktreeOid`) and text. */
+export function getConflict(id: string, path: string): Promise<ConflictFile> {
+  return invoke<ConflictFile>("get_conflict", { id, path });
+}
+
+/** The operation that stopped on conflicts (merge, rebase, ...) and its two sides. */
+export function getOperationState(id: string): Promise<OperationState> {
+  return invoke<OperationState>("get_operation_state", { id });
+}
+
+/** Resolves each path to one whole side (git's `--ours` / `--theirs`). */
+export function planTakeSide(id: string, paths: string[], side: Side): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_take_side", { id, paths, side });
+}
+
+/** Marks each path resolved as its working-tree file is now. */
+export function planMarkResolved(id: string, paths: string[]): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_mark_resolved", { id, paths });
+}
+
+/**
+ * Resolves `path` with one choice per conflict region, in file order. `expected` is the
+ * `ConflictFile.worktreeOid` on screen (`null`: the file was absent).
+ */
+export function planResolveHunks(
+  id: string,
+  path: string,
+  choices: HunkChoice[],
+  expected: string | null,
+): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_resolve_hunks", { id, path, choices, expected });
+}
+
+/** Resolves `path` to `text` (a CRLF file keeps CRLF); `expected` as for `planResolveHunks`. */
+export function planResolveText(
+  id: string,
+  path: string,
+  text: string,
+  expected: string | null,
+): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_resolve_text", { id, path, text, expected });
+}
+
+/**
+ * `git rebase --continue`. `conflictsRemain` while a path is conflicted, `unstagedChanges`
+ * while a tracked file has unstaged changes, `notRebasing` without a rebase; `runPlan`
+ * fails with `planExpired` once HEAD moved since the preview.
+ */
+export function planRebaseContinue(id: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_rebase_continue", { id });
 }
 
 /**

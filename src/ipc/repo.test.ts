@@ -1,8 +1,10 @@
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CommitRow } from "./bindings/CommitRow";
+import type { ConflictFile } from "./bindings/ConflictFile";
 import type { DetachedResult } from "./bindings/DetachedResult";
 import type { ExecResult } from "./bindings/ExecResult";
+import type { OperationState } from "./bindings/OperationState";
 import type { OpPlanView } from "./bindings/OpPlanView";
 import type { RepoChanged } from "./bindings/RepoChanged";
 import type { UrlCheck } from "./bindings/UrlCheck";
@@ -12,6 +14,8 @@ import {
   closeRepository,
   findCommitRow,
   getCommitDetail,
+  getConflict,
+  getOperationState,
   getBranchDivergence,
   getFileDiff,
   getGraphPage,
@@ -28,13 +32,18 @@ import {
   planDiscardHunk,
   planFetchAll,
   planInit,
+  planMarkResolved,
   planPull,
   planPush,
   planRebaseAbort,
+  planRebaseContinue,
   planRememberPull,
   planRemoveRemote,
+  planResolveHunks,
+  planResolveText,
   planStage,
   planStageHunk,
+  planTakeSide,
   planUnstage,
   planUnstageHunk,
   refreshRepository,
@@ -272,5 +281,67 @@ describe("network ipc wrappers", () => {
     const calls = record();
     await cancelPlan(plan.planId);
     expect(calls).toEqual([{ cmd: "cancel_plan", args: { planId: plan.planId } }]);
+  });
+});
+
+describe("conflict ipc wrappers", () => {
+  afterEach(() => clearMocks());
+
+  const plan: OpPlanView = {
+    planId: "0123456789abcdef0123456789abcdef",
+    commands: [{ args: ["rebase", "--continue"], stdinPreview: null }],
+    risky: null,
+  };
+
+  it("getConflict and getOperationState resolve the read models", async () => {
+    const file: ConflictFile = {
+      path: "a.txt",
+      kind: "bothModified",
+      base: null,
+      ours: { oid: "a".repeat(40), mode: 0o100644 },
+      theirs: { oid: "b".repeat(40), mode: 0o100644 },
+      worktreeOid: "c".repeat(40),
+      text: { kind: "unavailable", reason: "noMarkers" },
+    };
+    let calls = record(file);
+    await expect(getConflict("/r", "a.txt")).resolves.toEqual(file);
+    expect(calls).toEqual([{ cmd: "get_conflict", args: { id: "/r", path: "a.txt" } }]);
+
+    const state: OperationState = {
+      operation: "merging",
+      ours: { name: "main", summary: "base edit" },
+      theirs: { name: "feat", summary: null },
+      mergeMessage: "Merge branch 'feat'",
+    };
+    calls = record(state);
+    await expect(getOperationState("/r")).resolves.toEqual(state);
+    expect(calls).toEqual([{ cmd: "get_operation_state", args: { id: "/r" } }]);
+  });
+
+  it("resolution plans send camelCase parameters and resolve the plan view", async () => {
+    const calls = record(plan);
+    await expect(planTakeSide("/r", ["a.txt", "b.txt"], "theirs")).resolves.toEqual(plan);
+    await planMarkResolved("/r", ["a.txt"]);
+    await planResolveHunks("/r", "a.txt", ["ours", "both", "theirs"], "c".repeat(40));
+    await planResolveText("/r", "a.txt", "merged\r\n", null);
+    await planRebaseContinue("/r");
+    expect(calls).toEqual([
+      { cmd: "plan_take_side", args: { id: "/r", paths: ["a.txt", "b.txt"], side: "theirs" } },
+      { cmd: "plan_mark_resolved", args: { id: "/r", paths: ["a.txt"] } },
+      {
+        cmd: "plan_resolve_hunks",
+        args: {
+          id: "/r",
+          path: "a.txt",
+          choices: ["ours", "both", "theirs"],
+          expected: "c".repeat(40),
+        },
+      },
+      {
+        cmd: "plan_resolve_text",
+        args: { id: "/r", path: "a.txt", text: "merged\r\n", expected: null },
+      },
+      { cmd: "plan_rebase_continue", args: { id: "/r" } },
+    ]);
   });
 });

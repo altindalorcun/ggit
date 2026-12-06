@@ -8,8 +8,9 @@ use crate::ops::{
 };
 use crate::session::AppError;
 use crate::state::AppState;
+use ggit_core::conflict::{ConflictFile, OperationState};
 use ggit_core::diff::{DiffSide, FileDiff};
-use ggit_core::ops::PullMode;
+use ggit_core::ops::{HunkChoice, PullMode, Side};
 use ggit_core::repo::RepoId;
 use ggit_core::status::WorkingStatus;
 use std::time::Duration;
@@ -350,6 +351,80 @@ pub async fn plan_rebase_abort(
     id: RepoId,
 ) -> Result<OpPlanView, AppError> {
     state.sessions.plan_rebase_abort(&id).await
+}
+
+/// One conflicted file: stages, kind, working-tree blob id and text.
+#[tauri::command]
+pub async fn get_conflict(
+    state: State<'_, AppState>,
+    id: RepoId,
+    path: String,
+) -> Result<ConflictFile, AppError> {
+    state.sessions.conflict(&id, path).await
+}
+
+/// The operation that stopped on conflicts and the labels of its sides.
+#[tauri::command]
+pub async fn get_operation_state(
+    state: State<'_, AppState>,
+    id: RepoId,
+) -> Result<OperationState, AppError> {
+    state.sessions.operation_state(&id).await
+}
+
+#[tauri::command]
+pub async fn plan_take_side(
+    state: State<'_, AppState>,
+    id: RepoId,
+    paths: Vec<String>,
+    side: Side,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_take_side(&id, paths, side).await
+}
+
+#[tauri::command]
+pub async fn plan_mark_resolved(
+    state: State<'_, AppState>,
+    id: RepoId,
+    paths: Vec<String>,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_mark_resolved(&id, paths).await
+}
+
+#[tauri::command]
+pub async fn plan_resolve_hunks(
+    state: State<'_, AppState>,
+    id: RepoId,
+    path: String,
+    choices: Vec<HunkChoice>,
+    expected: Option<String>,
+) -> Result<OpPlanView, AppError> {
+    state
+        .sessions
+        .plan_resolve_hunks(&id, path, choices, expected)
+        .await
+}
+
+#[tauri::command]
+pub async fn plan_resolve_text(
+    state: State<'_, AppState>,
+    id: RepoId,
+    path: String,
+    text: String,
+    expected: Option<String>,
+) -> Result<OpPlanView, AppError> {
+    state
+        .sessions
+        .plan_resolve_text(&id, path, text, expected)
+        .await
+}
+
+#[tauri::command]
+pub async fn plan_rebase_continue(
+    state: State<'_, AppState>,
+    id: RepoId,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_rebase_continue(&id).await
 }
 
 /// Whether a URL may be used for a remote or a clone; a cheap read.
