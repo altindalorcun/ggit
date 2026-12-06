@@ -977,6 +977,8 @@ fn fake_tool_conflict(cmd: &str) -> TestRepo {
 #[tokio::test]
 async fn mergetool_resolves_and_stages_what_the_tool_saved() {
     let t = fake_tool_conflict(r#"printf 'merged\n' > "$MERGED""#);
+    // Pinned (it is git's default) so the developer's global config can't change it.
+    config(&t, &[("mergetool.keepBackup", "true")]);
     let marked = worktree(&t, "f").unwrap();
     let plan = plan_mergetool(&open(t.path()).unwrap(), "f").unwrap();
     let out = run_mergetool(&t, &plan).await;
@@ -984,8 +986,8 @@ async fn mergetool_resolves_and_stages_what_the_tool_saved() {
     assert_resolved(&t, "f");
     assert_eq!(worktree(&t, "f"), Some(b"merged\n".to_vec()));
     assert_eq!(staged(&t, "f"), b"merged\n");
-    // git's default `mergetool.keepBackup=true` is respected (not overridden), and the
-    // scratch copies went to $TMPDIR (`writeToTemp`), not beside the file.
+    // `mergetool.keepBackup=true` is respected (not overridden), and the scratch copies
+    // went to $TMPDIR (`writeToTemp`), not beside the file.
     assert_eq!(raw_git(&t, &["ls-files", "--others"]), b"f.orig\n");
     assert_eq!(worktree(&t, "f.orig"), Some(marked));
 }
