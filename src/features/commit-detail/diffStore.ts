@@ -24,8 +24,8 @@ interface DiffViewState {
   open: OpenDiff | null;
   /** Set by a view with unsaved work (the Conflict View's edited result); see `leaveDiff`. */
   guard: LeaveGuard | null;
-  /** Shows `target`, once the open view's guard lets it go. */
-  openDiff(target: OpenDiff): void;
+  /** Shows `target`, once the open view's guard lets it go; then runs `then`, if given. */
+  openDiff(target: OpenDiff, then?: () => void): void;
   /** Back to the graph, once the open view's guard lets it go. */
   close(): void;
   /** Installs (or, with `null`, removes) the open view's guard. */
@@ -43,12 +43,13 @@ const sameDiff = (a: OpenDiff | null, b: OpenDiff) =>
 export const useDiffView = create<DiffViewState>()((set, get) => ({
   open: null,
   guard: null,
-  openDiff(target) {
-    if (sameDiff(get().open, target)) {
+  openDiff(target, then) {
+    const show = () => {
       set({ open: target });
-      return;
-    }
-    leaveDiff(() => set({ open: target }));
+      then?.();
+    };
+    if (sameDiff(get().open, target)) show();
+    else leaveDiff(show);
   },
   close() {
     if (get().open === null) return;

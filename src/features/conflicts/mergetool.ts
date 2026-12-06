@@ -20,6 +20,9 @@ interface MergetoolTarget {
   path: string;
 }
 
+/** How long a request waits for its Conflict View to start the tool before it lapses. */
+export const MERGETOOL_REQUEST_TTL_MS = 1_000;
+
 interface MergetoolRequestState {
   /** A conflicted file whose Conflict View should start the mergetool once it shows. */
   request: MergetoolTarget | null;
@@ -33,12 +36,31 @@ export const useMergetoolRequest = create<MergetoolRequestState>()((set) => ({
     set((s) => (s.request?.tabId === tabId && s.request.path === path ? { request: null } : s)),
 }));
 
+// A request belongs to its file's view: once another file (or the graph, or another tab)
+// shows instead, it lapses, so a later open of that file never starts the tool by itself.
+useDiffView.subscribe((s) => {
+  const { request } = useMergetoolRequest.getState();
+  if (request === null) return;
+  const open = s.open;
+  if (open?.tabId !== request.tabId || open.path !== request.path || open.conflict !== true) {
+    useMergetoolRequest.setState({ request: null });
+  }
+});
+
 /**
  * Opens `path` in the external mergetool: its Conflict View opens (or stays open) and
  * starts the tool, so the wait, and its Cancel, show next to the file. The Conflict View
- * runs it, see `ConflictView`.
+ * runs it, see `ConflictView`. The request is made once the view shows (an open view
+ * with unsaved text may ask first) and lapses after `MERGETOOL_REQUEST_TTL_MS`.
  */
 export function openInMergetool(tabId: string, path: string): void {
-  useDiffView.getState().openDiff({ tabId, commitId: WIP, path, conflict: true });
-  useMergetoolRequest.setState({ request: { tabId, path } });
+  useDiffView.getState().openDiff({ tabId, commitId: WIP, path, conflict: true }, () => {
+    const request = { tabId, path };
+    useMergetoolRequest.setState({ request });
+    setTimeout(() => {
+      if (useMergetoolRequest.getState().request === request) {
+        useMergetoolRequest.setState({ request: null });
+      }
+    }, MERGETOOL_REQUEST_TTL_MS);
+  });
 }
