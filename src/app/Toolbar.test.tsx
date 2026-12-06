@@ -21,7 +21,7 @@ vi.mock("../ipc/repo", () => ({
   closeRepository: vi.fn(),
 }));
 vi.mock("../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
-vi.mock("../design/platform", () => ({ isMac: () => true }));
+vi.mock("../design/platform", () => ({ isMac: () => true, isWindows: () => false }));
 
 const STASH0 = "5".repeat(40);
 

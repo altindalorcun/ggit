@@ -859,6 +859,8 @@ fn mergetool_is_streamed_but_not_network() {
     assert_eq!(MERGETOOL_INACTIVITY, Duration::from_secs(24 * 60 * 60));
 }
 
+// On Windows every mergetool plan is refused (see the test below).
+#[cfg(not(windows))]
 #[test]
 fn mergetool_refuses_missing_and_terminal_tools() {
     let t = conflicted("base\n", "ours\n", "theirs\n");
@@ -904,6 +906,8 @@ fn mergetool_refuses_missing_and_terminal_tools() {
     assert_eq!(rejected(plan()), ErrorKind::MergetoolUnavailable);
 }
 
+// On Windows every mergetool plan is refused (see the test below).
+#[cfg(not(windows))]
 #[test]
 fn mergetool_refuses_conflicts_git_would_ask_about() {
     let t = all_kinds();
@@ -927,6 +931,18 @@ fn mergetool_refuses_conflicts_git_would_ask_about() {
     assert_eq!(
         rejected(plan_mergetool(&repo, "../x")),
         ErrorKind::InvalidPath
+    );
+}
+
+// Cancel can't stop a mergetool on Windows yet (no job object), so it is not offered there.
+#[cfg(windows)]
+#[test]
+fn mergetool_is_refused_on_windows() {
+    let t = conflicted("base\n", "ours\n", "theirs\n");
+    config(&t, &[("merge.tool", "meld")]);
+    assert_eq!(
+        rejected(plan_mergetool(&open(t.path()).unwrap(), "f")),
+        ErrorKind::MergetoolUnavailable
     );
 }
 

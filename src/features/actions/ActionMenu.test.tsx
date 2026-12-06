@@ -5,7 +5,7 @@ import { ContextMenu } from "../../design/primitives";
 import { ActionMenuItems } from "./ActionMenu";
 import type { RepoAction } from "./registry";
 
-vi.mock("../../design/platform", () => ({ isMac: () => false }));
+vi.mock("../../design/platform", () => ({ isMac: () => false, isWindows: () => false }));
 
 const action = (over: Partial<RepoAction> & Pick<RepoAction, "id" | "title">): RepoAction => ({
   description: "d",

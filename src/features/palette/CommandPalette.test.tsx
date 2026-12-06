@@ -33,7 +33,7 @@ import { useRepoDialogs } from "../welcome/repoDialogs";
 import { PaletteHost } from "./CommandPalette";
 import { usePalette } from "./store";
 
-vi.mock("../../design/platform", () => ({ isMac: vi.fn(() => false) }));
+vi.mock("../../design/platform", () => ({ isMac: vi.fn(() => false), isWindows: () => false }));
 vi.mock("../../ipc/repo", () => ({
   openRepository: vi.fn(),
   pickDirectory: vi.fn(),

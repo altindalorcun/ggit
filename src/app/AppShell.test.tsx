@@ -16,7 +16,7 @@ import { AppShell } from "./AppShell";
 import { createQueryClient } from "./queryClient";
 import { NEW_TAB_ID, useTabs } from "./store/tabs";
 
-vi.mock("../design/platform", () => ({ isMac: vi.fn(() => false) }));
+vi.mock("../design/platform", () => ({ isMac: vi.fn(() => false), isWindows: () => false }));
 vi.mock("../ipc/commands", () => ({
   appInfo: vi.fn(async () => ({
     appVersion: "0.1.0",

@@ -61,13 +61,20 @@ pub fn mergetool_config(repo: &Repo) -> Result<MergetoolConfig, RepoError> {
 /// them). In `$TMPDIR` they are harmless. The user's other `mergetool.*` settings apply.
 ///
 /// Refused before git runs:
-/// - `mergetoolUnavailable` when no tool is configured, or the tool needs a terminal
-///   (`vimdiff*`, `nvimdiff*`, `emerge*`);
+/// - `mergetoolUnavailable` on Windows, where Cancel could not stop the tool yet (no job
+///   object kills its process tree), when no tool is configured, or when the tool needs a
+///   terminal (`vimdiff*`, `nvimdiff*`, `emerge*`);
 /// - `conflictUnsupported` unless both sides have the file (`BothModified`,
 ///   `BothAdded`) as a regular file: for a delete/modify conflict, a symlink or a
 ///   submodule git mergetool asks on stdin instead of starting the tool;
 /// - `notConflicted` / `invalidPath` as for [`conflict_file`].
 pub fn plan_mergetool(repo: &Repo, path: &str) -> Result<OpPlan, RepoError> {
+    // TODO(windows): offer it once a job object lets Cancel stop the tool (cli/stream.rs).
+    if cfg!(windows) {
+        return Err(RepoError::MergetoolUnavailable(
+            "the external mergetool isn't supported on Windows yet".into(),
+        ));
+    }
     let config = mergetool_config(repo)?;
     let Some(tool) = config.tool.as_deref() else {
         return Err(RepoError::MergetoolUnavailable(

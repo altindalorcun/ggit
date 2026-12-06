@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { SHORTCUTS } from "../../app/shortcuts";
 import { useTabs } from "../../app/store/tabs";
 import type { RepoTab } from "../../app/store/tabs";
+import { isWindows } from "../../design/platform";
 import { toast } from "../../design/primitives";
 import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
@@ -353,7 +354,9 @@ export function useConflictActions(tab: RepoTab): {
   const openDialog = useActionDialogs((s) => s.open);
   const config = useMergetoolConfig(tab.repoId);
   let noTool: Reason | undefined;
-  if (config.data === undefined) noTool = config.error ? undefined : reason("loading");
+  // Cancel can't stop the tool on Windows yet (the backend refuses it there too).
+  if (isWindows()) noTool = reason("mergetoolWindows");
+  else if (config.data === undefined) noTool = config.error ? undefined : reason("loading");
   else if (config.data.tool === null) noTool = reason("noMergetool");
   return {
     sides: (paths) => [

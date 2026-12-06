@@ -3285,6 +3285,14 @@ mod tests {
         let config = f.s.mergetool_config(&f.id).await.unwrap();
         assert_eq!(config.tool.as_deref(), Some("fake"));
         assert!(config.gui);
+        if cfg!(windows) {
+            // Cancel can't stop the tool there yet: every mergetool plan is refused.
+            assert_eq!(
+                kind(f.s.plan_mergetool(&f.id, "a.txt".into()).await),
+                K::MergetoolUnavailable
+            );
+            return;
+        }
         let plan = f.s.plan_mergetool(&f.id, "a.txt".into()).await.unwrap();
         assert_eq!(
             plan.commands[0].args,
@@ -3345,6 +3353,8 @@ mod tests {
         assert!(c.refs && c.worktree, "{c:?}");
     }
 
+    // Every mergetool plan is refused on Windows (`plan_mergetool`).
+    #[cfg(not(windows))]
     #[tokio::test]
     async fn mergetool_is_refused_once_the_file_was_resolved_after_the_preview() {
         let f = fixture().await;

@@ -642,6 +642,7 @@
       "conflictsLeft": "Önce tüm çakışmaları çözün.",
       "unstagedChanges": "Önce stage edilmemiş değişiklikleri stage edin veya atın.",
       "noMergetool": "Harici bir mergetool kullanmak için git yapılandırmanızda merge.tool ayarını yapın",
+      "mergetoolWindows": "Harici mergetool henüz Windows'ta desteklenmiyor",
       "mergetool": "Mergetool açık. Önce onu kapatın ya da beklemeyi durdurun."
     },
     "fetch": {

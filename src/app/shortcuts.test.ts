@@ -4,7 +4,7 @@ import { isMac } from "../design/platform";
 import { matchesShortcut, SHORTCUTS, useGlobalShortcuts } from "./shortcuts";
 import type { ShortcutHandlers } from "./shortcuts";
 
-vi.mock("../design/platform", () => ({ isMac: vi.fn(() => false) }));
+vi.mock("../design/platform", () => ({ isMac: vi.fn(() => false), isWindows: () => false }));
 
 /** A binding in a canonical form: modifiers sorted, key lower-cased. */
 function canonical(binding: string): string {

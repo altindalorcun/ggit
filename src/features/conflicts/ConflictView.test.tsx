@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { createQueryClient } from "../../app/queryClient";
 import { DETAIL_REGION_ID } from "../../app/regions";
 import type { RepoTab } from "../../app/store/tabs";
+import { isWindows } from "../../design/platform";
 import { Toaster, toast } from "../../design/primitives";
 import { initI18n } from "../../i18n";
 import type { ConflictFile } from "../../ipc/bindings/ConflictFile";
@@ -53,6 +54,10 @@ vi.mock("../../ipc/repo", () => ({
   runPlan: vi.fn(),
 }));
 vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
+vi.mock("../../design/platform", async (original) => ({
+  ...(await original<typeof import("../../design/platform")>()),
+  isWindows: vi.fn(() => false),
+}));
 
 const REPO = "/r/c";
 const TAB: RepoTab = { id: `tab:${REPO}`, repoId: REPO, path: REPO, name: "c" };
@@ -841,6 +846,24 @@ describe("ConflictView", () => {
       );
       await user.click(mergetoolButton());
       expect(planMergetool).not.toHaveBeenCalled();
+    });
+
+    it("is disabled on Windows, where Cancel couldn't stop it yet, saying so", async () => {
+      vi.mocked(isWindows).mockReturnValue(true);
+      try {
+        const user = userEvent.setup();
+        renderView();
+        await loaded();
+        await waitFor(() => expect(mergetoolButton()).toHaveAttribute("aria-disabled", "true"));
+        act(() => mergetoolButton().focus());
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(
+          "The external mergetool isn't supported on Windows yet",
+        );
+        await user.click(mergetoolButton());
+        expect(planMergetool).not.toHaveBeenCalled();
+      } finally {
+        vi.mocked(isWindows).mockReturnValue(false);
+      }
     });
 
     it("waits for the tool (named, escaped) with Cancel, which stops waiting", async () => {

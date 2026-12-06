@@ -67,7 +67,7 @@ vi.mock("../../ipc/repo", () => ({
   getMergetoolConfig: vi.fn(),
 }));
 vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
-vi.mock("../../design/platform", () => ({ isMac: () => true }));
+vi.mock("../../design/platform", () => ({ isMac: () => true, isWindows: () => false }));
 
 const TAB: RepoTab = { id: "tab:/r/a", repoId: "/r/a", path: "/r/a", name: "a" };
 

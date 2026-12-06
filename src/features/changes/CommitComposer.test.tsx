@@ -40,7 +40,7 @@ vi.mock("../../ipc/repo", () => ({
   runPlan: vi.fn(),
 }));
 vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
-vi.mock("../../design/platform", () => ({ isMac: vi.fn(() => true) }));
+vi.mock("../../design/platform", () => ({ isMac: vi.fn(() => true), isWindows: () => false }));
 
 const REPO = "/r/a";
 const TAB = "tab:/r/a";

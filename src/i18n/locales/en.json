@@ -642,6 +642,7 @@
       "conflictsLeft": "Resolve all conflicts first.",
       "unstagedChanges": "Stage or discard the unstaged changes first.",
       "noMergetool": "Set merge.tool in your git config to use an external mergetool",
+      "mergetoolWindows": "The external mergetool isn't supported on Windows yet",
       "mergetool": "The mergetool is open. Close it, or stop waiting for it, first."
     },
     "fetch": {

@@ -43,7 +43,7 @@ vi.mock("../../ipc/repo", () => ({
 }));
 vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
 vi.mock("../../ipc/events", () => ({ onOpProgress: vi.fn() }));
-vi.mock("../../design/platform", () => ({ isMac: () => true }));
+vi.mock("../../design/platform", () => ({ isMac: () => true, isWindows: () => false }));
 
 const MAIN = "a".repeat(40);
 

@@ -427,3 +427,6 @@ After 5.6, run a whole-branch review (correctness, Review Focus items 1–5, i18
 - Skip-commit during a rebase (`rebase --skip` loses a commit).
 - Continue and abort for cherry-pick and revert started in a terminal; the banner stays neutral for them.
 - The Settings mergetool picker (Phase 6 passes `--tool=`).
+- The external mergetool on Windows: Cancel can't stop it without a job object (see the
+  `TODO(windows)` in `cli/stream.rs` and `cli/mod.rs`), so Open in Mergetool is disabled
+  there with a tooltip, and `plan_mergetool` refuses with `mergetoolUnavailable`.

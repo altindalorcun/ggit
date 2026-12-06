@@ -288,6 +288,11 @@ Known limit: GUI launchers that hand off to another process (macOS `opendiff` â†
 `code --wait`, `bcomp`) may stay open after Cancel; ggit stops waiting but cannot close
 that window.
 
+Windows: not offered yet. Cancel can't stop the tool there (no job object kills its
+process tree), so Open in Mergetool is disabled with the tooltip "The external mergetool
+isn't supported on Windows yet", and the backend refuses the plan (`mergetoolUnavailable`).
+On Windows, check only that the button is disabled with that tooltip.
+
 ### M29. Pull --rebase conflict, resolve, Continue Rebase
 1. Make a local commit and push a conflicting commit to the upstream from another clone.
 2. Pull with Rebase (`pull.rebase=true`, or Rebase in the diverged dialog).
@@ -359,7 +364,7 @@ cut off or overlaps at the window's minimum width; tooltips still show the git c
 | M25 | Force push with lease against a moved remote | macOS | | |
 | M26 | Linux askpass under Wayland and X11 with an `ssh-agent` passphrase | Linux | | |
 | M27 | Resolve by hunk in the native window, including a CRLF file | macOS | | |
-| M28 | External mergetool opens, and Cancel stops the wait | macOS, Linux | | |
+| M28 | External mergetool opens, and Cancel stops the wait (Windows: disabled, with why) | macOS, Linux, Windows | | |
 | M29 | Pull --rebase conflict, resolve, Continue Rebase | macOS | | |
 | M30 | Stash pop conflict resolved with Take Theirs | macOS | | |
 | M31 | Turkish locale pass over the Conflict View | macOS | | |
