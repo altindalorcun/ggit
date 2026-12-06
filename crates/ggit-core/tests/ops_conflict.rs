@@ -526,6 +526,15 @@ async fn resolve_hunks_byte_exact_both() {
     let t = conflicted("a\nb\nc\n", "a\nOURS\nc\n", "a\nTHEIRS\nc\n");
     let want = b"a\nOURS\nTHEIRS\nc\n";
     resolve_and_check(&t, &[HunkChoice::Both], want, want).await;
+
+    // Theirs emptied the file: the conflict is last and the theirs stage is the empty
+    // blob, but ours' text ends the result, so its final newline stays.
+    let t = conflicted("x\n", "o\n", "");
+    let f = read(&t, "f");
+    assert_eq!(blob(&t, &f.theirs.clone().unwrap().oid), b"");
+    resolve_and_check(&t, &[HunkChoice::Both], b"o\n", b"o\n").await;
+    let t = conflicted("x\n", "o\n", "");
+    resolve_and_check(&t, &[HunkChoice::Theirs], b"", b"").await;
 }
 
 #[tokio::test]
@@ -614,6 +623,28 @@ async fn resolve_text_crlf_converts_newlines() {
     assert_resolved(&t, "f");
     assert_eq!(worktree(&t, "f").unwrap(), b"a\r\nmerged\r\nc\r\n");
     assert_eq!(staged(&t, "f"), b"a\nmerged\nc\n");
+}
+
+#[tokio::test]
+async fn resolve_text_crlf_keeps_existing_crlf() {
+    let t = test_repo();
+    t.git(&["config", "core.autocrlf", "true"]);
+    conflict_in(
+        &t,
+        "f",
+        "a\nb\nc\n",
+        "a\nOURS\nc\n",
+        "a\nTHEIRS\nc\n",
+        &["core.autocrlf=true"],
+    );
+    let f = read(&t, "f");
+    let repo = open(t.path()).unwrap();
+    let text = "a\r\nbare\nkept\r\nc\n";
+    let plan = plan_resolve_text(&repo, "f", text, f.worktree_oid.as_deref()).unwrap();
+    run(&t, &plan).await.unwrap();
+    assert_resolved(&t, "f");
+    assert_eq!(worktree(&t, "f").unwrap(), b"a\r\nbare\r\nkept\r\nc\r\n");
+    assert_eq!(staged(&t, "f"), b"a\nbare\nkept\nc\n");
 }
 
 #[tokio::test]

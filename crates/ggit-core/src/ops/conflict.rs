@@ -233,6 +233,37 @@ fn compose(regions: &[Region], choices: &[HunkChoice], eol: Eol) -> String {
     out
 }
 
+/// The side whose text ends the composed result when `region` is the file's last
+/// region and resolves to `choice`: `None` when that is not a conflict or its chosen
+/// text is empty (the result then ends with earlier text, or is empty).
+fn ending_side(region: &Region, choice: HunkChoice) -> Option<Side> {
+    let Region::Conflict { ours, theirs, .. } = region else {
+        return None;
+    };
+    let ours = (!ours.is_empty()).then_some(Side::Ours);
+    let theirs = (!theirs.is_empty()).then_some(Side::Theirs);
+    match choice {
+        HunkChoice::Ours => ours,
+        HunkChoice::Theirs => theirs,
+        HunkChoice::Both => theirs.or(ours),
+    }
+}
+
+/// `text` with every bare `\n` (one not already preceded by `\r`) turned into `\r\n`;
+/// an existing `\r\n` stays as it is.
+fn to_crlf(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + text.len() / 16);
+    let mut prev = None;
+    for c in text.chars() {
+        if c == '\n' && prev != Some('\r') {
+            out.push('\r');
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+    out
+}
+
 /// Removes one trailing `\r\n` or `\n`.
 fn strip_line_break(text: &mut String) {
     if text.ends_with("\r\n") {
@@ -268,9 +299,10 @@ fn replace_plan(
 
 /// Resolves `path` with one choice per conflict region, in file order. The new bytes
 /// are the Common texts verbatim plus each chosen side (see [`HunkChoice`]); when the
-/// file ends in a conflict and the stage of the side that ends the result (theirs for
-/// `Both`) has no final newline, the line break git added inside the markers is
-/// dropped, so the result equals that stage byte for byte.
+/// file ends in a conflict and the stage of the side whose (non-empty) text ends the
+/// result (theirs for `Both`, or ours when theirs' text is empty) has no final newline,
+/// the line break git added inside the markers is dropped, so the result equals that
+/// stage byte for byte.
 ///
 /// `conflictChanged` when the file is no longer `expected` (its working-tree blob id)
 /// or the region count is not `choices.len()`; `conflictUnsupported` for a gitlink or a
@@ -291,10 +323,11 @@ pub fn plan_resolve_hunks(
         return Err(RepoError::ConflictChanged(path.to_string()));
     }
     let mut new = compose(&target.regions, choices, target.eol);
-    if let (Some(Region::Conflict { .. }), Some(last)) = (target.regions.last(), choices.last()) {
-        let stage = match last {
-            HunkChoice::Ours => &target.file.ours,
-            HunkChoice::Theirs | HunkChoice::Both => &target.file.theirs,
+    if let (Some(region), Some(&last)) = (target.regions.last(), choices.last()) {
+        let stage = match ending_side(region, last) {
+            Some(Side::Ours) => &target.file.ours,
+            Some(Side::Theirs) => &target.file.theirs,
+            None => &None,
         };
         if let Some(stage) = stage {
             let id = gix::ObjectId::from_hex(stage.oid.as_bytes()).map_err(git_err)?;
@@ -308,9 +341,9 @@ pub fn plan_resolve_hunks(
     replace_plan(repo, path, &target.raw, new.as_bytes())
 }
 
-/// Resolves `path` to `text`: every `\n` becomes `\r\n` when the file's line endings
-/// are CRLF, otherwise the text is kept as given (a `\r` already in it stays). The same
-/// checks and invocations as [`plan_resolve_hunks`].
+/// Resolves `path` to `text`: when the file's line endings are CRLF, every bare `\n`
+/// becomes `\r\n` (an existing `\r\n` stays); otherwise the text is kept as given.
+/// The same checks and invocations as [`plan_resolve_hunks`].
 pub fn plan_resolve_text(
     repo: &Repo,
     path: &str,
@@ -319,7 +352,7 @@ pub fn plan_resolve_text(
 ) -> Result<OpPlan, RepoError> {
     let target = text_target(repo, path, expected)?;
     let new = if target.eol == Eol::Crlf {
-        text.replace('\n', "\r\n")
+        to_crlf(text)
     } else {
         text.to_string()
     };
@@ -393,6 +426,30 @@ mod tests {
         assert_eq!(compose(&regions, &[Both], Eol::Mixed), "o\nt\r\n");
         let empty_ours = [conflict("", "t\n")];
         assert_eq!(compose(&empty_ours, &[Both], Eol::Lf), "t\n");
+    }
+
+    #[test]
+    fn the_last_non_empty_chosen_text_ends_the_result() {
+        use HunkChoice::*;
+        let both = conflict("o\n", "t\n");
+        assert_eq!(ending_side(&both, Ours), Some(Side::Ours));
+        assert_eq!(ending_side(&both, Theirs), Some(Side::Theirs));
+        assert_eq!(ending_side(&both, Both), Some(Side::Theirs));
+        let theirs_empty = conflict("o\n", "");
+        assert_eq!(ending_side(&theirs_empty, Both), Some(Side::Ours));
+        assert_eq!(ending_side(&theirs_empty, Theirs), None);
+        let ours_empty = conflict("", "t\n");
+        assert_eq!(ending_side(&ours_empty, Ours), None);
+        assert_eq!(ending_side(&conflict("", ""), Both), None);
+        assert_eq!(ending_side(&common("c\n"), Both), None);
+    }
+
+    #[test]
+    fn to_crlf_converts_only_bare_line_feeds() {
+        assert_eq!(to_crlf("a\nb\r\nc\n"), "a\r\nb\r\nc\r\n");
+        assert_eq!(to_crlf("\n\r\n\n"), "\r\n\r\n\r\n");
+        assert_eq!(to_crlf("x\ry"), "x\ry");
+        assert_eq!(to_crlf(""), "");
     }
 
     #[test]
