@@ -10,7 +10,7 @@ use super::index::{path_commands, validated};
 use super::patch::replace_file_patch;
 use super::{invocation, OpKind, OpPlan};
 use crate::cli::GitInvocation;
-use crate::conflict::{bytes_oid, conflict_file, ConflictFile, ConflictText, Eol, Region};
+use crate::conflict::{bytes_oid, conflict_file, ConflictText, Eol, Region};
 use crate::diff::worktree::{check_round_trip, to_git_form};
 use crate::paths::resolve_worktree_path;
 use crate::repo::{operation, Repo, RepoError, RepoOperation};
@@ -155,11 +155,13 @@ pub fn plan_mark_resolved(repo: &Repo, paths: &[String]) -> Result<OpPlan, RepoE
 
 /// A conflicted file with a text view, as the UI was shown it.
 struct TextTarget {
-    file: ConflictFile,
     /// The working-tree bytes the regions were parsed from.
     raw: Vec<u8>,
     eol: Eol,
     regions: Vec<Region>,
+    /// See `ConflictText::Regions`.
+    ours_no_final_newline: bool,
+    theirs_no_final_newline: bool,
 }
 
 /// Re-reads the conflict at `path` for a text plan. `conflictUnsupported` for a
@@ -175,8 +177,19 @@ fn text_target(repo: &Repo, path: &str, expected: Option<&str>) -> Result<TextTa
     if file.worktree_oid.as_deref() != expected {
         return Err(changed());
     }
-    let (eol, regions) = match &file.text {
-        ConflictText::Regions { eol, regions } => (*eol, regions.clone()),
+    let (eol, regions, ours_no_final_newline, theirs_no_final_newline) = match &file.text {
+        ConflictText::Regions {
+            eol,
+            regions,
+            ours_no_final_newline,
+            theirs_no_final_newline,
+            ..
+        } => (
+            *eol,
+            regions.clone(),
+            *ours_no_final_newline,
+            *theirs_no_final_newline,
+        ),
         ConflictText::Unavailable { .. } => {
             return Err(RepoError::ConflictUnsupported(format!(
                 "{path} has no text view; take a side or mark it resolved"
@@ -191,10 +204,11 @@ fn text_target(repo: &Repo, path: &str, expected: Option<&str>) -> Result<TextTa
         return Err(changed());
     }
     Ok(TextTarget {
-        file,
         raw,
         eol,
         regions,
+        ours_no_final_newline,
+        theirs_no_final_newline,
     })
 }
 
@@ -324,18 +338,13 @@ pub fn plan_resolve_hunks(
     }
     let mut new = compose(&target.regions, choices, target.eol);
     if let (Some(region), Some(&last)) = (target.regions.last(), choices.last()) {
-        let stage = match ending_side(region, last) {
-            Some(Side::Ours) => &target.file.ours,
-            Some(Side::Theirs) => &target.file.theirs,
-            None => &None,
+        let strip = match ending_side(region, last) {
+            Some(Side::Ours) => target.ours_no_final_newline,
+            Some(Side::Theirs) => target.theirs_no_final_newline,
+            None => false,
         };
-        if let Some(stage) = stage {
-            let id = gix::ObjectId::from_hex(stage.oid.as_bytes()).map_err(git_err)?;
-            let g = repo.gix();
-            let blob = g.find_object(id).map_err(git_err)?;
-            if !blob.data.ends_with(b"\n") {
-                strip_line_break(&mut new);
-            }
+        if strip {
+            strip_line_break(&mut new);
         }
     }
     replace_plan(repo, path, &target.raw, new.as_bytes())

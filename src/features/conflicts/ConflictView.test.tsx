@@ -82,7 +82,11 @@ const REGIONS: Region[] = [
   common("z\n"),
 ];
 
-function fileOf(text: ConflictFile["text"], oid: string | null = OID): ConflictFile {
+function fileOf(
+  text: ConflictFile["text"],
+  oid: string | null = OID,
+  markerCount = 0,
+): ConflictFile {
   const stage = { oid: "b".repeat(40), mode: 0o100644 };
   return {
     path: PATH,
@@ -92,11 +96,26 @@ function fileOf(text: ConflictFile["text"], oid: string | null = OID): ConflictF
     theirs: stage,
     worktreeOid: oid,
     text,
+    markerCount,
   };
 }
 
-const regionsFile = (oid: string | null = OID) =>
-  fileOf({ kind: "regions", eol: "lf", regions: REGIONS }, oid);
+type RegionsText = Extract<ConflictFile["text"], { kind: "regions" }>;
+
+const regionsText = (extra: Partial<RegionsText> = {}): RegionsText => ({
+  kind: "regions",
+  eol: "lf",
+  regions: REGIONS,
+  markerSize: 7,
+  oursNoFinalNewline: false,
+  theirsNoFinalNewline: false,
+  ...extra,
+});
+
+/** REGIONS on disk: three marker lines for conflict 1, four (with base) for conflict 2. */
+const REGIONS_MARKERS = 7;
+
+const regionsFile = (oid: string | null = OID) => fileOf(regionsText(), oid, REGIONS_MARKERS);
 const unavailableFile = (reason: TextUnavailable) => fileOf({ kind: "unavailable", reason });
 
 const plan = (id: string): OpPlanView => ({
@@ -304,7 +323,7 @@ describe("ConflictView", () => {
   it("offers no result editor for a file that mixes line endings, and says why", async () => {
     const user = userEvent.setup();
     vi.mocked(getConflict).mockResolvedValue(
-      fileOf({ kind: "regions", eol: "mixed", regions: REGIONS }),
+      fileOf(regionsText({ eol: "mixed" }), OID, REGIONS_MARKERS),
     );
     renderView();
     await loaded();

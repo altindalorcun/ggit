@@ -366,7 +366,7 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
   function openEditor() {
     if (file?.text.kind !== "regions" || mixedEol) return;
     // A textarea's value has LF line breaks; a CRLF file gets them back from the backend.
-    const prefill = composeResult(file.text.regions, choices, file.text.eol).replace(/\r\n/g, "\n");
+    const prefill = composeResult(file.text, choices).replace(/\r\n/g, "\n");
     setEditor({ text: prefill, prefill });
   }
 

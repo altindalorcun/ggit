@@ -121,8 +121,21 @@ pub enum TextUnavailable {
 )]
 #[ts(export)]
 pub enum ConflictText {
-    Regions { eol: Eol, regions: Vec<Region> },
-    Unavailable { reason: TextUnavailable },
+    Regions {
+        eol: Eol,
+        regions: Vec<Region>,
+        /// The path's `conflict-marker-size` (7 unless its attributes set another).
+        marker_size: u32,
+        /// The file ends inside a conflict and the ours stage has no final newline: git
+        /// added one to ours' text between the markers, so a result that ends with ours'
+        /// text drops one trailing line break (and then equals that stage byte for byte).
+        ours_no_final_newline: bool,
+        /// The same for theirs.
+        theirs_no_final_newline: bool,
+    },
+    Unavailable {
+        reason: TextUnavailable,
+    },
 }
 
 /// A path with unmerged index stages.
@@ -138,6 +151,11 @@ pub struct ConflictFile {
     /// Git blob id of the raw working-tree bytes (None: absent). The UI echoes it back as `expected`.
     pub worktree_oid: Option<String>,
     pub text: ConflictText,
+    /// Lines of the working-tree file that are conflict markers of the path's marker size
+    /// (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`), in a conflict block or stray; 0 when
+    /// the text was not inspected (absent, binary, over 8 MiB, not UTF-8, a symlink or a
+    /// submodule).
+    pub marker_count: u32,
 }
 
 /// A side of the operation, for the conflict header.
@@ -269,38 +287,67 @@ fn marker_size(
     Ok(size.filter(|n| *n > 0).unwrap_or(DEFAULT_MARKER_SIZE))
 }
 
-/// The text view of a regular working-tree file's `raw` bytes (at most 8 MiB).
+/// Whether the stage `stage` (when present) has no final newline.
+fn lacks_final_newline(
+    g: &gix::Repository,
+    stage: Option<(gix::ObjectId, gix::index::entry::Mode)>,
+) -> Result<bool, RepoError> {
+    let Some((id, _)) = stage else {
+        return Ok(false);
+    };
+    let blob = g.find_object(id).map_err(git_err)?;
+    Ok(!blob.data.ends_with(b"\n"))
+}
+
+/// The text view of a regular working-tree file's `raw` bytes (at most 8 MiB), and its
+/// count of marker lines (0 when the bytes are not text). `stages` are the base, ours and
+/// theirs stages.
 fn file_text(
     repo: &Repo,
     g: &gix::Repository,
     index: &gix::index::State,
     path: &str,
     raw: &[u8],
-) -> Result<ConflictText, RepoError> {
-    let unavailable = |reason| Ok(ConflictText::Unavailable { reason });
+    stages: &[Option<(gix::ObjectId, gix::index::entry::Mode)>; 3],
+) -> Result<(ConflictText, u32), RepoError> {
+    let unavailable = |reason, count| Ok((ConflictText::Unavailable { reason }, count));
     if raw.contains(&0) {
-        return unavailable(TextUnavailable::Binary);
+        return unavailable(TextUnavailable::Binary, 0);
     }
     let Ok(text) = std::str::from_utf8(raw) else {
-        return unavailable(TextUnavailable::NotUtf8);
+        return unavailable(TextUnavailable::NotUtf8, 0);
     };
+    let size = marker_size(g, index, path)?;
+    let count = u32::try_from(markers::count_markers(text, size)).unwrap_or(u32::MAX);
     let round_trips = to_git_form(g, path, raw)
         .and_then(|git_form| check_round_trip(repo, path, raw, &git_form))
         .is_ok();
     if !round_trips {
-        return unavailable(TextUnavailable::Conversion);
+        return unavailable(TextUnavailable::Conversion, count);
     }
-    let size = marker_size(g, index, path)?;
     if !markers::has_start_marker(text, size) {
-        return unavailable(TextUnavailable::NoMarkers);
+        return unavailable(TextUnavailable::NoMarkers, count);
     }
-    match parse_markers(text, size) {
-        Some(regions) => Ok(ConflictText::Regions {
-            eol: markers::detect_eol(raw),
-            regions,
-        }),
-        None => unavailable(TextUnavailable::Malformed),
-    }
+    let Some(regions) = parse_markers(text, size) else {
+        return unavailable(TextUnavailable::Malformed, count);
+    };
+    let ends_in_conflict = matches!(regions.last(), Some(Region::Conflict { .. }));
+    let (ours_no_final_newline, theirs_no_final_newline) = if ends_in_conflict {
+        (
+            lacks_final_newline(g, stages[1])?,
+            lacks_final_newline(g, stages[2])?,
+        )
+    } else {
+        (false, false)
+    };
+    let text = ConflictText::Regions {
+        eol: markers::detect_eol(raw),
+        regions,
+        marker_size: u32::try_from(size).unwrap_or(u32::MAX),
+        ours_no_final_newline,
+        theirs_no_final_newline,
+    };
+    Ok((text, count))
 }
 
 /// The conflict at `path` (repo-relative): its stages, kind, working-tree blob id and
@@ -334,8 +381,8 @@ pub fn conflict_file(repo: &Repo, path: &str) -> Result<ConflictFile, RepoError>
     };
     let has_mode = |mode: Mode| stages.iter().flatten().any(|(_, m)| *m == mode);
     let (worktree, worktree_oid) = read_worktree(&g, &full, path)?;
-    let unavailable = |reason| ConflictText::Unavailable { reason };
-    let text = if has_mode(Mode::COMMIT) {
+    let unavailable = |reason| (ConflictText::Unavailable { reason }, 0);
+    let (text, marker_count) = if has_mode(Mode::COMMIT) {
         unavailable(TextUnavailable::Submodule)
     } else if has_mode(Mode::SYMLINK) || matches!(worktree, Worktree::Symlink) {
         unavailable(TextUnavailable::Symlink)
@@ -344,7 +391,7 @@ pub fn conflict_file(repo: &Repo, path: &str) -> Result<ConflictFile, RepoError>
             Worktree::Absent => unavailable(TextUnavailable::Absent),
             Worktree::TooLarge => unavailable(TextUnavailable::TooLarge),
             Worktree::Symlink => unavailable(TextUnavailable::Symlink),
-            Worktree::Bytes(raw) => file_text(repo, &g, &index, path, &raw)?,
+            Worktree::Bytes(raw) => file_text(repo, &g, &index, path, &raw, &stages)?,
         }
     };
     let info = |s: Option<(gix::ObjectId, Mode)>| {
@@ -362,6 +409,7 @@ pub fn conflict_file(repo: &Repo, path: &str) -> Result<ConflictFile, RepoError>
         theirs: info(theirs),
         worktree_oid,
         text,
+        marker_count,
     })
 }
 

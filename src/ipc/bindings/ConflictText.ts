@@ -6,4 +6,18 @@ import type { TextUnavailable } from "./TextUnavailable";
 /**
  * A conflicted file's working-tree text.
  */
-export type ConflictText = { "kind": "regions", eol: Eol, regions: Array<Region>, } | { "kind": "unavailable", reason: TextUnavailable, };
+export type ConflictText = { "kind": "regions", eol: Eol, regions: Array<Region>, 
+/**
+ * The path's `conflict-marker-size` (7 unless its attributes set another).
+ */
+markerSize: number, 
+/**
+ * The file ends inside a conflict and the ours stage has no final newline: git
+ * added one to ours' text between the markers, so a result that ends with ours'
+ * text drops one trailing line break (and then equals that stage byte for byte).
+ */
+oursNoFinalNewline: boolean, 
+/**
+ * The same for theirs.
+ */
+theirsNoFinalNewline: boolean, } | { "kind": "unavailable", reason: TextUnavailable, };

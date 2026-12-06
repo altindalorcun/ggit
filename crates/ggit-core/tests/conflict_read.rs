@@ -64,7 +64,7 @@ fn read(t: &TestRepo, path: &str) -> ConflictFile {
 
 fn regions(file: &ConflictFile) -> (Eol, Vec<Region>) {
     match &file.text {
-        ConflictText::Regions { eol, regions } => (*eol, regions.clone()),
+        ConflictText::Regions { eol, regions, .. } => (*eol, regions.clone()),
         other => panic!("expected regions, got {other:?}"),
     }
 }
@@ -249,6 +249,99 @@ fn marker_size_attribute() {
             theirs_label: "feat".into(),
         }]
     );
+}
+
+/// `(marker_size, ours_no_final_newline, theirs_no_final_newline)` of a text view.
+fn regions_extra(file: &ConflictFile) -> (u32, bool, bool) {
+    match &file.text {
+        ConflictText::Regions {
+            marker_size,
+            ours_no_final_newline,
+            theirs_no_final_newline,
+            ..
+        } => (
+            *marker_size,
+            *ours_no_final_newline,
+            *theirs_no_final_newline,
+        ),
+        other => panic!("expected regions, got {other:?}"),
+    }
+}
+
+#[test]
+fn marker_size_is_reported_with_the_regions() {
+    let t = conflicted("a\nb\nc\n", "a\nOURS\nc\n", "a\nTHEIRS\nc\n");
+    assert_eq!(regions_extra(&read(&t, "f")).0, 7);
+
+    let t = test_repo();
+    t.commit(
+        ".gitattributes",
+        "*.md conflict-marker-size=10\n",
+        "attributes",
+    );
+    conflict_in(&t, "d.md", "x\n", "Ours\n", "Theirs\n", &[]);
+    let f = read(&t, "d.md");
+    assert_eq!(regions_extra(&f).0, 10);
+    // Seven-character runs are content for this path: only the three long markers count.
+    assert_eq!(f.marker_count, 3);
+}
+
+#[test]
+fn final_newline_flags_follow_the_stages_when_the_file_ends_in_a_conflict() {
+    // Neither side ends with a newline: git added one to each inside the markers.
+    let t = conflicted("a\nb", "a\nOURS", "a\nTHEIRS");
+    let f = read(&t, "f");
+    assert!(matches!(
+        regions(&f).1.last(),
+        Some(Region::Conflict { .. })
+    ));
+    assert_eq!(regions_extra(&f), (7, true, true));
+
+    let t = conflicted("a\nb", "a\nOURS\n", "a\nTHEIRS");
+    assert_eq!(regions_extra(&read(&t, "f")), (7, false, true));
+
+    // The file ends in common text: nothing was added.
+    let t = conflicted("a\nb\nc", "a\nOURS\nc", "a\nTHEIRS\nc");
+    assert_eq!(regions_extra(&read(&t, "f")), (7, false, false));
+}
+
+#[test]
+fn marker_count_covers_regions_stray_and_malformed_markers() {
+    let t = conflicted("a\nb\nc\n", "a\nOURS\nc\n", "a\nTHEIRS\nc\n");
+    assert_eq!(read(&t, "f").marker_count, 3);
+
+    let t = test_repo();
+    conflict_in(
+        &t,
+        "f",
+        "a\nb\nc\n",
+        "a\nOURS\nc\n",
+        "a\nTHEIRS\nc\n",
+        &["merge.conflictStyle=diff3"],
+    );
+    assert_eq!(read(&t, "f").marker_count, 4);
+
+    let cases: [(&[u8], TextUnavailable, u32); 4] = [
+        (b"a\nresolved\nc\n", TextUnavailable::NoMarkers, 0),
+        (
+            b"a\n=======\nb\n>>>>>>> feat\n",
+            TextUnavailable::NoMarkers,
+            2,
+        ),
+        (b"a\n<<<<<<< HEAD\nOURS\nc\n", TextUnavailable::Malformed, 1),
+        (
+            b"<<<<<<< HEAD\n\xe9\n=======\n>>>>>>> x\n",
+            TextUnavailable::NotUtf8,
+            0,
+        ),
+    ];
+    for (bytes, reason, count) in cases {
+        let f = read(&conflict_with_worktree(bytes), "f");
+        assert_eq!(unavailable(&f), reason, "{bytes:?}");
+        assert_eq!(f.marker_count, count, "{bytes:?}");
+    }
+    let binary = conflicted("a\0b\n", "a\0OURS\n", "a\0THEIRS\n");
+    assert_eq!(read(&binary, "f").marker_count, 0);
 }
 
 #[test]

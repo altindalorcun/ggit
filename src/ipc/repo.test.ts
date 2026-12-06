@@ -305,6 +305,7 @@ describe("conflict ipc wrappers", () => {
       theirs: { oid: "b".repeat(40), mode: 0o100644 },
       worktreeOid: "c".repeat(40),
       text: { kind: "unavailable", reason: "noMarkers" },
+      markerCount: 0,
     };
     let calls = record(file);
     await expect(getConflict("/r", "a.txt")).resolves.toEqual(file);

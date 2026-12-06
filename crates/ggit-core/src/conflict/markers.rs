@@ -53,6 +53,14 @@ pub(crate) fn has_start_marker(text: &str, marker_size: usize) -> bool {
         .any(|line| matches!(marker(line, marker_size), Some(Marker::Start(_))))
 }
 
+/// How many lines of `text` are conflict markers of `marker_size` characters (`<`, `|`,
+/// `=` or `>`, as [`parse_markers`] reads them), wherever they are: in a block or stray.
+pub(crate) fn count_markers(text: &str, marker_size: usize) -> usize {
+    text.split_inclusive('\n')
+        .filter(|line| marker(line, marker_size).is_some())
+        .count()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     Outside,
@@ -254,6 +262,17 @@ mod tests {
         assert!(!has_start_marker("<<<<<<< HEAD\n", 10));
         assert!(has_start_marker("x\n<<<<<<<\n", 7));
         assert!(!has_start_marker("=======\n>>>>>>> x\n", 7));
+    }
+
+    #[test]
+    fn counts_marker_lines_of_the_size() {
+        let block = "a\n<<<<<<< HEAD\nO\n||||||| base\nB\n=======\nT\n>>>>>>> feat\nz\n";
+        assert_eq!(count_markers(block, 7), 4);
+        // Stray markers count; longer runs, a separator with a label and plain text don't.
+        assert_eq!(count_markers(">>>>>>> x\r\n=======\n", 7), 2);
+        assert_eq!(count_markers("<<<<<<<< x\n======= x\nresolved\n", 7), 0);
+        assert_eq!(count_markers("<<<<<<<<<< HEAD\n=======\n", 10), 1);
+        assert_eq!(count_markers("", 7), 0);
     }
 
     #[test]

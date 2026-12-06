@@ -10,4 +10,11 @@ export type ConflictFile = { path: string, kind: ConflictKind, base: StageInfo |
 /**
  * Git blob id of the raw working-tree bytes (None: absent). The UI echoes it back as `expected`.
  */
-worktreeOid: string | null, text: ConflictText, };
+worktreeOid: string | null, text: ConflictText, 
+/**
+ * Lines of the working-tree file that are conflict markers of the path's marker size
+ * (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`), in a conflict block or stray; 0 when
+ * the text was not inspected (absent, binary, over 8 MiB, not UTF-8, a symlink or a
+ * submodule).
+ */
+markerCount: number, };

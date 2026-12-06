@@ -85,7 +85,7 @@ const STATUS: WorkingStatus = {
   isClean: false,
 };
 
-function conflictFile(path: string): ConflictFile {
+function conflictFile(path: string, markerCount = 0): ConflictFile {
   const stage = { oid: "b".repeat(40), mode: 0o100644 };
   return {
     path,
@@ -95,6 +95,7 @@ function conflictFile(path: string): ConflictFile {
     theirs: stage,
     worktreeOid: "c".repeat(40),
     text: { kind: "unavailable", reason: "binary" },
+    markerCount,
   };
 }
 
