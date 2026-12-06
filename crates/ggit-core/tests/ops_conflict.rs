@@ -3,18 +3,20 @@
 //! of a resolved path, and the staged blob and the working-tree file must hold exactly
 //! the expected bytes.
 
-use ggit_core::cli::{CommandLogEntry, CommandSink, GitCli};
+use ggit_core::cli::{CommandLogEntry, CommandSink, GitCli, StreamOpts};
 use ggit_core::conflict::{conflict_file, ConflictFile, ConflictText, Region};
 use ggit_core::error::{ErrorKind, GitError};
 use ggit_core::ops::{
-    classify_error, execute, plan_commit, plan_mark_resolved, plan_rebase_continue,
-    plan_resolve_hunks, plan_resolve_text, plan_take_side, HunkChoice, OpKind, OpPlan, Side,
+    classify_error, execute, failure_text, mergetool_config, plan_commit, plan_mark_resolved,
+    plan_mergetool, plan_rebase_continue, plan_resolve_hunks, plan_resolve_text, plan_take_side,
+    HunkChoice, MergetoolConfig, OpKind, OpPlan, Side, MERGETOOL_INACTIVITY,
 };
 use ggit_core::repo::{open, RepoError, RepoOperation};
 use ggit_core::testing::TestRepo;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex, Once};
+use std::time::Duration;
 
 #[derive(Default)]
 struct VecSink(Mutex<Vec<CommandLogEntry>>);
@@ -804,6 +806,188 @@ async fn commit_during_merge_with_unmerged_is_conflicts_remain() {
     );
 }
 
+// ---- external mergetool --------------------------------------------------------------
+
+fn config(t: &TestRepo, pairs: &[(&str, &str)]) {
+    for (k, v) in pairs {
+        t.git(&["config", k, v]);
+    }
+}
+
+fn tool_config(t: &TestRepo) -> MergetoolConfig {
+    mergetool_config(&open(t.path()).unwrap()).unwrap()
+}
+
+#[test]
+fn mergetool_config_table() {
+    let t = test_repo();
+    assert_eq!(
+        tool_config(&t),
+        MergetoolConfig {
+            tool: None,
+            gui: false
+        }
+    );
+    config(&t, &[("merge.tool", "meld")]);
+    assert_eq!(
+        tool_config(&t),
+        MergetoolConfig {
+            tool: Some("meld".into()),
+            gui: false
+        }
+    );
+    config(&t, &[("merge.guitool", "opendiff")]);
+    assert_eq!(
+        tool_config(&t),
+        MergetoolConfig {
+            tool: Some("opendiff".into()),
+            gui: true
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(tool_config(&t)).unwrap(),
+        serde_json::json!({ "tool": "opendiff", "gui": true })
+    );
+}
+
+#[test]
+fn mergetool_is_streamed_but_not_network() {
+    assert!(OpKind::Mergetool.is_streamed());
+    assert!(!OpKind::Mergetool.is_network());
+    assert!(OpKind::Fetch.is_streamed() && OpKind::Pull.is_streamed());
+    assert!(!OpKind::Resolve.is_streamed());
+    assert_eq!(MERGETOOL_INACTIVITY, Duration::from_secs(24 * 60 * 60));
+}
+
+#[test]
+fn mergetool_refuses_missing_and_terminal_tools() {
+    let t = conflicted("base\n", "ours\n", "theirs\n");
+    let plan = || plan_mergetool(&open(t.path()).unwrap(), "f");
+    assert_eq!(rejected(plan()), ErrorKind::MergetoolUnavailable);
+    for tool in ["vimdiff", "vimdiff3", "nvimdiff", "nvimdiff1", "emerge"] {
+        config(&t, &[("merge.tool", tool)]);
+        assert_eq!(rejected(plan()), ErrorKind::MergetoolUnavailable, "{tool}");
+    }
+    // A GUI vim is fine.
+    config(&t, &[("merge.tool", "gvimdiff")]);
+    let p = plan().unwrap();
+    assert_eq!(p.kind, OpKind::Mergetool);
+    assert!(p.risky.is_none());
+    assert_eq!(
+        args(&p),
+        [vec![
+            "--literal-pathspecs",
+            "mergetool",
+            "--no-prompt",
+            "--",
+            "f"
+        ]]
+    );
+    config(&t, &[("merge.guitool", "meld")]);
+    assert_eq!(
+        args(&plan().unwrap()),
+        [vec![
+            "--literal-pathspecs",
+            "mergetool",
+            "--no-prompt",
+            "--gui",
+            "--",
+            "f"
+        ]]
+    );
+    // The configured GUI tool is the one checked.
+    config(&t, &[("merge.guitool", "vimdiff")]);
+    assert_eq!(rejected(plan()), ErrorKind::MergetoolUnavailable);
+}
+
+#[test]
+fn mergetool_refuses_conflicts_git_would_ask_about() {
+    let t = all_kinds();
+    config(&t, &[("merge.tool", "meld")]);
+    let repo = open(t.path()).unwrap();
+    for path in ["uu", "aa"] {
+        assert!(plan_mergetool(&repo, path).is_ok(), "{path}");
+    }
+    // Delete/modify and rename conflicts make git mergetool ask on stdin.
+    for path in ["du", "ud", "r1", "r2", "r"] {
+        assert_eq!(
+            rejected(plan_mergetool(&repo, path)),
+            ErrorKind::ConflictUnsupported,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        rejected(plan_mergetool(&repo, "nope")),
+        ErrorKind::NotConflicted
+    );
+    assert_eq!(
+        rejected(plan_mergetool(&repo, "../x")),
+        ErrorKind::InvalidPath
+    );
+}
+
+/// Runs a mergetool plan the way the app does: streamed, with the 24-hour quiet limit.
+async fn run_mergetool(t: &TestRepo, plan: &OpPlan) -> ggit_core::cli::CommandOutput {
+    let opts = StreamOpts {
+        inactivity: MERGETOOL_INACTIVITY,
+        ..StreamOpts::default()
+    };
+    cli()
+        .run_streaming(Some(t.path()), &plan.invocations[0], opts, |_| {})
+        .await
+        .unwrap()
+}
+
+/// `f` conflicted, with `merge.tool=fake` running `cmd` (exit code trusted).
+fn fake_tool_conflict(cmd: &str) -> TestRepo {
+    let t = conflicted("base\n", "ours\n", "theirs\n");
+    config(
+        &t,
+        &[
+            ("merge.tool", "fake"),
+            ("mergetool.fake.cmd", cmd),
+            ("mergetool.fake.trustExitCode", "true"),
+        ],
+    );
+    t
+}
+
+// The fake tool is a shell command line.
+#[cfg(unix)]
+#[tokio::test]
+async fn mergetool_resolves_and_stages_what_the_tool_saved() {
+    let t = fake_tool_conflict(r#"printf 'merged\n' > "$MERGED""#);
+    let marked = worktree(&t, "f").unwrap();
+    let plan = plan_mergetool(&open(t.path()).unwrap(), "f").unwrap();
+    let out = run_mergetool(&t, &plan).await;
+    assert_eq!(out.exit_code, 0, "{}", failure_text(&out));
+    assert_resolved(&t, "f");
+    assert_eq!(worktree(&t, "f"), Some(b"merged\n".to_vec()));
+    assert_eq!(staged(&t, "f"), b"merged\n");
+    // git's default `mergetool.keepBackup=true` is respected: no `-c` override.
+    assert_eq!(worktree(&t, "f.orig"), Some(marked));
+}
+
+// The fake tool is a shell command line.
+#[cfg(unix)]
+#[tokio::test]
+async fn mergetool_that_exits_non_zero_is_mergetool_failed() {
+    let t = fake_tool_conflict(r#"printf 'half done\n' > "$MERGED"; false"#);
+    let marked = worktree(&t, "f").unwrap();
+    let plan = plan_mergetool(&open(t.path()).unwrap(), "f").unwrap();
+    let out = run_mergetool(&t, &plan).await;
+    assert_ne!(out.exit_code, 0);
+    assert_eq!(
+        classify_error(OpKind::Mergetool, &failure_text(&out)),
+        Some(ErrorKind::MergetoolFailed),
+        "{}",
+        failure_text(&out)
+    );
+    assert_still_conflicted(&t, "f");
+    // git puts the conflicted file back as it was.
+    assert_eq!(worktree(&t, "f"), Some(marked));
+}
+
 // ---- classification ------------------------------------------------------------------
 
 #[test]
@@ -850,6 +1034,22 @@ fn classification_table() {
             Some(ErrorKind::ConflictChanged),
         ),
         (OpKind::Resolve, "fatal: something else\n", None),
+        (
+            OpKind::Mergetool,
+            "No files need merging\n",
+            Some(ErrorKind::NotConflicted),
+        ),
+        (
+            OpKind::Mergetool,
+            "merge of dir/f.txt failed\n",
+            Some(ErrorKind::MergetoolFailed),
+        ),
+        (
+            OpKind::Mergetool,
+            "tool says: merge of f failed\n",
+            None,
+        ),
+        (OpKind::Resolve, "merge of f failed\n", None),
     ];
     for (kind, output, expected) in cases {
         assert_eq!(

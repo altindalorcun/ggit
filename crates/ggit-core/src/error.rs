@@ -98,6 +98,11 @@ pub enum ErrorKind {
     /// The conflicted path has no such resolution here: a gitlink gets none, and a file
     /// without a text view gets whole-file actions only.
     ConflictUnsupported,
+    /// No external mergetool can be started: none is configured, or the configured one
+    /// needs a terminal.
+    MergetoolUnavailable,
+    /// The external mergetool exited without resolving the file (it stays conflicted).
+    MergetoolFailed,
     // GitError
     /// The git executable is missing (not on PATH).
     GitNotFound,

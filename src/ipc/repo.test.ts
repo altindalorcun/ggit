@@ -4,6 +4,7 @@ import type { CommitRow } from "./bindings/CommitRow";
 import type { ConflictFile } from "./bindings/ConflictFile";
 import type { DetachedResult } from "./bindings/DetachedResult";
 import type { ExecResult } from "./bindings/ExecResult";
+import type { MergetoolConfig } from "./bindings/MergetoolConfig";
 import type { OperationState } from "./bindings/OperationState";
 import type { OpPlanView } from "./bindings/OpPlanView";
 import type { RepoChanged } from "./bindings/RepoChanged";
@@ -15,6 +16,7 @@ import {
   findCommitRow,
   getCommitDetail,
   getConflict,
+  getMergetoolConfig,
   getOperationState,
   getBranchDivergence,
   getFileDiff,
@@ -33,6 +35,7 @@ import {
   planFetchAll,
   planInit,
   planMarkResolved,
+  planMergetool,
   planPull,
   planPush,
   planRebaseAbort,
@@ -343,5 +346,16 @@ describe("conflict ipc wrappers", () => {
       },
       { cmd: "plan_rebase_continue", args: { id: "/r" } },
     ]);
+  });
+
+  it("mergetool config and plan send the repo id and path", async () => {
+    const config: MergetoolConfig = { tool: "opendiff", gui: true };
+    let calls = record(config);
+    await expect(getMergetoolConfig("/r")).resolves.toEqual(config);
+    expect(calls).toEqual([{ cmd: "get_mergetool_config", args: { id: "/r" } }]);
+
+    calls = record(plan);
+    await expect(planMergetool("/r", "dir/a.txt")).resolves.toEqual(plan);
+    expect(calls).toEqual([{ cmd: "plan_mergetool", args: { id: "/r", path: "dir/a.txt" } }]);
   });
 });

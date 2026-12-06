@@ -10,7 +10,7 @@ use crate::session::AppError;
 use crate::state::AppState;
 use ggit_core::conflict::{ConflictFile, OperationState};
 use ggit_core::diff::{DiffSide, FileDiff};
-use ggit_core::ops::{HunkChoice, PullMode, Side};
+use ggit_core::ops::{HunkChoice, MergetoolConfig, PullMode, Side};
 use ggit_core::repo::RepoId;
 use ggit_core::status::WorkingStatus;
 use std::time::Duration;
@@ -427,6 +427,26 @@ pub async fn plan_rebase_continue(
     state.sessions.plan_rebase_continue(&id).await
 }
 
+/// The external mergetool git would start (`merge.guitool`, else `merge.tool`).
+#[tauri::command]
+pub async fn get_mergetool_config(
+    state: State<'_, AppState>,
+    id: RepoId,
+) -> Result<MergetoolConfig, AppError> {
+    state.sessions.mergetool_config(&id).await
+}
+
+/// Plans opening a conflicted file in the external mergetool; `run_plan` runs it
+/// streamed and cancellable.
+#[tauri::command]
+pub async fn plan_mergetool(
+    state: State<'_, AppState>,
+    id: RepoId,
+    path: String,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_mergetool(&id, path).await
+}
+
 /// Whether a URL may be used for a remote or a clone; a cheap read.
 #[tauri::command]
 pub fn check_url(url: String) -> UrlCheck {
@@ -460,8 +480,8 @@ pub async fn run_detached_plan(
         .await
 }
 
-/// Stops a running network operation; returns at once (its run rejects with
-/// `cancelled`).
+/// Stops a running streamed operation (network or mergetool); returns at once (its run
+/// rejects with `cancelled`).
 #[tauri::command]
 pub fn cancel_plan(state: State<'_, AppState>, plan_id: String) {
     state.sessions.cancel_plan(&plan_id, state.askpass());

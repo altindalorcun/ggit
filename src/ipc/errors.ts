@@ -64,6 +64,8 @@ const ERROR_KINDS: Record<ErrorKind, true> = {
   unstagedChanges: true,
   conflictChanged: true,
   conflictUnsupported: true,
+  mergetoolUnavailable: true,
+  mergetoolFailed: true,
   busy: true,
 };
 

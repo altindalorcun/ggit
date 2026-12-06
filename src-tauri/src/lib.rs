@@ -99,6 +99,8 @@ pub fn run() {
             commands::ops::plan_resolve_hunks,
             commands::ops::plan_resolve_text,
             commands::ops::plan_rebase_continue,
+            commands::ops::get_mergetool_config,
+            commands::ops::plan_mergetool,
             commands::ops::check_url,
             commands::ops::plan_clone,
             commands::ops::plan_init,

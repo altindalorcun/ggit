@@ -11,6 +11,7 @@ mod commit;
 mod conflict;
 mod index;
 mod merge;
+mod mergetool;
 mod patch;
 mod remote;
 mod stash;
@@ -21,6 +22,7 @@ pub use branch::{
 };
 pub use clone::{check_url, plan_clone, plan_init, CloneDest};
 pub use merge::{plan_merge, plan_merge_abort};
+pub use mergetool::{mergetool_config, plan_mergetool, MergetoolConfig, MERGETOOL_INACTIVITY};
 pub use remote::{
     plan_add_remote, plan_fetch_all, plan_pull, plan_push, plan_rebase_abort, plan_remember_pull,
     plan_remove_remote, PullMode,
@@ -149,6 +151,9 @@ pub enum OpKind {
     /// Conflict resolution: `checkout --ours|--theirs`, `add`, `rm` on conflicted
     /// paths, and `apply` of a whole-file patch to a conflicted file.
     Resolve,
+    /// `mergetool` on one conflicted path: streamed (it waits for the user's tool) and
+    /// cancellable, but not network.
+    Mergetool,
 }
 
 impl OpKind {
@@ -159,6 +164,12 @@ impl OpKind {
             self,
             OpKind::Fetch | OpKind::Pull | OpKind::Push | OpKind::Clone
         )
+    }
+
+    /// Plans that run through [`GitCli::run_streaming`](crate::cli::GitCli::run_streaming)
+    /// (cancellable, no wall clock): the network ones and the mergetool.
+    pub fn is_streamed(self) -> bool {
+        self.is_network() || self == OpKind::Mergetool
     }
 }
 
@@ -473,6 +484,12 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
         (&["^remote * already exists"], ErrorKind::RefExists),
         (&["^No such remote"], ErrorKind::RefNotFound),
     ];
+    // git prints "No files need merging" (and exits 0) when the path is no longer
+    // conflicted; "merge of <path> failed" when the tool exited without resolving it.
+    const MERGETOOL: &[(&[&str], ErrorKind)] = &[
+        (&["^No files need merging"], ErrorKind::NotConflicted),
+        (&["^merge of * failed"], ErrorKind::MergetoolFailed),
+    ];
     let table: &[(&[&str], ErrorKind)] = match kind {
         OpKind::Commit => COMMIT,
         OpKind::Apply => APPLY,
@@ -489,6 +506,7 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
         OpKind::Clone => CLONE,
         OpKind::Init => &[],
         OpKind::Resolve => RESOLVE,
+        OpKind::Mergetool => MERGETOOL,
     };
     table
         .iter()

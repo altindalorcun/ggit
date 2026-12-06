@@ -81,6 +81,9 @@ pub enum RepoError {
     /// The path that cannot be resolved this way, and why.
     #[error("{0}")]
     ConflictUnsupported(String),
+    /// Why no external mergetool can be started.
+    #[error("{0}")]
+    MergetoolUnavailable(String),
 }
 
 impl RepoError {
@@ -113,6 +116,7 @@ impl RepoError {
             RepoError::UnstagedChanges => ErrorKind::UnstagedChanges,
             RepoError::ConflictChanged(_) => ErrorKind::ConflictChanged,
             RepoError::ConflictUnsupported(_) => ErrorKind::ConflictUnsupported,
+            RepoError::MergetoolUnavailable(_) => ErrorKind::MergetoolUnavailable,
         }
     }
 }

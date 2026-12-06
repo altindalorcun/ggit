@@ -11,6 +11,7 @@ import type { ExecResult } from "./bindings/ExecResult";
 import type { FileDiff } from "./bindings/FileDiff";
 import type { GraphPage } from "./bindings/GraphPage";
 import type { HunkChoice } from "./bindings/HunkChoice";
+import type { MergetoolConfig } from "./bindings/MergetoolConfig";
 import type { OperationState } from "./bindings/OperationState";
 import type { OpPlanView } from "./bindings/OpPlanView";
 import type { PullMode } from "./bindings/PullMode";
@@ -246,7 +247,8 @@ export function runPlan(id: string, planId: string): Promise<ExecResult> {
  * Network operations. `runPlan` runs them streamed: `op-progress` events report progress
  * (`onOpProgress`), `cancelPlan(planId)` stops one, and the run then rejects with
  * `cancelled`. A second network operation on the same repository while one runs rejects
- * with `busy`. Credential prompts arrive as `askpass-prompt` events.
+ * with `busy`. Credential prompts arrive as `askpass-prompt` events. The mergetool
+ * (`planMergetool`) runs streamed the same way, without credential prompts.
  */
 
 /** `git fetch --all`. `noRemote` when the repository has none. */
@@ -351,6 +353,26 @@ export function planRebaseContinue(id: string): Promise<OpPlanView> {
 }
 
 /**
+ * The external mergetool git would start: `merge.guitool` (`gui: true`), else `merge.tool`;
+ * `tool: null` when neither is set.
+ */
+export function getMergetoolConfig(id: string): Promise<MergetoolConfig> {
+  return invoke<MergetoolConfig>("get_mergetool_config", { id });
+}
+
+/**
+ * Opens the conflicted `path` in the external mergetool (`git mergetool --no-prompt`).
+ * `runPlan` runs it streamed like a network operation: it waits for the tool, holds other
+ * writes until the tool exits, and `cancelPlan(planId)` kills the tool. Refused with
+ * `mergetoolUnavailable` (no tool configured, or one that needs a terminal) or
+ * `conflictUnsupported` (a delete/modify conflict, a symlink or a submodule); the run fails
+ * with `mergetoolFailed` when the tool exits without resolving the file.
+ */
+export function planMergetool(id: string, path: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_mergetool", { id, path });
+}
+
+/**
  * Whether `url` may be used as a remote or clone URL. `reason` is a stable code
  * (`empty`, `leadingDash`, `extTransport`, `controlCharacter`); it never repeats the URL.
  */
@@ -378,7 +400,10 @@ export function runDetachedPlan(planId: string): Promise<DetachedResult> {
   return invoke<DetachedResult>("run_detached_plan", { planId });
 }
 
-/** Stops a running network operation (repository-bound or a clone) and returns at once. */
+/**
+ * Stops a running streamed operation (a network one, repository-bound or a clone, or the
+ * mergetool) and returns at once.
+ */
 export function cancelPlan(planId: string): Promise<void> {
   return invoke<void>("cancel_plan", { planId });
 }

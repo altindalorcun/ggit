@@ -379,6 +379,8 @@
       "unstagedChanges": "Some tracked files have unstaged changes. Stage or discard them first.",
       "conflictChanged": "This file changed since it was shown. Review it again.",
       "conflictUnsupported": "This conflict cannot be resolved this way here.",
+      "mergetoolUnavailable": "ggit can't open this mergetool. Set merge.tool or merge.guitool in your Git configuration to a graphical mergetool.",
+      "mergetoolFailed": "The mergetool exited without resolving this file.",
       "busy": "Another network operation is still running in this repository. Wait for it to finish or cancel it.",
       "unknown": "Something went wrong."
     }

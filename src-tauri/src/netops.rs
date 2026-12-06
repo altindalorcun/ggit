@@ -1,10 +1,11 @@
-//! Network operations (fetch, pull, push, clone) and the session-less runner for clone
-//! and init. Plain Rust (no Tauri types).
+//! Network operations (fetch, pull, push, clone), the other streamed plan (the
+//! mergetool), and the session-less runner for clone and init. Plain Rust (no Tauri
+//! types).
 //!
-//! A network plan runs through [`GitCli::run_streaming`]: its progress goes out as
-//! throttled `op-progress` events, [`Sessions::cancel_plan`] stops it, and its git and
-//! ssh prompts reach the UI through the askpass bridge, linked by the plan id
-//! (`GGIT_ASKPASS_OP`).
+//! A streamed plan runs through [`GitCli::run_streaming`]: its progress goes out as
+//! throttled `op-progress` events and [`Sessions::cancel_plan`] stops it. A network
+//! plan's git and ssh prompts reach the UI through the askpass bridge, linked by the
+//! plan id (`GGIT_ASKPASS_OP`).
 //!
 //! Clone and init belong to no open repository: their plans live in a registry of their
 //! own ([`Sessions::plan_clone`], [`Sessions::plan_init`]) and run with
@@ -14,9 +15,9 @@ use crate::askpass::AskpassServer;
 use crate::events::{OpProgress, SessionEvents};
 use crate::ops::{exec_error, OpPlanView};
 use crate::session::{blocking, AppError, Sessions};
-use ggit_core::cli::{CancellationToken, GitCli, Progress, StreamOpts};
+use ggit_core::cli::{CancellationToken, GitCli, Progress, StreamOpts, DEFAULT_INACTIVITY};
 use ggit_core::error::{ErrorKind, GitError};
-use ggit_core::ops::{self, CloneDest, OpPlan};
+use ggit_core::ops::{self, classify_error, CloneDest, OpKind, OpPlan, MERGETOOL_INACTIVITY};
 use ggit_core::repo::{RepoError, RepoId};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -74,15 +75,15 @@ pub(crate) enum Detached {
     Init(PathBuf),
 }
 
-/// A network operation running now: from `run_plan` taking its plan (lock waits
-/// included) until it ends.
+/// A streamed operation (network or mergetool) running now: from `run_plan` taking its
+/// plan (lock waits included) until it ends.
 struct Running {
     cancel: CancellationToken,
     /// `None` for a clone.
     repo_id: Option<RepoId>,
 }
 
-/// The network operations running now, by plan id.
+/// The streamed operations running now, by plan id.
 #[derive(Default)]
 pub(crate) struct RunningOps {
     ops: Mutex<HashMap<String, Running>>,
@@ -119,9 +120,9 @@ impl RunningOps {
     }
 }
 
-/// One network run's registrations: its cancel token and its askpass op. Taken as soon
-/// as the run starts, before any lock wait, so a cancel is never lost; both are dropped
-/// however the run ends.
+/// One streamed run's registrations: its cancel token and, for a network run, its
+/// askpass op. Taken as soon as the run starts, before any lock wait, so a cancel is
+/// never lost; both are dropped however the run ends.
 pub(crate) struct NetOp<'a> {
     running: &'a RunningOps,
     askpass: Option<&'a AskpassServer>,
@@ -176,7 +177,9 @@ impl<'a> NetOp<'a> {
 
     /// Runs the plan's invocations streamed, in `cwd` (`None` outside any repository),
     /// and stops at the first failure: a non-zero exit is classified like
-    /// [`ops::execute`]'s; a cancel is `cancelled`, five quiet minutes `timeout`.
+    /// [`ops::execute`]'s; a cancel is `cancelled`, five quiet minutes `timeout` (24
+    /// hours for the mergetool, which waits for the user). A mergetool that found
+    /// nothing to merge exits 0 but is `notConflicted`.
     pub(crate) async fn run(
         &self,
         cli: &GitCli,
@@ -184,6 +187,10 @@ impl<'a> NetOp<'a> {
         plan: &OpPlan,
     ) -> Result<(), AppError> {
         let opts = StreamOpts {
+            inactivity: match plan.kind {
+                OpKind::Mergetool => MERGETOOL_INACTIVITY,
+                _ => DEFAULT_INACTIVITY,
+            },
             cancel: self.cancel.clone(),
             env: self
                 .askpass
@@ -191,7 +198,6 @@ impl<'a> NetOp<'a> {
                 .unwrap_or_default(),
             paused: self.paused.clone(),
             repo_id: self.repo_id.clone(),
-            ..StreamOpts::default()
         };
         for inv in &plan.invocations {
             let mut throttle = Throttle::new(
@@ -206,7 +212,10 @@ impl<'a> NetOp<'a> {
                 .await;
             throttle.finish();
             let out = out?;
-            if out.exit_code != 0 {
+            // The path stopped being conflicted between the check and git's own.
+            let nothing_merged = plan.kind == OpKind::Mergetool
+                && classify_error(plan.kind, &out.stdout) == Some(ErrorKind::NotConflicted);
+            if out.exit_code != 0 || nothing_merged {
                 return Err(exec_error(
                     plan.kind,
                     GitError::Failed {
@@ -387,9 +396,10 @@ impl Sessions {
         }
     }
 
-    /// Stops the running network operation `plan_id` (repository-bound or a clone) and
-    /// cancels its open credential prompts; returns at once. Its own run then fails with
-    /// `cancelled`. `false` when nothing runs under that id.
+    /// Stops the running streamed operation `plan_id` (a network plan, repository-bound
+    /// or a clone, or the mergetool, whose process group is killed) and cancels its open
+    /// credential prompts; returns at once. Its own run then fails with `cancelled`.
+    /// `false` when nothing runs under that id.
     pub fn cancel_plan(&self, plan_id: &str, askpass: Option<&AskpassServer>) -> bool {
         let running = self.running.cancel(plan_id);
         if let Some(server) = askpass {
@@ -964,6 +974,25 @@ exec sleep 30"#;
         let plan = n.s.plan_rebase_abort(&n.id).await.unwrap();
         n.t.git(&["rebase", "--abort"]);
         assert_eq!(kind(n.run_with(&plan, &n.cli).await), K::PlanExpired);
+    }
+
+    /// git mergetool exits 0 when it finds nothing to merge (the file was resolved
+    /// after ggit's last check): the run is `notConflicted`, not a success.
+    // A fake `git` is a shell script.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_mergetool_that_found_nothing_to_merge_is_not_conflicted() {
+        let n = net().await;
+        conflicting_rebase(&n.t);
+        n.t.git(&["config", "merge.guitool", "meld"]);
+        n.s.invalidate(&n.id, crate::session::InvalidateScope::ALL)
+            .await
+            .unwrap();
+        let plan = n.s.plan_mergetool(&n.id, "a.txt".into()).await.unwrap();
+        let fake = FakeGit::new("echo 'No files need merging'; exit 0");
+        let before = n.rec.changed().len();
+        assert_eq!(kind(n.run_with(&plan, &fake.cli).await), K::NotConflicted);
+        assert_eq!(n.rec.changed().len(), before + 1, "git ran: invalidated");
     }
 
     fn conflicting_rebase_again(t: &TestRepo) {

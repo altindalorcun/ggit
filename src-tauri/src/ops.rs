@@ -5,7 +5,8 @@
 //! input, builds an [`OpPlan`] in the backend and stores it under a random id; the UI
 //! only sees a preview ([`OpPlanView`]) and can run a stored plan once, within
 //! [`PLAN_TTL`], by id ([`Sessions::run_plan`]). Network plans run streamed, under the
-//! repository's network lock (see [`crate::netops`]).
+//! repository's network lock (see [`crate::netops`]); the mergetool runs streamed too,
+//! under the write lock alone.
 
 use crate::askpass::AskpassServer;
 use crate::netops::NetOp;
@@ -16,8 +17,8 @@ use ggit_core::diff::{worktree_diff, DiffSide, FileDiff, Hunk, LineKind};
 use ggit_core::error::ErrorKind;
 use ggit_core::error::GitError;
 use ggit_core::ops::{
-    self, classify_error, CheckoutTarget, CommandView, HunkChoice, OpKind, OpPlan, PullMode,
-    RiskyConsequence, Side,
+    self, classify_error, CheckoutTarget, CommandView, HunkChoice, MergetoolConfig, OpKind, OpPlan,
+    PullMode, RiskyConsequence, Side,
 };
 use ggit_core::refs::{check_ref_name, ref_path_clash, RefKind};
 use ggit_core::repo::{Repo, RepoError};
@@ -196,6 +197,11 @@ pub(crate) enum Fingerprint {
     /// and none has unstaged changes.
     RebaseContinue {
         head: Option<String>,
+    },
+    /// The mergetool plan for `path` is rebuilt (the configured tool and the conflict
+    /// re-checked) and must be the same.
+    Mergetool {
+        path: String,
     },
 }
 
@@ -495,8 +501,8 @@ pub enum IndexRefresh {
 
 /// The runner a plan executes with: commands that run hooks (commit, switch, merge, and
 /// the path checkouts of a conflict resolution, which run `post-checkout`) get
-/// [`COMMIT_TIMEOUT`]. Network kinds never reach it: they run without a wall clock,
-/// through `run_streaming` ([`NetOp::run`]).
+/// [`COMMIT_TIMEOUT`]. Streamed kinds (network, mergetool) never reach it: they run
+/// without a wall clock, through `run_streaming` ([`NetOp::run`]).
 fn runner_for(plan: &OpPlan, cli: &GitCli) -> GitCli {
     match plan.kind {
         OpKind::Commit | OpKind::Checkout | OpKind::Merge | OpKind::Resolve => {
@@ -512,7 +518,8 @@ fn runner_for(plan: &OpPlan, cli: &GitCli) -> GitCli {
         | OpKind::Pull
         | OpKind::Push
         | OpKind::Clone
-        | OpKind::Init => cli.clone(),
+        | OpKind::Init
+        | OpKind::Mergetool => cli.clone(),
     }
 }
 
@@ -819,6 +826,13 @@ fn verify(repo: &Repo, fingerprint: &Fingerprint, stored: &OpPlan) -> Result<(),
                 Err(e) => Err(rebuild_refusal(e)),
             }
         }
+        Fingerprint::Mergetool { path } => match ops::plan_mergetool(repo, path) {
+            Ok(r) if r.invocations == stored.invocations => Ok(()),
+            Ok(_) => Err(AppError::PlanExpired(
+                "the mergetool configuration changed since the preview; review it again".into(),
+            )),
+            Err(e) => Err(rebuild_refusal(e)),
+        },
     }
 }
 
@@ -847,11 +861,13 @@ fn refs_moved(name: &str) -> AppError {
 
 /// What a finished plan invalidates. Success: a branch, tag, fetch or push plan moves
 /// only refs; a checkout, merge (rebase continue included), stash, commit or pull, and a
-/// conflict resolution (the conflicted count is read with refs), refs and the worktree;
-/// index plans the worktree; remote configuration refs and config. Clone
-/// and init belong to no open repository and invalidate nothing. Failure: the worktree (git may have touched it),
-/// plus refs after a conflict, where git left a merge or stash state behind, and after a
-/// failed or cancelled fetch or pull, which may have updated some remote-tracking refs.
+/// conflict resolution or mergetool run (the conflicted count is read with refs), refs
+/// and the worktree; index plans the worktree; remote configuration refs and config.
+/// Clone and init belong to no open repository and invalidate nothing. Failure: the
+/// worktree (git may have touched it), plus refs after a conflict, where git left a merge
+/// or stash state behind, after a failed or cancelled fetch or pull, which may have
+/// updated some remote-tracking refs, and after any mergetool run (whether the file is
+/// still conflicted is only certain once git has finished).
 fn invalidation_for(kind: OpKind, outcome: Result<(), ErrorKind>) -> InvalidateScope {
     let (refs, worktree, config) = match outcome {
         Ok(()) => match kind {
@@ -862,13 +878,14 @@ fn invalidation_for(kind: OpKind, outcome: Result<(), ErrorKind>) -> InvalidateS
             | OpKind::Merge
             | OpKind::Stash
             | OpKind::Pull
-            | OpKind::Resolve => (true, true, false),
+            | OpKind::Resolve
+            | OpKind::Mergetool => (true, true, false),
             OpKind::Remote => (true, false, true),
             OpKind::Clone | OpKind::Init => (false, false, false),
         },
         Err(e) => (
             matches!(e, ErrorKind::MergeConflict | ErrorKind::StashConflict)
-                || matches!(kind, OpKind::Fetch | OpKind::Pull),
+                || matches!(kind, OpKind::Fetch | OpKind::Pull | OpKind::Mergetool),
             true,
             false,
         ),
@@ -1358,6 +1375,23 @@ impl Sessions {
         .await
     }
 
+    /// The external mergetool git would start (`merge.guitool`, else `merge.tool`). A
+    /// read.
+    pub async fn mergetool_config(&self, id: &str) -> Result<MergetoolConfig, AppError> {
+        let repo = self.get(id)?.repo()?;
+        blocking(move || ops::mergetool_config(&repo)).await
+    }
+
+    /// Plans opening the conflicted `path` in the external mergetool. `run_plan` runs it
+    /// streamed and cancellable, holding the write lock until the tool exits.
+    pub async fn plan_mergetool(&self, id: &str, path: String) -> Result<OpPlanView, AppError> {
+        self.plan_with(id, move |repo| {
+            let plan = ops::plan_mergetool(repo, &path)?;
+            Ok((plan, Fingerprint::Mergetool { path }))
+        })
+        .await
+    }
+
     /// Whether `name` is a valid branch or tag name, and whether one exists. A read: no
     /// write lock.
     pub async fn check_ref_name(
@@ -1407,8 +1441,8 @@ impl Sessions {
     /// that moves one is caught by the watcher), and `repo-changed` is emitted; refusals
     /// before git runs emit nothing.
     ///
-    /// Fetch, pull and push run streamed (see [`Sessions::run_network`]); `askpass` is
-    /// the bridge their credential prompts go through.
+    /// Fetch, pull, push and the mergetool run streamed (see [`Sessions::run_streamed`]);
+    /// `askpass` is the bridge the network plans' credential prompts go through.
     pub async fn run_plan(
         &self,
         id: &str,
@@ -1428,9 +1462,9 @@ impl Sessions {
                 taken.plan.kind
             )));
         }
-        if taken.plan.kind.is_network() {
+        if taken.plan.kind.is_streamed() {
             return self
-                .run_network(session, plan_id, taken, cli, askpass)
+                .run_streamed(session, plan_id, taken, cli, askpass)
                 .await;
         }
         let TakenPlan {
@@ -1472,19 +1506,21 @@ impl Sessions {
         .await
     }
 
-    /// Runs a fetch, pull or push plan streamed: progress as `op-progress` events,
-    /// cancellable with `cancel_plan(planId)`, credential prompts through `askpass`.
+    /// Runs a fetch, pull, push or mergetool plan streamed: progress as `op-progress`
+    /// events, cancellable with `cancel_plan(planId)`, a network plan's credential
+    /// prompts through `askpass` (the mergetool gets no askpass).
     ///
     /// - The run is registered for `cancel_plan` first: a cancel while it waits for the
     ///   write lock or is being verified ends it as `cancelled` before git starts.
-    /// - The repository's network lock is tried, never waited for: while another
-    ///   network plan runs, this one is `busy` (and used up).
-    /// - A pull holds the write lock for its whole run, so other writes wait for it. A
-    ///   fetch or push takes it only while a pinned plan is verified, so staging or
-    ///   committing goes on meanwhile.
+    /// - A network plan tries the repository's network lock, never waits for it: while
+    ///   another network plan runs, this one is `busy` (and used up). The mergetool
+    ///   takes no network lock, so a fetch may run beside it.
+    /// - A pull or the mergetool holds the write lock for its whole run, so other writes
+    ///   wait for it. A fetch or push takes it only while a pinned plan is verified, so
+    ///   staging or committing goes on meanwhile.
     /// - Afterwards the repository is invalidated as for any plan, a failed or
     ///   cancelled run included.
-    async fn run_network(
+    async fn run_streamed(
         &self,
         session: Arc<RepoSession>,
         plan_id: &str,
@@ -1497,21 +1533,28 @@ impl Sessions {
             created_at,
             fingerprint,
         } = taken;
+        let network = plan.kind.is_network();
         // Registered first: for the UI the operation runs from here, lock waits
         // included, and a cancel at any point must stop it.
         let op = NetOp::begin(
             &self.running,
-            askpass,
+            askpass.filter(|_| network),
             plan_id,
             Some(session.id()),
             session.events.clone(),
         );
         let cancelled = || AppError::Git(GitError::Cancelled);
-        let Ok(_network) = session.network_lock.try_lock() else {
-            return Err(AppError::Busy);
+        let _network = match network {
+            true => match session.network_lock.try_lock() {
+                Ok(guard) => Some(guard),
+                Err(_) => return Err(AppError::Busy),
+            },
+            false => None,
         };
         let pinned = !matches!(fingerprint, Fingerprint::None);
-        let mut write = match plan.kind == OpKind::Pull || pinned {
+        // Plans that change the working tree hold the write lock throughout.
+        let holds_write = matches!(plan.kind, OpKind::Pull | OpKind::Mergetool);
+        let mut write = match holds_write || pinned {
             // A commit hook may hold the lock for minutes; a cancel ends the wait.
             true => tokio::select! {
                 guard = session.write_lock.lock() => Some(guard),
@@ -1534,7 +1577,7 @@ impl Sessions {
             Ok(checked) => checked?,
             Err(e) => return Err(AppError::Internal(format!("background task failed: {e}"))),
         }
-        if plan.kind != OpKind::Pull {
+        if !holds_write {
             write.take();
         }
         // Nothing has run yet: a cancel up to here touches nothing and emits nothing.
@@ -2803,6 +2846,17 @@ mod tests {
             invalidation_for(OpKind::Stash, Err(K::StashBlocked)),
             scope(false, true)
         );
+        // The mergetool: refs (the conflicted count) and the worktree, whatever happened.
+        assert_eq!(
+            invalidation_for(OpKind::Mergetool, Ok(())),
+            scope(true, true)
+        );
+        for e in [K::MergetoolFailed, K::Cancelled, K::Timeout, K::Failed] {
+            assert_eq!(
+                invalidation_for(OpKind::Mergetool, Err(e)),
+                scope(true, true)
+            );
+        }
     }
 
     #[test]
@@ -3166,6 +3220,202 @@ mod tests {
             kind(f.s.plan_rebase_continue(&f.id).await),
             K::ConflictsRemain
         );
+    }
+
+    // --- External mergetool ---
+
+    impl Fixture {
+        /// `git merge feat` stopped on a conflict in `a.txt`, with the mergetool `fake`
+        /// running `cmd` (its exit code trusted). `merge.guitool` is set too, so a
+        /// developer's own global `merge.guitool` never wins over it.
+        async fn mergetool_conflict(&self, cmd: &str) {
+            self.merge_conflict();
+            for (k, v) in [
+                ("merge.tool", "fake"),
+                ("merge.guitool", "fake"),
+                ("mergetool.fake.cmd", cmd),
+                ("mergetool.fake.trustExitCode", "true"),
+                ("mergetool.keepBackup", "false"),
+            ] {
+                self.t.git(&["config", k, v]);
+            }
+            self.config_changed().await;
+        }
+
+        /// What the watcher does on a config change (tests run without one).
+        async fn config_changed(&self) {
+            let all = crate::session::InvalidateScope::ALL;
+            self.s.invalidate(&self.id, all).await.unwrap();
+        }
+
+        fn spawn_run(
+            &self,
+            plan: &OpPlanView,
+        ) -> tokio::task::JoinHandle<Result<ExecResult, AppError>> {
+            let (s, id, plan_id, cli) = (
+                self.s.clone(),
+                self.id.clone(),
+                plan.plan_id.clone(),
+                self.cli.clone(),
+            );
+            tokio::spawn(async move { s.run_plan(&id, &plan_id, &cli, None).await })
+        }
+    }
+
+    async fn finished<T>(task: tokio::task::JoinHandle<T>) -> T {
+        tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .expect("the run did not end")
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    /// A mergetool that records its process group, then waits 30 s for the user. It
+    /// reports `started` only once `sleep` runs: a process still being forked when the
+    /// group gets SIGTERM may miss it and live on until the SIGKILL after the grace.
+    fn hanging_tool(dir: &std::path::Path) -> String {
+        let d = dir.to_string_lossy();
+        format!("ps -o pgid= -p $$ | tr -d ' ' > '{d}/pgid'; sleep 30 & touch '{d}/started'; wait")
+    }
+
+    #[tokio::test]
+    async fn mergetool_config_and_plan_come_from_git_config() {
+        let f = fixture().await;
+        f.mergetool_conflict("true").await;
+        let config = f.s.mergetool_config(&f.id).await.unwrap();
+        assert_eq!(config.tool.as_deref(), Some("fake"));
+        assert!(config.gui);
+        let plan = f.s.plan_mergetool(&f.id, "a.txt".into()).await.unwrap();
+        assert_eq!(
+            plan.commands[0].args,
+            [
+                "--literal-pathspecs",
+                "mergetool",
+                "--no-prompt",
+                "--gui",
+                "--",
+                "a.txt"
+            ]
+        );
+        assert!(f.log.with("mergetool").is_empty(), "previewing ran nothing");
+        assert_eq!(
+            kind(f.s.plan_mergetool(&f.id, "../x".into()).await),
+            K::InvalidPath
+        );
+        f.t.git(&["config", "merge.guitool", "vimdiff"]);
+        f.config_changed().await;
+        assert_eq!(
+            kind(f.s.plan_mergetool(&f.id, "a.txt".into()).await),
+            K::MergetoolUnavailable
+        );
+    }
+
+    // The fake tool is a shell command line.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn mergetool_runs_streamed_resolves_and_invalidates_refs_and_worktree() {
+        let f = fixture().await;
+        f.mergetool_conflict(r#"printf 'merged\n' > "$MERGED""#)
+            .await;
+        let plan = f.s.plan_mergetool(&f.id, "a.txt".into()).await.unwrap();
+        f.run(&plan).await.unwrap();
+        let text = std::fs::read_to_string(f.t.path().join("a.txt")).unwrap();
+        assert_eq!(text, "merged\n");
+        assert!(f.unmerged().is_empty());
+        let c = f.last_change();
+        assert!(c.refs && c.worktree && !c.config, "{c:?}");
+        assert!(!f.s.running.contains(&plan.plan_id));
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
+    }
+
+    // The fake tool is a shell command line.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_mergetool_is_classified_and_still_invalidates() {
+        let f = fixture().await;
+        f.mergetool_conflict("false").await;
+        let plan = f.s.plan_mergetool(&f.id, "a.txt".into()).await.unwrap();
+        let before = f.rec.changed().len();
+        assert_eq!(kind(f.run(&plan).await), K::MergetoolFailed);
+        assert!(!f.unmerged().is_empty());
+        assert_eq!(f.rec.changed().len(), before + 1);
+        let c = f.last_change();
+        assert!(c.refs && c.worktree, "{c:?}");
+    }
+
+    #[tokio::test]
+    async fn mergetool_is_refused_once_the_file_was_resolved_after_the_preview() {
+        let f = fixture().await;
+        f.mergetool_conflict("true").await;
+        let plan = f.s.plan_mergetool(&f.id, "a.txt".into()).await.unwrap();
+        f.write("a.txt", "by hand\n");
+        f.t.git(&["add", "a.txt"]);
+        assert_eq!(kind(f.run(&plan).await), K::NotConflicted);
+        assert!(f.log.with("mergetool").is_empty(), "git never ran");
+    }
+
+    // The fake tool is a shell command line.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelling_a_mergetool_kills_its_process_group() {
+        let f = fixture().await;
+        let dir = tempfile::tempdir().unwrap();
+        f.mergetool_conflict(&hanging_tool(dir.path())).await;
+        let plan = f.s.plan_mergetool(&f.id, "a.txt".into()).await.unwrap();
+        let running = f.spawn_run(&plan);
+        let started = dir.path().join("started");
+        eventually("the mergetool to start", || started.exists()).await;
+        assert!(f.s.running.contains(&plan.plan_id));
+        // Not a network operation: a fetch could run meanwhile.
+        assert!(f.session().network_lock.try_lock().is_ok());
+
+        let before = f.rec.changed().len();
+        let cancelled_at = Instant::now();
+        assert!(f.s.cancel_plan(&plan.plan_id, None));
+        assert_eq!(kind(finished(running).await), K::Cancelled);
+        assert!(
+            cancelled_at.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            cancelled_at.elapsed()
+        );
+        let pgid = std::fs::read_to_string(dir.path().join("pgid")).unwrap();
+        let alive = std::process::Command::new("kill")
+            .args(["-0", "--", &format!("-{}", pgid.trim())])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "a process of the tool's group survived");
+        assert!(!f.s.running.contains(&plan.plan_id));
+        assert!(!f.unmerged().is_empty(), "still conflicted");
+        assert_eq!(f.rec.changed().len(), before + 1);
+        let c = f.last_change();
+        assert!(c.refs && c.worktree, "{c:?}");
+    }
+
+    // The fake tool is a shell command line.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_running_mergetool_holds_the_write_lock() {
+        let f = fixture().await;
+        let dir = tempfile::tempdir().unwrap();
+        f.mergetool_conflict(&hanging_tool(dir.path())).await;
+        f.write("b.txt", "new\n");
+        let plan = f.s.plan_mergetool(&f.id, "a.txt".into()).await.unwrap();
+        let running = f.spawn_run(&plan);
+        let started = dir.path().join("started");
+        eventually("the mergetool to start", || started.exists()).await;
+
+        let stage = f.plan(PathOp::Stage, &["b.txt"]).await.unwrap();
+        let staging = f.spawn_run(&stage);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!staging.is_finished(), "stage ran during the mergetool");
+        assert!(f.log.with("b.txt").is_empty());
+
+        f.s.cancel_plan(&plan.plan_id, None);
+        assert_eq!(kind(finished(running).await), K::Cancelled);
+        finished(staging).await.unwrap();
+        assert_eq!(f.log.with("b.txt").len(), 1);
     }
 
     #[tokio::test]
