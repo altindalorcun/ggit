@@ -1,8 +1,8 @@
 //! Opening a conflicted file in the user's external mergetool (`git mergetool`).
 //!
 //! The tool is git's own `merge.guitool` / `merge.tool` configuration, and the user's
-//! `mergetool.*` settings (`keepBackup`, `trustExitCode`, ...) apply unchanged: ggit
-//! adds no `-c` overrides. The plan runs through the streaming runner, so it is
+//! `mergetool.*` settings (`keepBackup`, `trustExitCode`, ...) apply unchanged. The one
+//! override is `mergetool.writeToTemp=true` (see [`plan_mergetool`]). The plan runs through the streaming runner, so it is
 //! cancellable (its process group is killed) and waits for the tool as long as it takes.
 
 use super::{invocation, OpKind, OpPlan};
@@ -52,8 +52,13 @@ pub fn mergetool_config(repo: &Repo) -> Result<MergetoolConfig, RepoError> {
     })
 }
 
-/// `git --literal-pathspecs mergetool --no-prompt [--gui] -- <path>` (`--gui` when the
-/// tool is `merge.guitool`), an [`OpKind::Mergetool`] plan.
+/// `git --literal-pathspecs -c mergetool.writeToTemp=true mergetool --no-prompt [--gui]
+/// -- <path>` (`--gui` when the tool is `merge.guitool`), an [`OpKind::Mergetool`] plan.
+///
+/// `writeToTemp` is always forced: git-mergetool has no signal trap, so the
+/// `_BACKUP_`/`_BASE_`/`_LOCAL_`/`_REMOTE_` copies it writes beside the file by default
+/// would stay in the working tree after a cancel (and a later "stage all" would commit
+/// them). In `$TMPDIR` they are harmless. The user's other `mergetool.*` settings apply.
 ///
 /// Refused before git runs:
 /// - `mergetoolUnavailable` when no tool is configured, or the tool needs a terminal
@@ -92,7 +97,13 @@ pub fn plan_mergetool(repo: &Repo, path: &str) -> Result<OpPlan, RepoError> {
             "{path}: git mergetool cannot open a {reason:?} conflict; take a side"
         )));
     }
-    let mut args = vec!["--literal-pathspecs", "mergetool", "--no-prompt"];
+    let mut args = vec![
+        "--literal-pathspecs",
+        "-c",
+        "mergetool.writeToTemp=true",
+        "mergetool",
+        "--no-prompt",
+    ];
     if config.gui {
         args.push("--gui");
     }

@@ -877,6 +877,8 @@ fn mergetool_refuses_missing_and_terminal_tools() {
         args(&p),
         [vec![
             "--literal-pathspecs",
+            "-c",
+            "mergetool.writeToTemp=true",
             "mergetool",
             "--no-prompt",
             "--",
@@ -888,6 +890,8 @@ fn mergetool_refuses_missing_and_terminal_tools() {
         args(&plan().unwrap()),
         [vec![
             "--literal-pathspecs",
+            "-c",
+            "mergetool.writeToTemp=true",
             "mergetool",
             "--no-prompt",
             "--gui",
@@ -964,7 +968,9 @@ async fn mergetool_resolves_and_stages_what_the_tool_saved() {
     assert_resolved(&t, "f");
     assert_eq!(worktree(&t, "f"), Some(b"merged\n".to_vec()));
     assert_eq!(staged(&t, "f"), b"merged\n");
-    // git's default `mergetool.keepBackup=true` is respected: no `-c` override.
+    // git's default `mergetool.keepBackup=true` is respected (not overridden), and the
+    // scratch copies went to $TMPDIR (`writeToTemp`), not beside the file.
+    assert_eq!(raw_git(&t, &["ls-files", "--others"]), b"f.orig\n");
     assert_eq!(worktree(&t, "f.orig"), Some(marked));
 }
 

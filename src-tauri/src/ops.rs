@@ -3290,6 +3290,8 @@ mod tests {
             plan.commands[0].args,
             [
                 "--literal-pathspecs",
+                "-c",
+                "mergetool.writeToTemp=true",
                 "mergetool",
                 "--no-prompt",
                 "--gui",
@@ -3388,6 +3390,13 @@ mod tests {
         assert!(!alive, "a process of the tool's group survived");
         assert!(!f.s.running.contains(&plan.plan_id));
         assert!(!f.unmerged().is_empty(), "still conflicted");
+        // git-mergetool has no signal trap: its BACKUP/BASE/LOCAL/REMOTE copies must
+        // live in $TMPDIR (`mergetool.writeToTemp`), never beside the file.
+        assert_eq!(
+            f.t.git(&["status", "--porcelain", "--untracked-files=all"]),
+            "UU a.txt",
+            "a stopped mergetool left files in the working tree"
+        );
         assert_eq!(f.rec.changed().len(), before + 1);
         let c = f.last_change();
         assert!(c.refs && c.worktree, "{c:?}");
