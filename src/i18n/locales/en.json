@@ -375,6 +375,10 @@
       "notRebasing": "No rebase is in progress.",
       "alreadyRepository": "This folder is already a Git repository.",
       "notConflicted": "This file has no conflicts anymore.",
+      "conflictsRemain": "Some files are still conflicted. Resolve them first.",
+      "unstagedChanges": "Some tracked files have unstaged changes. Stage or discard them first.",
+      "conflictChanged": "This file changed since it was shown. Review it again.",
+      "conflictUnsupported": "This conflict cannot be resolved this way here.",
       "busy": "Another network operation is still running in this repository. Wait for it to finish or cancel it.",
       "unknown": "Something went wrong."
     }

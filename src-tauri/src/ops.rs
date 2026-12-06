@@ -428,12 +428,13 @@ pub enum IndexRefresh {
     Failed,
 }
 
-/// The runner a plan executes with: commands that run hooks (commit, switch, merge) get
+/// The runner a plan executes with: commands that run hooks (commit, switch, merge, and
+/// the path checkouts of a conflict resolution, which run `post-checkout`) get
 /// [`COMMIT_TIMEOUT`]. Network kinds never reach it: they run without a wall clock,
 /// through `run_streaming` ([`NetOp::run`]).
 fn runner_for(plan: &OpPlan, cli: &GitCli) -> GitCli {
     match plan.kind {
-        OpKind::Commit | OpKind::Checkout | OpKind::Merge => {
+        OpKind::Commit | OpKind::Checkout | OpKind::Merge | OpKind::Resolve => {
             cli.clone().with_timeout(COMMIT_TIMEOUT)
         }
         OpKind::Paths
@@ -746,15 +747,15 @@ fn refs_moved(name: &str) -> AppError {
 }
 
 /// What a finished plan invalidates. Success: a branch, tag, fetch or push plan moves
-/// only refs; a checkout, merge, stash, commit or pull refs and the worktree; index plans
-/// the worktree; remote configuration refs and config. Clone and init belong to no open
-/// repository and invalidate nothing. Failure: the worktree (git may have touched it),
+/// only refs; a checkout, merge, stash, commit or pull refs and the worktree; index and
+/// conflict-resolution plans the worktree; remote configuration refs and config. Clone
+/// and init belong to no open repository and invalidate nothing. Failure: the worktree (git may have touched it),
 /// plus refs after a conflict, where git left a merge or stash state behind, and after a
 /// failed or cancelled fetch or pull, which may have updated some remote-tracking refs.
 fn invalidation_for(kind: OpKind, outcome: Result<(), ErrorKind>) -> InvalidateScope {
     let (refs, worktree, config) = match outcome {
         Ok(()) => match kind {
-            OpKind::Paths | OpKind::Apply => (false, true, false),
+            OpKind::Paths | OpKind::Apply | OpKind::Resolve => (false, true, false),
             OpKind::Branch | OpKind::Tag | OpKind::Fetch | OpKind::Push => (true, false, false),
             OpKind::Commit | OpKind::Checkout | OpKind::Merge | OpKind::Stash | OpKind::Pull => {
                 (true, true, false)
@@ -2592,7 +2593,7 @@ mod tests {
         ] {
             assert_eq!(invalidation_for(k, Ok(())), scope(true, true));
         }
-        for k in [OpKind::Paths, OpKind::Apply] {
+        for k in [OpKind::Paths, OpKind::Apply, OpKind::Resolve] {
             assert_eq!(invalidation_for(k, Ok(())), scope(false, true));
         }
         for k in [OpKind::Checkout, OpKind::Branch, OpKind::Stash] {

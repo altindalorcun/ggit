@@ -8,6 +8,7 @@
 mod branch;
 mod clone;
 mod commit;
+mod conflict;
 mod index;
 mod merge;
 mod patch;
@@ -28,6 +29,10 @@ pub use stash::{plan_stash_apply, plan_stash_drop, plan_stash_pop, plan_stash_pu
 pub use tag::{plan_create_tag, plan_delete_tag};
 
 pub use commit::plan_commit;
+pub use conflict::{
+    plan_mark_resolved, plan_rebase_continue, plan_resolve_hunks, plan_resolve_text,
+    plan_take_side, HunkChoice, Side,
+};
 pub use index::{
     plan_discard, plan_discard_hunk, plan_stage, plan_stage_hunk, plan_unstage, plan_unstage_hunk,
 };
@@ -141,6 +146,9 @@ pub enum OpKind {
     Clone,
     /// `init` (not bound to an open repository).
     Init,
+    /// Conflict resolution: `checkout --ours|--theirs`, `add`, `rm` on conflicted
+    /// paths, and `apply` of a whole-file patch to a conflicted file.
+    Resolve,
 }
 
 impl OpKind {
@@ -295,21 +303,40 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
             ],
             ErrorKind::NothingToCommit,
         ),
+        (
+            &["^error: Committing is not possible because you have unmerged files"],
+            ErrorKind::ConflictsRemain,
+        ),
+        (
+            &["^fatal: You are in the middle of a merge -- cannot amend"],
+            ErrorKind::OperationInProgress,
+        ),
     ];
-    const APPLY: &[(&[&str], ErrorKind)] = &[(
-        &[
-            "patch does not apply",
-            "patch failed:",
-            "does not exist in index",
-            "does not match index",
-            "already exists in index",
-            "already exists in working directory",
-            "No valid patches in input",
-            "corrupt patch",
-            "is beyond a symbolic link",
-        ],
-        ErrorKind::PatchFailed,
-    )];
+    // `git apply` refusing a patch: the file is no longer what the patch was built from.
+    const APPLY_REFUSED: &[&str] = &[
+        "patch does not apply",
+        "patch failed:",
+        "does not exist in index",
+        "does not match index",
+        "already exists in index",
+        "already exists in working directory",
+        "No valid patches in input",
+        "corrupt patch",
+        "is beyond a symbolic link",
+    ];
+    const APPLY: &[(&[&str], ErrorKind)] = &[(APPLY_REFUSED, ErrorKind::PatchFailed)];
+    // A side that vanished since the plan was built (`checkout --ours|--theirs`), or a
+    // conflicted file that changed under its whole-file patch.
+    const RESOLVE: &[(&[&str], ErrorKind)] = &[
+        (
+            &[
+                "^path '*' does not have our version",
+                "^path '*' does not have their version",
+            ],
+            ErrorKind::ConflictChanged,
+        ),
+        (APPLY_REFUSED, ErrorKind::ConflictChanged),
+    ];
     const OVERWRITTEN: (&[&str], ErrorKind) = (
         &[
             "would be overwritten by checkout",
@@ -345,7 +372,16 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
         ),
     ];
     const TAG: &[(&[&str], ErrorKind)] = &[(&["^fatal: tag '"], ErrorKind::RefExists)];
-    const MERGE: &[(&[&str], ErrorKind)] = &[OVERWRITTEN, CONFLICT];
+    // `rebase --continue` with conflicts left (git's wording; ggit checks first). One
+    // that stops on the next commit prints `CONFLICT (`.
+    const MERGE: &[(&[&str], ErrorKind)] = &[
+        OVERWRITTEN,
+        CONFLICT,
+        (
+            &["^You must edit all merge conflicts"],
+            ErrorKind::ConflictsRemain,
+        ),
+    ];
     // A `CONFLICT (` line means git applied the stash and left conflicts: checked before
     // the refusal, which git prints only when it applied nothing (and then never prints a
     // `CONFLICT (` line), so neither can stand in for the other.
@@ -452,6 +488,7 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
         OpKind::Remote => REMOTE,
         OpKind::Clone => CLONE,
         OpKind::Init => &[],
+        OpKind::Resolve => RESOLVE,
     };
     table
         .iter()

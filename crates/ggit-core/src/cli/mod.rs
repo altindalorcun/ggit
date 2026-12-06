@@ -263,6 +263,10 @@ impl GitCli {
         }
         cmd.args(&inv.args)
             .env("GIT_TERMINAL_PROMPT", "0")
+            // No editor ever opens: git skips it when the editor is `:` (on Windows
+            // too), and merges take their prepared message without asking.
+            .env("GIT_EDITOR", ":")
+            .env("GIT_MERGE_AUTOEDIT", "no")
             .stdin(if inv.stdin.is_some() {
                 Stdio::piped()
             } else {
@@ -468,6 +472,15 @@ mod tests {
             for key in REPO_ENV_VARS {
                 assert_eq!(env.get(key), Some(&None), "{key} must be removed");
             }
+        }
+    }
+
+    #[test]
+    fn no_editor_ever_opens() {
+        for confine in [false, true] {
+            let env = env_of(confine);
+            assert_eq!(env.get("GIT_EDITOR"), Some(&Some(":".to_string())));
+            assert_eq!(env.get("GIT_MERGE_AUTOEDIT"), Some(&Some("no".to_string())));
         }
     }
 

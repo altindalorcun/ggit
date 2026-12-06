@@ -375,6 +375,10 @@
       "notRebasing": "Devam eden bir rebase yok.",
       "alreadyRepository": "Bu klasör zaten bir Git reposu.",
       "notConflicted": "Bu dosyada artık çakışma yok.",
+      "conflictsRemain": "Bazı dosyalarda hâlâ çakışma var. Önce bunları çözün.",
+      "unstagedChanges": "Bazı izlenen dosyalarda stage edilmemiş değişiklikler var. Önce bunları stage edin veya atın.",
+      "conflictChanged": "Bu dosya gösterildiğinden beri değişti. Lütfen yeniden inceleyin.",
+      "conflictUnsupported": "Bu çakışma burada bu şekilde çözülemez.",
       "busy": "Bu repoda başka bir ağ işlemi hâlâ sürüyor. Bitmesini bekleyin veya iptal edin.",
       "unknown": "Bir şeyler ters gitti."
     }

@@ -71,6 +71,16 @@ pub enum RepoError {
     AlreadyRepository(String),
     #[error("{0} is not conflicted")]
     NotConflicted(String),
+    #[error("some files are still conflicted")]
+    ConflictsRemain,
+    #[error("tracked files have unstaged changes; stage or discard them first")]
+    UnstagedChanges,
+    /// The path whose working-tree file changed since it was read.
+    #[error("{0} changed since it was read")]
+    ConflictChanged(String),
+    /// The path that cannot be resolved this way, and why.
+    #[error("{0}")]
+    ConflictUnsupported(String),
 }
 
 impl RepoError {
@@ -99,6 +109,10 @@ impl RepoError {
             RepoError::DestinationNotEmpty(_) => ErrorKind::DestinationNotEmpty,
             RepoError::AlreadyRepository(_) => ErrorKind::AlreadyRepository,
             RepoError::NotConflicted(_) => ErrorKind::NotConflicted,
+            RepoError::ConflictsRemain => ErrorKind::ConflictsRemain,
+            RepoError::UnstagedChanges => ErrorKind::UnstagedChanges,
+            RepoError::ConflictChanged(_) => ErrorKind::ConflictChanged,
+            RepoError::ConflictUnsupported(_) => ErrorKind::ConflictUnsupported,
         }
     }
 }

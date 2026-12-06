@@ -1,7 +1,7 @@
 //! Single-hunk patches for `git apply`, rebuilt from the exact bytes of both sides.
 
 use crate::diff::worktree::BlobMode;
-use crate::diff::{LineKind, RawHunk};
+use crate::diff::{LineKind, RawHunk, RawLine};
 
 /// How the patch introduces the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +57,36 @@ pub(crate) fn build_patch(path: &str, header: FileHeader, hunk: &RawHunk<'_>) ->
     out
 }
 
+/// A git-style patch replacing the whole content of `path`: one hunk deleting every
+/// line of `old` and adding every line of `new` (both in git form), modes left alone.
+/// Lines split on `\n` only and keep their bytes, as in [`build_patch`].
+pub(crate) fn replace_file_patch(path: &str, old: &[u8], new: &[u8]) -> Vec<u8> {
+    fn lines(bytes: &[u8], kind: LineKind) -> Vec<RawLine<'_>> {
+        bytes
+            .split_inclusive(|&c| c == b'\n')
+            .map(|bytes| RawLine {
+                kind,
+                old_no: None,
+                new_no: None,
+                bytes,
+            })
+            .collect()
+    }
+    let mut all = lines(old, LineKind::Del);
+    let old_len = all.len();
+    let added = lines(new, LineKind::Add);
+    let new_len = added.len();
+    all.extend(added);
+    let hunk = RawHunk {
+        old_start0: 0,
+        old_len,
+        new_start0: 0,
+        new_len,
+        lines: all,
+    };
+    build_patch(path, FileHeader::Modified, &hunk)
+}
+
 /// `prefix` + `path`, C-quoted the way git quotes names with `core.quotePath=false`:
 /// control characters, DEL, `"` and `\` are escaped and the whole name is wrapped in
 /// double quotes; anything else (spaces, non-ASCII) is written raw.
@@ -90,6 +120,21 @@ fn quote_path(prefix: &str, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replace_file_patch_covers_both_files() {
+        let p = replace_file_patch("f", b"a\nb", b"c\r\nd\n");
+        assert_eq!(
+            String::from_utf8(p).unwrap(),
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n\
+             -a\n-b\n\\ No newline at end of file\n+c\r\n+d\n"
+        );
+        let p = replace_file_patch("f", b"x\n", b"");
+        assert_eq!(
+            String::from_utf8(p).unwrap(),
+            "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +0,0 @@\n-x\n"
+        );
+    }
 
     #[test]
     fn quoting_matches_git() {

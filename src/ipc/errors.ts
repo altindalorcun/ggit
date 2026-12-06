@@ -60,6 +60,10 @@ const ERROR_KINDS: Record<ErrorKind, true> = {
   notRebasing: true,
   alreadyRepository: true,
   notConflicted: true,
+  conflictsRemain: true,
+  unstagedChanges: true,
+  conflictChanged: true,
+  conflictUnsupported: true,
   busy: true,
 };
 

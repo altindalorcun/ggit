@@ -19,7 +19,7 @@ fn git_err(e: &dyn std::fmt::Display) -> RepoError {
 
 /// Checks that the repository has a working tree and that every path is a safe
 /// repo-relative path; returns them deduplicated, in input order.
-fn validated(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<Vec<String>, RepoError> {
+pub(super) fn validated(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<Vec<String>, RepoError> {
     if repo.gix().is_bare() {
         return Err(RepoError::Bare(repo.id()));
     }
@@ -42,7 +42,7 @@ fn validated(repo: &Repo, paths: &[impl AsRef<str>]) -> Result<Vec<String>, Repo
 /// `git --literal-pathspecs <sub...> -- <paths...>`, split into consecutive invocations
 /// whose path arguments fit `ARGV_PATH_BUDGET`. Order is preserved; a path that alone
 /// exceeds the budget gets an invocation of its own.
-fn path_commands(sub: &[&str], paths: &[String]) -> Vec<GitInvocation> {
+pub(super) fn path_commands(sub: &[&str], paths: &[String]) -> Vec<GitInvocation> {
     let make = |chunk: &[String]| {
         let mut args = vec![LITERAL_PATHSPECS.to_string()];
         args.extend(sub.iter().map(|s| s.to_string()));

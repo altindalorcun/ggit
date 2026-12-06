@@ -88,6 +88,16 @@ pub enum ErrorKind {
     // Conflicts (Phase 5)
     /// A conflict read or resolution named a path with no unmerged index stages.
     NotConflicted,
+    /// Continuing (or committing) was refused: some paths are still conflicted.
+    ConflictsRemain,
+    /// Continuing a rebase was refused: tracked files have unstaged changes.
+    UnstagedChanges,
+    /// The conflicted file changed since the UI read it (or no longer matches the
+    /// choices sent); read it again.
+    ConflictChanged,
+    /// The conflicted path has no such resolution here: a gitlink gets none, and a file
+    /// without a text view gets whole-file actions only.
+    ConflictUnsupported,
     // GitError
     /// The git executable is missing (not on PATH).
     GitNotFound,

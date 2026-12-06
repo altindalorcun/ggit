@@ -202,6 +202,11 @@ fn blob_id(g: &gix::Repository, len: u64, data: &mut dyn Read) -> Result<String,
     Ok(hasher.try_finalize().map_err(git_err)?.to_string())
 }
 
+/// The git blob id of `bytes`.
+pub(crate) fn bytes_oid(g: &gix::Repository, bytes: &[u8]) -> Result<String, RepoError> {
+    blob_id(g, bytes.len() as u64, &mut &bytes[..])
+}
+
 /// Reads the working-tree file at `full`: its kind, and its blob id when it is a file or
 /// a symlink (a symlink hashes as its target, like git stores it).
 fn read_worktree(
