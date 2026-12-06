@@ -115,6 +115,60 @@
   overflow-wrap: anywhere;
 }
 
+.mergetoolSlot {
+  display: contents;
+}
+
+/*
+ * Waiting for the external mergetool: a quiet band under the whole-file actions, with
+ * Cancel on its trailing edge. Empty (and collapsed) while no tool runs.
+ */
+.waiting[data-active] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) var(--space-3) 0;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.waitingStatus {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.waitingText {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Breathes slowly while git waits for the tool; still under reduced motion */
+.waitingDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: waiting-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes waiting-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
 .noteRegion {
   flex: none;
 }
@@ -514,6 +568,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .waitingDot {
+    animation: none;
+  }
+
   .baseChevron {
     transition: none;
   }

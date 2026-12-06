@@ -11,20 +11,26 @@ import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { appInfo } from "../../ipc/commands";
 import {
   getRefs,
+  getMergetoolConfig,
   getStatus,
   planCheckout,
   planDeleteBranch,
+  planMarkResolved,
   planMerge,
+  planRebaseContinue,
   planStashPop,
+  planTakeSide,
   runPlan,
 } from "../../ipc/repo";
+import { useComposerFocus } from "../changes/composerFocus";
+import { WIP, useSelection } from "../graph/selection";
 import { resetGitReadiness } from "../git/useGitReady";
 import { useSettings } from "../settings/store";
 import { useActionDialogs } from "./dialogs";
 import type { RefTarget, RepoAction } from "./registry";
 import { usePalette } from "../palette/store";
 import { useGitActionStore } from "./useGitAction";
-import { useRepoActions, useTargetActions } from "./useRepoActions";
+import { useConflictActions, useRepoActions, useTargetActions } from "./useRepoActions";
 
 vi.mock("../../ipc/repo", () => ({
   getRefs: vi.fn(),
@@ -37,6 +43,11 @@ vi.mock("../../ipc/repo", () => ({
   planStashApply: vi.fn(),
   planStashPop: vi.fn(),
   planStashDrop: vi.fn(),
+  planRebaseAbort: vi.fn(),
+  planRebaseContinue: vi.fn(),
+  planTakeSide: vi.fn(),
+  planMarkResolved: vi.fn(),
+  getMergetoolConfig: vi.fn(),
   refreshRepository: vi.fn(),
   runPlan: vi.fn(),
 }));
@@ -69,7 +80,7 @@ function refs(over: Partial<RefsSnapshot> = {}): RefsSnapshot {
 
 const plan: OpPlanView = { planId: "p", commands: [], risky: null };
 
-function status(isClean: boolean): WorkingStatus {
+function status(isClean: boolean, conflicted: string[] = []): WorkingStatus {
   const entry = { path: "a.txt", oldPath: null, kind: "modified" } as const;
   return {
     head: { kind: "branch", name: "main", target: MAIN },
@@ -77,7 +88,7 @@ function status(isClean: boolean): WorkingStatus {
     staged: [],
     unstaged: isClean ? [] : [entry],
     untracked: [],
-    conflicted: [],
+    conflicted: conflicted.map((path) => ({ path, oldPath: null, kind: "conflicted" })),
     needsIndexRefresh: false,
     isClean,
   };
@@ -368,17 +379,156 @@ describe("useRepoActions", () => {
     expect(useActionDialogs.getState().current?.dialog).toEqual({ kind: "stash" });
   });
 
-  it("offers Abort Merge, and only it, while a merge is in progress", async () => {
+  it("offers Abort Merge and Commit Merge, and only them, while a merge is in progress", async () => {
     vi.mocked(getRefs).mockResolvedValue(refs({ operation: "merging" }));
     const { result } = renderHook(() => useRepoActions(TAB), { wrapper });
     await waitFor(() => expect(ids(result.current)).toContain("abortMerge"));
     await waitFor(() => expect(byId(result.current, "abortMerge").disabled).toBe(false));
     const order = ids(result.current);
-    expect(order.indexOf("abortMerge")).toBe(order.indexOf("mergeInto") + 1);
+    expect(order.indexOf("commitMerge")).toBe(order.indexOf("mergeInto") + 1);
+    expect(order.indexOf("abortMerge")).toBe(order.indexOf("commitMerge") + 1);
     expect(byId(result.current, "abortMerge").command).toBe("git merge --abort");
     for (const id of ["newBranch", "stash", "popStash", "mergeInto"]) {
       expect(byId(result.current, id).disabledReason, id).toMatch(/merge is in progress/);
     }
     expect(byId(result.current, "refresh").disabled).toBe(false);
+  });
+
+  it("lists Commit Merge and Continue Rebase only during their operation", async () => {
+    const { result, unmount } = await repoActions();
+    expect(ids(result.current)).not.toContain("commitMerge");
+    expect(ids(result.current)).not.toContain("continueRebase");
+    unmount();
+
+    vi.mocked(getRefs).mockResolvedValue(refs({ operation: "rebasing" }));
+    const rebasing = renderHook(() => useRepoActions(TAB), { wrapper });
+    await waitFor(() => expect(ids(rebasing.result.current)).toContain("continueRebase"));
+    expect(ids(rebasing.result.current)).not.toContain("commitMerge");
+    const order = ids(rebasing.result.current);
+    expect(order.indexOf("abortRebase")).toBe(order.indexOf("continueRebase") + 1);
+    expect(byId(rebasing.result.current, "continueRebase").command).toBe("git rebase --continue");
+    rebasing.unmount();
+
+    vi.mocked(getRefs).mockResolvedValue(refs({ operation: "cherryPicking" }));
+    const picking = renderHook(() => useRepoActions(TAB), { wrapper });
+    await waitFor(() => expect(getRefs).toHaveBeenCalled());
+    await act(async () => {});
+    expect(ids(picking.result.current)).not.toContain("continueRebase");
+    expect(ids(picking.result.current)).not.toContain("commitMerge");
+  });
+
+  it("Commit Merge waits for the conflicts, then selects the WIP row and asks for the composer", async () => {
+    useSelection.setState({ selectedByTab: {} });
+    useComposerFocus.setState({ request: null });
+    vi.mocked(runPlan).mockClear();
+    vi.mocked(getRefs).mockResolvedValue(refs({ operation: "merging", conflictedCount: 1 }));
+    vi.mocked(getStatus).mockResolvedValue(status(false, ["c.txt"]));
+    const { result } = renderHook(() => useRepoActions(TAB), { wrapper });
+    await waitFor(() =>
+      expect(byId(result.current, "commitMerge").disabledReason).toBe(
+        "Resolve all conflicts first.",
+      ),
+    );
+    expect(byId(result.current, "commitMerge").command).toBe("git commit --file=-");
+
+    vi.mocked(getStatus).mockResolvedValue(status(false));
+    const ready = renderHook(() => useRepoActions(TAB), { wrapper });
+    await waitFor(() => expect(byId(ready.result.current, "commitMerge").disabled).toBe(false));
+    act(() => byId(ready.result.current, "commitMerge").perform());
+    expect(useSelection.getState().selectedByTab[TAB.id]).toBe(WIP);
+    expect(useComposerFocus.getState().request).toBe(TAB.id);
+    expect(runPlan).not.toHaveBeenCalled();
+  });
+
+  it("Continue Rebase says why it can't run, and runs planRebaseContinue once it can", async () => {
+    vi.mocked(getRefs).mockResolvedValue(refs({ operation: "rebasing", conflictedCount: 1 }));
+    vi.mocked(getStatus).mockResolvedValue(status(true, ["c.txt"]));
+    const conflicted = renderHook(() => useRepoActions(TAB), { wrapper });
+    await waitFor(() =>
+      expect(byId(conflicted.result.current, "continueRebase").disabledReason).toBe(
+        "Resolve all conflicts first.",
+      ),
+    );
+    conflicted.unmount();
+
+    vi.mocked(getRefs).mockResolvedValue(refs({ operation: "rebasing" }));
+    vi.mocked(getStatus).mockResolvedValue(status(false));
+    const unstaged = renderHook(() => useRepoActions(TAB), { wrapper });
+    await waitFor(() =>
+      expect(byId(unstaged.result.current, "continueRebase").disabledReason).toBe(
+        "Stage or discard the unstaged changes first.",
+      ),
+    );
+    unstaged.unmount();
+
+    vi.mocked(planRebaseContinue).mockReset();
+    vi.mocked(planRebaseContinue).mockResolvedValue(plan);
+    vi.mocked(runPlan).mockReset();
+    vi.mocked(runPlan).mockResolvedValue({ generation: 2 });
+    vi.mocked(getStatus).mockResolvedValue(status(true));
+    const ready = renderHook(() => useRepoActions(TAB), { wrapper });
+    await waitFor(() => expect(byId(ready.result.current, "continueRebase").disabled).toBe(false));
+    await act(async () => byId(ready.result.current, "continueRebase").perform());
+    await waitFor(() => expect(planRebaseContinue).toHaveBeenCalledWith("/r/a"));
+    await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "p"));
+  });
+});
+
+describe("useConflictActions", () => {
+  beforeEach(() => {
+    resetGitReadiness();
+    useGitActionStore.setState({ pending: null, busy: false });
+    useSettings.setState({ showCommandPreview: false });
+    vi.mocked(getRefs).mockReset();
+    vi.mocked(getRefs).mockResolvedValue(refs({ operation: "merging", conflictedCount: 2 }));
+    vi.mocked(getStatus).mockReset();
+    vi.mocked(getStatus).mockResolvedValue(status(true, ["a.txt", "b.txt"]));
+    for (const fn of [planTakeSide, planMarkResolved]) {
+      vi.mocked(fn).mockReset();
+      vi.mocked(fn).mockResolvedValue(plan);
+    }
+    vi.mocked(runPlan).mockReset();
+    vi.mocked(runPlan).mockResolvedValue({ generation: 2 });
+    vi.mocked(getMergetoolConfig).mockReset();
+    vi.mocked(getMergetoolConfig).mockResolvedValue({ tool: "meld", gui: false });
+  });
+
+  async function conflictActions() {
+    const hook = renderHook(() => useConflictActions(TAB), { wrapper });
+    await waitFor(() => expect(hook.result.current.sides(["a.txt"])[0]?.disabled).toBe(false));
+    return hook;
+  }
+
+  it("resolves every given path as one plan, during the operation", async () => {
+    const { result } = await conflictActions();
+    const actions = result.current.sides(["a.txt", "b.txt"]);
+    expect(ids(actions)).toEqual(["takeOurs", "takeTheirs", "markResolved"]);
+    expect(actions.map((a) => a.title)).toEqual(["Take Ours", "Take Theirs", "Mark Resolved"]);
+    expect(byId(actions, "takeOurs").command).toBe(
+      "git checkout --ours -- <file>\ngit add -A -- <file>",
+    );
+    await act(async () => byId(actions, "takeTheirs").perform());
+    await waitFor(() =>
+      expect(planTakeSide).toHaveBeenCalledWith("/r/a", ["a.txt", "b.txt"], "theirs"),
+    );
+    await waitFor(() => expect(runPlan).toHaveBeenCalledTimes(1));
+    await act(async () => byId(result.current.sides(["b.txt"]), "markResolved").perform());
+    await waitFor(() => expect(planMarkResolved).toHaveBeenCalledWith("/r/a", ["b.txt"]));
+  });
+
+  it("Open in Mergetool names the tool, and says how to set one up when there is none", async () => {
+    const { result, unmount } = await conflictActions();
+    await waitFor(() => expect(result.current.mergetool("a.txt").description).toMatch(/meld/));
+    expect(result.current.mergetool("a.txt").disabled).toBe(false);
+    expect(result.current.mergetool("a.txt").command).toBe("git mergetool --no-prompt -- <file>");
+    unmount();
+
+    vi.mocked(getMergetoolConfig).mockResolvedValue({ tool: null, gui: false });
+    const none = await conflictActions();
+    await waitFor(() =>
+      expect(none.result.current.mergetool("a.txt").disabledReason).toBe(
+        "Set merge.tool in your git config to use an external mergetool",
+      ),
+    );
   });
 });

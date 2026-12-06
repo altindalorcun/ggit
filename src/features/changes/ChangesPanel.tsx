@@ -13,17 +13,22 @@ import type { StatusEntry } from "../../ipc/bindings/StatusEntry";
 import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { toIpcError } from "../../ipc/errors";
 import { planDiscard, planStage, planUnstage, refreshRepository } from "../../ipc/repo";
+import { ActionMenuItems } from "../actions/ActionMenu";
 import { describeCommand } from "../actions/commandText";
+import type { RepoAction } from "../actions/registry";
+import { useConflictActions } from "../actions/useRepoActions";
 import { isExecuted, toastGitError, useGitAction } from "../actions/useGitAction";
 import { useDiffView } from "../commit-detail/diffStore";
 import { StatusIcon } from "../commit-detail/FileList";
+import { canOpenInMergetool } from "../conflicts/mergetool";
+import { useConflict } from "../conflicts/useConflict";
 import { WIP } from "../graph/selection";
 import { invalidateRepo } from "../repo/invalidateRepo";
 import { CommitComposer } from "./CommitComposer";
 import { unstagePaths, useStatus } from "./useStatus";
 import styles from "./ChangesPanel.module.css";
 
-type SectionId = "unstaged" | "staged";
+type SectionId = "conflicted" | "unstaged" | "staged";
 
 /** A row of the Changes panel: a status entry and the diff side it opens. */
 interface ChangeItem {
@@ -47,9 +52,12 @@ function byPath(a: ChangeItem, b: ChangeItem): number {
   return a.entry.path < b.entry.path ? -1 : 1;
 }
 
-/** Unstaged (with untracked) and staged rows, each listed by path. */
+/** Conflicted, unstaged (with untracked) and staged rows, each listed by path. */
 function sectionsOf(status: WorkingStatus): Record<SectionId, ChangeItem[]> {
   return {
+    conflicted: status.conflicted
+      .map((entry) => ({ entry, side: "unstaged" as const }))
+      .sort(byPath),
     unstaged: [
       ...status.unstaged.map((entry) => ({ entry, side: "unstaged" as const })),
       ...status.untracked.map((entry) => ({ entry, side: "untracked" as const })),
@@ -82,6 +90,34 @@ function Section({ title, count, action, children, tone }: SectionProps) {
   );
 }
 
+/**
+ * A conflicted row's menu: Take Ours, Take Theirs and Mark Resolved for `paths` (the
+ * selection, or the row), and Open in Mergetool for the row itself when git's mergetool
+ * can open it (known once its conflict is read; offered while that loads). Rendered only
+ * while the menu is open.
+ */
+function ConflictMenuItems({
+  tab,
+  paths,
+  path,
+  returnFocus,
+}: {
+  tab: RepoTab;
+  paths: readonly string[];
+  path: string;
+  returnFocus: ReturnFocus;
+}) {
+  const { sides, mergetool } = useConflictActions(tab);
+  const file = useConflict(tab.repoId, path).data;
+  const mergeable = file === undefined || canOpenInMergetool(file);
+  const withFocus = (action: RepoAction): RepoAction => ({
+    ...action,
+    perform: () => action.perform({ returnFocus }),
+  });
+  const actions = [...sides(paths), ...(mergeable ? [mergetool(path)] : [])].map(withFocus);
+  return <ActionMenuItems actions={actions} />;
+}
+
 function PanelState({ children }: { children: ReactNode }) {
   return <div className={styles.state}>{children}</div>;
 }
@@ -93,8 +129,9 @@ export interface ChangesPanelProps {
 /**
  * The working copy of a Repository Tab (the graph's WIP row): unstaged and staged files
  * with Stage / Unstage / Discard per file or per selection, Stage All / Unstage All,
- * Space to toggle the focused row, conflicted files listed read-only, and the commit
- * composer at the bottom. Every write goes through `useGitAction` (Command Preview,
+ * Space to toggle the focused row, conflicted files (a click or Enter opens the Conflict
+ * View; their menu takes a side, marks resolved, or opens the mergetool, for the whole
+ * selection), and the commit composer at the bottom. Every write goes through `useGitAction` (Command Preview,
  * Risky Action dialog for Discard). After a row's action, its dialog gives focus to the
  * row now in the acted row's place (see `returnFocusFor`).
  */
@@ -109,7 +146,7 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
   const [refreshing, setRefreshing] = useState(false);
 
   const sections = useMemo(
-    () => (status.data ? sectionsOf(status.data) : { unstaged: [], staged: [] }),
+    () => (status.data ? sectionsOf(status.data) : { conflicted: [], unstaged: [], staged: [] }),
     [status.data],
   );
   // Read by a dialog's focus resolver as it closes, after the refresh: the rows by then.
@@ -118,9 +155,11 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
     sectionsNow.current = sections;
   });
   const panelRef = useRef<HTMLDivElement>(null);
+  const conflictedList = useRef<FileListHandle>(null);
   const unstagedList = useRef<FileListHandle>(null);
   const stagedList = useRef<FileListHandle>(null);
   const lists: Record<SectionId, typeof unstagedList> = {
+    conflicted: conflictedList,
     unstaged: unstagedList,
     staged: stagedList,
   };
@@ -128,8 +167,8 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
   /**
    * Where focus goes after an action on `item` in `section` (asked once its dialog closes,
    * the list refreshed): the row now at its index (clamped) in the same section; with that
-   * section empty, the nearest row of the other one (Staged sits below Unstaged); with
-   * both empty, the panel. Rows are found by their keys.
+   * section empty, the nearest row of the next one (Conflicts, then Unstaged, then
+   * Staged, top to bottom); with all empty, the panel. Rows are found by their keys.
    */
   function returnFocusFor(section: SectionId, item: ChangeItem): ReturnFocus {
     const index = Math.max(
@@ -144,10 +183,25 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
       // A virtualized row out of view: the list itself, rather than the other section.
       return list?.row(itemKey(target)) ?? list?.container() ?? null;
     };
-    const other: SectionId = section === "unstaged" ? "staged" : "unstaged";
+    const last = Number.POSITIVE_INFINITY;
+    const nearest: [SectionId, number][] =
+      section === "staged"
+        ? [
+            ["unstaged", last],
+            ["conflicted", last],
+          ]
+        : section === "unstaged"
+          ? [
+              ["staged", 0],
+              ["conflicted", last],
+            ]
+          : [
+              ["unstaged", 0],
+              ["staged", 0],
+            ];
     return () =>
       at(section, index) ??
-      at(other, section === "unstaged" ? 0 : Number.POSITIVE_INFINITY) ??
+      nearest.reduce<HTMLElement | null>((found, [s, i]) => found ?? at(s, i), null) ??
       panelRef.current;
   }
 
@@ -210,10 +264,13 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
       return;
     }
     setSelection({ section, paths: new Set([path]), anchor: path });
-    openDiff({ tabId: tab.id, commitId: WIP, path, side: item.side });
+    if (section === "conflicted") openDiff({ tabId: tab.id, commitId: WIP, path, conflict: true });
+    else openDiff({ tabId: tab.id, commitId: WIP, path, side: item.side });
   }
 
   function onRowKeyDown(section: SectionId, item: ChangeItem, e: KeyboardEvent) {
+    // A conflicted row has no stage toggle: Space opens it, like Enter.
+    if (section === "conflicted") return;
     // Shift+Space too: it would otherwise click the row (a plain click opens the diff).
     if (e.key !== " " || e.altKey || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
@@ -223,12 +280,12 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
     void (section === "unstaged" ? stage(items, back) : unstage(items, back));
   }
 
-  const isCurrent = (item: ChangeItem) =>
+  const isCurrent = (section: SectionId, item: ChangeItem) =>
     open !== null &&
     open.tabId === tab.id &&
     open.commitId === WIP &&
     open.path === item.entry.path &&
-    open.side === item.side;
+    (section === "conflicted" ? open.conflict === true : !open.conflict && open.side === item.side);
 
   async function refresh() {
     if (repoId === null) return;
@@ -272,7 +329,7 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
         handleRef={lists[section]}
         className={styles.list}
         renderRow={renderRow}
-        isCurrent={isCurrent}
+        isCurrent={(item) => isCurrent(section, item)}
         isSelected={(item) => isSelected(section, item)}
         onRowClick={(item, e) => onRowClick(section, item, e)}
         onRowKeyDown={(item, e) => onRowKeyDown(section, item, e)}
@@ -346,21 +403,31 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
       </PanelState>
     );
   } else {
-    const conflicted = status.data.conflicted.map((entry) => ({
-      entry,
-      side: "unstaged" as const,
-    }));
+    const conflicted = sections.conflicted;
     body = (
       <div className={styles.sections}>
         {conflicted.length > 0 && (
           <Section title={t("changes.conflicts")} count={conflicted.length} tone="warning">
-            <p className={styles.note}>{t("changes.conflictsNote")}</p>
+            <p className={styles.note}>{t("changes.conflictsHint")}</p>
             <FileList
               items={conflicted}
               getKey={itemKey}
               label={t("changes.conflicts")}
+              handleRef={conflictedList}
               className={styles.list}
               renderRow={renderRow}
+              isCurrent={(item) => isCurrent("conflicted", item)}
+              isSelected={(item) => isSelected("conflicted", item)}
+              onRowClick={(item, e) => onRowClick("conflicted", item, e)}
+              onRowKeyDown={(item, e) => onRowKeyDown("conflicted", item, e)}
+              rowMenu={(item) => (
+                <ConflictMenuItems
+                  tab={tab}
+                  paths={targets("conflicted", item).map((i) => i.entry.path)}
+                  path={item.entry.path}
+                  returnFocus={returnFocusFor("conflicted", item)}
+                />
+              )}
             />
           </Section>
         )}
@@ -413,7 +480,12 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
       </header>
       {body}
       {repoId !== null && status.data && (
-        <CommitComposer repoId={repoId} tabId={tab.id} stagedCount={status.data.staged.length} />
+        <CommitComposer
+          repoId={repoId}
+          tabId={tab.id}
+          stagedCount={status.data.staged.length}
+          conflictedCount={status.data.conflicted.length}
+        />
       )}
     </div>
   );

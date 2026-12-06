@@ -10,8 +10,20 @@ import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import type { RepoOperation } from "../../ipc/bindings/RepoOperation";
 import { appInfo } from "../../ipc/commands";
-import { getRefs, getStatus, planMergeAbort, planRebaseAbort, runPlan } from "../../ipc/repo";
+import {
+  getOperationState,
+  getRefs,
+  getStatus,
+  planMergeAbort,
+  planRebaseAbort,
+  planRebaseContinue,
+  runPlan,
+} from "../../ipc/repo";
 import { GitActionHost } from "../actions/GitActionHost";
+import { CommitComposer } from "../changes/CommitComposer";
+import { useCommitDraft } from "../changes/commitDraft";
+import { useComposerFocus } from "../changes/composerFocus";
+import { WIP, useSelectedCommit, useSelection } from "../graph/selection";
 import { useGitActionStore } from "../actions/useGitAction";
 import { resetGitReadiness } from "../git/useGitReady";
 import { graphGridId } from "../graph/GraphView";
@@ -25,6 +37,8 @@ vi.mock("../../ipc/repo", () => ({
   getStatus: vi.fn(),
   planMergeAbort: vi.fn(),
   planRebaseAbort: vi.fn(),
+  planRebaseContinue: vi.fn(),
+  getOperationState: vi.fn(),
   runPlan: vi.fn(),
 }));
 vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
@@ -46,17 +60,23 @@ function refs(operation: RepoOperation, conflictedCount = 0): RefsSnapshot {
 
 let current: RefsSnapshot;
 
-function conflictedStatus(paths: string[]): WorkingStatus {
+function conflictedStatus(paths: string[], unstaged: string[] = []): WorkingStatus {
   return {
     head: { kind: "branch", name: "main", target: MAIN },
     upstream: null,
     staged: [],
-    unstaged: [],
+    unstaged: unstaged.map((path) => ({ path, oldPath: null, kind: "modified" })),
     untracked: [],
     conflicted: paths.map((path) => ({ path, oldPath: null, kind: "conflicted" })),
     needsIndexRefresh: false,
-    isClean: paths.length === 0,
+    isClean: paths.length === 0 && unstaged.length === 0,
   };
+}
+
+/** The Changes panel's composer, shown while the WIP row is selected (as in the app). */
+function WipComposer() {
+  const wip = useSelectedCommit(TAB.id) === WIP;
+  return wip ? <CommitComposer repoId="/r/a" tabId={TAB.id} stagedCount={1} /> : null;
 }
 
 function renderBanner() {
@@ -66,6 +86,7 @@ function renderBanner() {
       <TooltipProvider>
         <div role="grid" aria-label="Commit graph" id={graphGridId(TAB.id)} tabIndex={0} />
         <MergeBanner tab={TAB} />
+        <WipComposer />
         <GitActionHost />
         <Toaster dismissLabel="Dismiss" />
       </TooltipProvider>
@@ -103,6 +124,17 @@ describe("MergeBanner", () => {
       risky: { kind: "abortMerge", changed: 2, conflicted: 2 },
     });
     vi.mocked(runPlan).mockReset();
+    vi.mocked(planRebaseContinue).mockReset();
+    vi.mocked(getOperationState).mockReset();
+    vi.mocked(getOperationState).mockResolvedValue({
+      operation: "merging",
+      ours: null,
+      theirs: null,
+      mergeMessage: null,
+    });
+    useSelection.setState({ selectedByTab: {} });
+    useComposerFocus.setState({ request: null });
+    useCommitDraft.setState({ drafts: {}, mergePrefilled: {} });
   });
 
   it("says a merge is in progress with the conflicted count, and where to resolve it", async () => {
@@ -113,9 +145,11 @@ describe("MergeBanner", () => {
     expect(live).toHaveAttribute("aria-live", "polite");
     expect(live.textContent).toBe("Merge in progress · 2 conflicted files");
     expect(within(live).queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.getByText(/later version/)).toHaveTextContent("git status");
-    expect(screen.getByText(/later version/).closest('[role="status"]')).toBeNull();
+    const hint = screen.getByText("Resolve the conflicted files, then commit the merge");
+    expect(hint.closest('[role="status"]')).toBeNull();
     expect(screen.getByRole("button", { name: "Abort Merge" })).toBeInTheDocument();
+    // Committing waits for the conflicts.
+    expect(screen.queryByRole("button", { name: "Commit Merge" })).not.toBeInTheDocument();
   });
 
   it("aborts through the Risky Action dialog, then hides when the merge is over", async () => {
@@ -258,5 +292,60 @@ describe("MergeBanner", () => {
     await act(async () => {});
     // The live region is there (so an arriving banner is announced), but empty.
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("offers Commit Merge once no file is conflicted: it selects the WIP row and focuses the composer", async () => {
+    vi.mocked(getStatus).mockResolvedValue(conflictedStatus(["a.txt"]));
+    const user = userEvent.setup();
+    const client = renderBanner();
+    await screen.findByRole("button", { name: "Abort Merge" });
+    expect(screen.queryByRole("button", { name: "Commit Merge" })).not.toBeInTheDocument();
+
+    vi.mocked(getStatus).mockResolvedValue(conflictedStatus([]));
+    act(() => invalidateRepo("/r/a", { worktree: true }, client));
+    const commit = await screen.findByRole("button", { name: "Commit Merge" });
+    await waitFor(() => expect(commit).not.toHaveAttribute("aria-disabled"));
+    await user.click(commit);
+    expect(useSelection.getState().selectedByTab[TAB.id]).toBe(WIP);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Summary" })).toHaveFocus());
+    // It only leads to the composer: nothing is committed yet.
+    expect(runPlan).not.toHaveBeenCalled();
+  });
+
+  it("Continue Rebase waits for the conflicts, saying why, then continues the rebase", async () => {
+    current = refs("rebasing", 1);
+    vi.mocked(getStatus).mockResolvedValue(conflictedStatus(["a.txt"]));
+    vi.mocked(planRebaseContinue).mockResolvedValue({
+      planId: "continue",
+      commands: [{ args: ["rebase", "--continue"], stdinPreview: null }],
+      risky: null,
+    });
+    vi.mocked(runPlan).mockResolvedValue({ generation: 2 });
+    resetRepoGenerations();
+    const user = userEvent.setup();
+    const client = renderBanner();
+    expect(
+      await screen.findByText("Resolve the conflicted files, then continue the rebase"),
+    ).toBeInTheDocument();
+    const next = await screen.findByRole("button", { name: "Continue Rebase" });
+    await waitFor(() => expect(next).toHaveAttribute("aria-disabled", "true"));
+    act(() => next.focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Resolve all conflicts first.");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("git rebase --continue");
+    await user.click(next);
+    expect(planRebaseContinue).not.toHaveBeenCalled();
+    // Abort Rebase stays.
+    expect(screen.getByRole("button", { name: "Abort Rebase" })).toBeInTheDocument();
+
+    current = refs("rebasing", 0);
+    vi.mocked(getStatus).mockResolvedValue(conflictedStatus([]));
+    act(() => invalidateRepo("/r/a", { refs: true, worktree: true }, client));
+    await waitFor(() => expect(next).not.toHaveAttribute("aria-disabled"));
+    await user.click(next);
+    const dialog = await screen.findByRole("dialog", { name: /Run this Git command/ });
+    expect(dialog).toHaveTextContent("git rebase --continue");
+    expect(planRebaseContinue).toHaveBeenCalledWith("/r/a");
+    await user.click(within(dialog).getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "continue"));
   });
 });

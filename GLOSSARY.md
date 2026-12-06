@@ -30,6 +30,16 @@ _Avoid_: Home, start page, dashboard
 One open repository within the ggit window; several can be open at once and are restored on relaunch.
 _Avoid_: Workspace, project
 
+### Conflicts
+
+**Conflict View**:
+The view, shown over the graph, where one conflicted file is resolved: a whole side, a choice per conflict, the result edited by hand, or the external mergetool.
+_Avoid_: Merge editor, resolver
+
+**Ours / Theirs**:
+Git's two sides of a conflict (`--ours` / `--theirs`): Ours is the branch you are on, Theirs is what is coming in. During a rebase they swap meaning: Ours is the branch being built on, and Theirs is your own commit being replayed onto it.
+_Avoid_: Mine / yours, local / remote
+
 ### Onboarding
 
 **Tutorial**:

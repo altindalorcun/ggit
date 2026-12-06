@@ -49,6 +49,8 @@
   letter-spacing: 0;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
+  /* An Action that runs several commands lists one per line. */
+  white-space: pre-line;
 }
 
 @keyframes tooltip-in {

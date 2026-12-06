@@ -253,6 +253,73 @@ Expected: the passphrase prompt appears in ggit's dialog, never in the terminal 
 separate system window. The operation continues after the passphrase, and fails with a
 clear error when the prompt is cancelled.
 
+## Conflicts
+
+### M27. Resolve by hunk in the native window, including a CRLF file
+1. Make two branches that change the same lines of two files, one of them with CRLF line
+   endings (`printf 'a\r\nb\r\n'`, committed with `core.autocrlf=false`), and merge one
+   into the other.
+2. In the Changes panel, select the first conflicted file. In the Conflict View choose
+   Use Ours, Use Theirs or Use Both for each conflict, then Save and Mark Resolved.
+3. Do the same for the CRLF file, once with choices only and once through Edit Result.
+4. With no file left conflicted, choose Commit Merge in the banner and commit.
+
+Expected: each conflict is a card with both sides labelled by branch; Save is enabled only
+once every conflict has a choice. After saving, the view closes and focus moves to the next
+conflicted row. `git diff --cached` shows only the chosen lines; the CRLF file keeps CRLF
+on every line (`file` or `od -c`) and its final-newline state. Commit Merge selects the
+WIP row and focuses the Summary, which holds git's merge message; the commit has two
+parents.
+
+### M28. External mergetool opens, and Cancel stops the wait
+1. Set `git config merge.tool opendiff` (macOS) or `meld` (Linux), then make a conflict.
+2. Choose Open in Mergetool in the Conflict View (or in the conflicted row's menu).
+3. Save the merge in the tool and quit it. Repeat, and this time press Cancel in the
+   Conflict View while the tool is open.
+4. Unset `merge.tool` and `merge.guitool` and open the Conflict View again.
+
+Expected: the tool opens on the file and the view shows "Waiting for opendiff…" with
+Cancel; other write controls wait. Quitting after saving resolves the file and closes the
+view. Cancel ends the wait at once ("Stopped waiting for the mergetool"), the file stays
+conflicted, and no `git mergetool` process is left. With no tool configured, Open in
+Mergetool is disabled and its tooltip says to set merge.tool.
+
+Known limit: GUI launchers that hand off to another process (macOS `opendiff` → FileMerge,
+`code --wait`, `bcomp`) may stay open after Cancel; ggit stops waiting but cannot close
+that window.
+
+### M29. Pull --rebase conflict, resolve, Continue Rebase
+1. Make a local commit and push a conflicting commit to the upstream from another clone.
+2. Pull with Rebase (`pull.rebase=true`, or Rebase in the diverged dialog).
+3. Resolve the conflicted file in the Conflict View.
+4. Choose Continue Rebase in the banner.
+
+Expected: the banner says a rebase is in progress, and Continue Rebase is disabled with
+"Resolve all conflicts first." while a file is conflicted (and with the unstaged-changes
+reason while a tracked file has unstaged changes). The composer is disabled with "Continue
+Rebase commits your staged changes". Take Ours shows the upstream's side (Ours is the
+branch being built on). Continue Rebase runs `git rebase --continue` without opening an
+editor; the banner goes, and the graph shows the local commit on top of the upstream.
+
+### M30. Stash pop conflict resolved with Take Theirs
+1. Stash a change to a file, commit a conflicting change to the same lines, then Pop Stash.
+2. In the Changes panel, open the conflicted row's menu (right-click, or the Menu key) and
+   choose Take Theirs.
+
+Expected: the pop reports conflicts calmly and the stash is kept. Take Theirs runs
+`git checkout --theirs -- <file>` then `git add -A -- <file>` (the Command Preview lists
+both); the file then holds the stashed version and leaves the Conflicts section. Selecting
+two conflicted rows and choosing Take Theirs resolves both in one plan.
+
+### M31. Turkish locale pass over the Conflict View
+1. Switch the app to Turkish and repeat a merge conflict.
+2. Go through the Conflicts section, the row menu, the Conflict View, the banner and the
+   composer, including the disabled reasons and tooltips.
+
+Expected: every label is Turkish in the formal register, with "merge", "rebase" and
+"commit" kept as git terms; Ours/Theirs read "Bizimkini al" / "Onlarınkini al"; nothing is
+cut off or overlaps at the window's minimum width; tooltips still show the git commands.
+
 ## Known behaviour
 
 - When a status read finds stat-only changes, ggit runs `git update-index -q --refresh`
@@ -291,3 +358,8 @@ clear error when the prompt is cancelled.
 | M24 | Pull on diverged history with "remember" | macOS | | |
 | M25 | Force push with lease against a moved remote | macOS | | |
 | M26 | Linux askpass under Wayland and X11 with an `ssh-agent` passphrase | Linux | | |
+| M27 | Resolve by hunk in the native window, including a CRLF file | macOS | | |
+| M28 | External mergetool opens, and Cancel stops the wait | macOS, Linux | | |
+| M29 | Pull --rebase conflict, resolve, Continue Rebase | macOS | | |
+| M30 | Stash pop conflict resolved with Take Theirs | macOS | | |
+| M31 | Turkish locale pass over the Conflict View | macOS | | |

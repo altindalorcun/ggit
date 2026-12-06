@@ -24,10 +24,12 @@ import type {
   FocusEvent,
   KeyboardEvent,
   MouseEvent,
+  ReactElement,
   ReactNode,
   Ref,
   RefObject,
 } from "react";
+import { ContextMenu } from "../primitives";
 import styles from "./FileList.module.css";
 
 /** Above this many rows the list renders only the rows in view. */
@@ -123,6 +125,11 @@ export interface FileListProps<T> {
   /** Keys on a row before the list's own (arrows, Home, End); prevent default to claim one. */
   onRowKeyDown?(item: T, event: KeyboardEvent<HTMLButtonElement>): void;
   /**
+   * The row's context menu items (right-click, Shift+F10, the Menu key), for clickable
+   * rows. Items render only while the menu is open.
+   */
+  rowMenu?(item: T): ReactNode;
+  /**
    * The scrolling ancestor the list sits in (it is then not a scroller itself). Omit to
    * make the list its own scroller, filling its flex parent.
    */
@@ -150,7 +157,8 @@ function Row<T>({
   props: RowsProps<T>;
   style?: CSSProperties;
 }) {
-  const { getKey, renderRow, renderActions, isCurrent, isSelected, onRowClick, tabKey } = props;
+  const { getKey, renderRow, renderActions, isCurrent, isSelected, onRowClick, rowMenu, tabKey } =
+    props;
   const key = getKey(item);
   const current = isCurrent?.(item) ?? false;
   const selected = isSelected?.(item);
@@ -165,31 +173,39 @@ function Row<T>({
       onFocus={() => props.onItemFocus(index)}
     >
       {onRowClick ? (
-        <button
-          ref={(el) => props.register(key, el)}
-          type="button"
-          className={styles.row}
-          tabIndex={tabIndex}
-          aria-current={current ? "true" : undefined}
-          aria-pressed={selected}
-          onClick={(e) => onRowClick(item, e)}
-          onKeyDown={(e) => props.onKeyNav(index, e)}
-          onKeyUp={(e) => {
-            // A Space the caller claimed on keydown must not click the button on keyup.
-            if (e.key === " " && claimedSpace === e.currentTarget) {
-              claimedSpace = null;
-              e.preventDefault();
-            }
-          }}
-        >
-          {renderRow(item)}
-        </button>
+        withMenu(
+          rowMenu?.(item),
+          <button
+            ref={(el) => props.register(key, el)}
+            type="button"
+            className={styles.row}
+            tabIndex={tabIndex}
+            aria-current={current ? "true" : undefined}
+            aria-pressed={selected}
+            onClick={(e) => onRowClick(item, e)}
+            onKeyDown={(e) => props.onKeyNav(index, e)}
+            onKeyUp={(e) => {
+              // A Space the caller claimed on keydown must not click the button on keyup.
+              if (e.key === " " && claimedSpace === e.currentTarget) {
+                claimedSpace = null;
+                e.preventDefault();
+              }
+            }}
+          >
+            {renderRow(item)}
+          </button>,
+        )
       ) : (
         <div className={styles.row}>{renderRow(item)}</div>
       )}
       {renderActions && <div className={styles.actions}>{renderActions(item, { tabIndex })}</div>}
     </li>
   );
+}
+
+/** `row` with a context menu of `items`, or as it is without any. */
+function withMenu(items: ReactNode, row: ReactElement): ReactElement {
+  return items === undefined ? row : <ContextMenu items={items}>{row}</ContextMenu>;
 }
 
 /** The row button whose Space keydown a caller claimed (one keyboard, one at a time). */

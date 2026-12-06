@@ -151,10 +151,12 @@ export type WriteCommandKind =
   | "pushSetUpstream"
   | "forcePush"
   | "rebaseAbort"
+  | "rebaseContinue"
   | "takeOurs"
   | "takeTheirs"
   | "markResolved"
   | "resolveConflict"
+  | "mergetool"
   | "addRemote"
   | "removeRemote"
   | "clone"
@@ -195,10 +197,12 @@ const COMMANDS: Record<WriteCommandKind, string> = {
   pushSetUpstream: "git push --set-upstream <remote> <branch>",
   forcePush: "git push --force-with-lease",
   rebaseAbort: "git rebase --abort",
-  takeOurs: "git checkout --ours -- <file>",
-  takeTheirs: "git checkout --theirs -- <file>",
+  rebaseContinue: "git rebase --continue",
+  takeOurs: "git checkout --ours -- <file>\ngit add -A -- <file>",
+  takeTheirs: "git checkout --theirs -- <file>\ngit add -A -- <file>",
   markResolved: "git add -A -- <file>",
-  resolveConflict: "git apply -",
+  resolveConflict: "git apply -\ngit add -A -- <file>",
+  mergetool: "git mergetool --no-prompt -- <file>",
   addRemote: "git remote add <name> <url>",
   removeRemote: "git remote remove <name>",
   clone: "git clone <url> <folder>",
@@ -206,8 +210,10 @@ const COMMANDS: Record<WriteCommandKind, string> = {
 };
 
 /**
- * The git command a write control runs, as a static display string for its tooltip.
- * The exact command lines (with real paths and flags) are in the Command Preview.
+ * The git command a write control runs, as a static display string for its tooltip: a
+ * write that runs several commands lists each, one per line, in the order they run (the
+ * tooltip keeps the line breaks). The exact command lines (with real paths and flags) are
+ * in the Command Preview.
  */
 export function describeCommand(kind: WriteCommandKind): string {
   return COMMANDS[kind];

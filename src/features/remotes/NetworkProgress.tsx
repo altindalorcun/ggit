@@ -4,10 +4,9 @@ import type { LucideIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MenuItem, MenuSeparator, Tooltip } from "../../design/primitives";
-import { cancelPlan } from "../../ipc/repo";
 import { escapeHidden } from "../actions/commandText";
 import type { RepoAction } from "../actions/registry";
-import { useNetworkOps } from "./useNetworkOps";
+import { cancelRunningOp } from "./useNetworkOps";
 import type { NetworkOp } from "./useNetworkOps";
 import styles from "./NetworkProgress.module.css";
 
@@ -114,14 +113,7 @@ export function NetworkToolbarAction({
   const percent = op?.progress?.percent ?? null;
 
   function cancel() {
-    if (!op || op.cancelling) return;
-    useNetworkOps.getState().markCancelling(op.planId);
-    const { planId } = op;
-    cancelPlan(planId).catch((error: unknown) => {
-      // Let Cancel be pressed again.
-      console.error("ggit: could not cancel the operation", error);
-      useNetworkOps.getState().markCancelling(planId, false);
-    });
+    if (op) cancelRunningOp(op);
   }
 
   // While idle the menu trigger is switched off, but the element stays a plain button:

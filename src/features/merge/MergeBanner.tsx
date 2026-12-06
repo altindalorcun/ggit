@@ -40,11 +40,30 @@ function useHeightReport(el: HTMLElement | null, onHeightChange?: (height: numbe
   }, [el, onHeightChange]);
 }
 
+/** Abort, then the primary Action on the trailing edge (Commit Merge, Continue Rebase). */
+function Actions({ abort, primary }: { abort?: RepoAction; primary?: RepoAction }) {
+  return (
+    <>
+      {abort && <ActionButton action={abort} className={styles.action} />}
+      {primary && <ActionButton action={primary} variant="primary" className={styles.action} />}
+    </>
+  );
+}
+
 /**
- * Merging: the conflicted count, where to resolve them, and Abort Merge. While it folds
- * away it keeps what it last showed, inert.
+ * Merging: the conflicted count, what to do next, Abort Merge, and once nothing is left
+ * conflicted, Commit Merge (which leads to the composer). While it folds away it keeps what
+ * it last showed, inert.
  */
-function MergingContent({ conflicted, abort }: { conflicted: number; abort?: RepoAction }) {
+function MergingContent({
+  conflicted,
+  abort,
+  commit,
+}: {
+  conflicted: number;
+  abort?: RepoAction;
+  commit?: RepoAction;
+}) {
   const { t } = useTranslation();
   const present = useIsPresent();
   return (
@@ -56,28 +75,41 @@ function MergingContent({ conflicted, abort }: { conflicted: number; abort?: Rep
           {t(conflicted > 0 ? "merge.banner.mergingHint" : "merge.banner.mergingResolvedHint")}
         </p>
       </div>
-      {abort && <ActionButton action={abort} className={styles.action} />}
+      <Actions abort={abort} primary={conflicted === 0 ? commit : undefined} />
     </div>
   );
 }
 
 /**
- * Any other operation: named. A rebase can be aborted here; the others have no Actions yet
- * (continuing them comes later). While it folds away it keeps what it last showed, inert.
+ * Any other operation: named. A rebase can be continued (once its conflicts are resolved;
+ * until then Continue Rebase says why it waits) or aborted here; the others have no
+ * Actions. While it folds away it keeps what it last showed, inert.
  */
-function OtherContent({ operation, abort }: { operation: Operation; abort?: RepoAction }) {
+function OtherContent({
+  operation,
+  conflicted,
+  abort,
+  next,
+}: {
+  operation: Operation;
+  conflicted: number;
+  abort?: RepoAction;
+  next?: RepoAction;
+}) {
   const { t } = useTranslation();
   const present = useIsPresent();
+  let hint = "merge.banner.otherHint";
+  if (operation === "rebasing") {
+    hint = conflicted > 0 ? "merge.banner.rebasingHint" : "merge.banner.rebasingResolvedHint";
+  }
   return (
     <div className={styles.banner} data-tone="neutral" inert={!present}>
       <Info aria-hidden="true" size={16} strokeWidth={1.75} className={styles.icon} />
       <div className={styles.text}>
         <p className={styles.title}>{t(`merge.banner.${operation}`)}</p>
-        <p className={styles.hint}>
-          {t(operation === "rebasing" ? "merge.banner.rebasingHint" : "merge.banner.otherHint")}
-        </p>
+        <p className={styles.hint}>{t(hint)}</p>
       </div>
-      {abort && <ActionButton action={abort} className={styles.action} />}
+      <Actions abort={abort} primary={next} />
     </div>
   );
 }
@@ -93,8 +125,9 @@ export interface MergeBannerProps {
 
 /**
  * "Merge in progress · N conflicted files" under the toolbar while a merge is unfinished,
- * with Abort Merge; a neutral note naming any other operation in progress (rebase, with
- * Abort Rebase; cherry-pick, …). Follows `refs.operation`, so it appears and goes with the refs refresh
+ * with Abort Merge, and Commit Merge once no file is conflicted; a neutral note naming any
+ * other operation in progress (rebase, with Continue Rebase and Abort Rebase; cherry-pick,
+ * …). Follows `refs.operation`, so it appears and goes with the refs refresh
  * that follows a write or a change on disk. The count follows the working-copy status,
  * which refreshes when the index changes (files resolved in a terminal).
  *
@@ -114,6 +147,8 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
     };
   const abort = toGraph(actions.find((a) => a.id === "abortMerge"));
   const abortRebase = toGraph(actions.find((a) => a.id === "abortRebase"));
+  const commitMerge = actions.find((a) => a.id === "commitMerge");
+  const continueRebase = actions.find((a) => a.id === "continueRebase");
   const variants = useReducedMotionSafe(fold);
   const [el, setEl] = useState<HTMLDivElement | null>(null);
   useHeightReport(el, onHeightChange);
@@ -142,9 +177,14 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
             exit="closed"
           >
             {operation === "merging" ? (
-              <MergingContent conflicted={conflicted} abort={abort} />
+              <MergingContent conflicted={conflicted} abort={abort} commit={commitMerge} />
             ) : (
-              <OtherContent operation={operation} abort={abortRebase} />
+              <OtherContent
+                operation={operation}
+                conflicted={conflicted}
+                abort={abortRebase}
+                next={continueRebase}
+              />
             )}
           </motion.div>
         )}

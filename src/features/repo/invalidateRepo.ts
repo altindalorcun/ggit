@@ -24,8 +24,9 @@ export interface RepoChangeScope {
  * - every change: working-copy status, diffs and open conflicts (`['status', repoId]`,
  *   `['worktreeDiff', repoId, …]`, `['conflict', repoId, …]`);
  * - refs or config: also the refs (`['refs', repoId]`), the branch divergence
- *   (`['divergence', repoId]`) and the operation state (`['operationState', repoId]`,
- *   even when the refs themselves are skipped), and graph pages of a generation
+ *   (`['divergence', repoId]`), the operation state (`['operationState', repoId]`) and
+ *   the mergetool configuration (`['mergetoolConfig', repoId]`), these two even when the
+ *   refs themselves are skipped, and graph pages of a generation
  *   older than the newest seen are removed. Pages are keyed
  *   `['graph', repoId, graphGeneration, page]`, so the graph refetches under the new key.
  *
@@ -59,6 +60,7 @@ export function invalidateRepo(
     if (!covered) refetches.push(client.invalidateQueries({ queryKey: ["refs", repoId] }));
     refetches.push(client.invalidateQueries({ queryKey: ["divergence", repoId] }));
     refetches.push(client.invalidateQueries({ queryKey: ["operationState", repoId] }));
+    refetches.push(client.invalidateQueries({ queryKey: ["mergetoolConfig", repoId] }));
   }
   if (graphChanged || scope.worktree === true) {
     refetches.push(client.invalidateQueries({ queryKey: ["status", repoId] }));

@@ -12,7 +12,7 @@ import { runPlan } from "../../ipc/repo";
 import { displayOutput } from "./commandText";
 import { isGitReady, useGitReady } from "../git/useGitReady";
 import { whenRepoRefreshed } from "../repo/generation";
-import { runningOpOf, useNetworkOps, usePulling } from "../remotes/useNetworkOps";
+import { useNetworkOps, writesHeldBy } from "../remotes/useNetworkOps";
 import { useSettings } from "../settings/store";
 
 /** A plan waiting for the user in `GitActionHost` (Risky Action dialog or Command Preview). */
@@ -90,9 +90,9 @@ export function toastGitError(error: unknown, t: TFunction): void {
   });
 }
 
-/** A pull is running in `repoId`. */
-function isPulling(repoId: string): boolean {
-  return runningOpOf(useNetworkOps.getState().ops, repoId)?.kind === "pull";
+/** A pull or the mergetool is running in `repoId`: other writes wait for it. */
+function writesHeld(repoId: string): boolean {
+  return writesHeldBy(useNetworkOps.getState().ops, repoId) !== undefined;
 }
 
 export interface PresentPlanOptions<R> {
@@ -164,14 +164,17 @@ export function presentPlan<R>(
  * write that ran git, and refreshes what it touched. `opts.returnFocus` says where focus
  * goes as the dialog closes (once that refresh has settled).
  *
- * While a pull runs in the repository (see `useNetworkAction`), writes wait: `pulling` is
- * true and `run` refuses with `"busy"`. `disabled` is what write controls should bind to.
+ * While a pull or the external mergetool runs in the repository (see `useNetworkAction`),
+ * writes wait: `pulling` (`mergetool`) is true and `run` refuses with `"busy"`. `disabled`
+ * is what write controls should bind to.
  */
 export function useGitAction(repoId: string | null) {
   const { t } = useTranslation();
   const { ready } = useGitReady();
   const busy = useGitActionStore((s) => s.busy);
-  const pulling = usePulling(repoId);
+  const held = useNetworkOps((s) => writesHeldBy(s.ops, repoId));
+  const pulling = held === "pull";
+  const mergetool = held === "mergetool";
 
   const run = useCallback(
     async (
@@ -179,7 +182,7 @@ export function useGitAction(repoId: string | null) {
       opts: GitActionOptions = {},
     ): Promise<GitActionOutcome> => {
       if (repoId === null || !isGitReady()) return "unavailable";
-      if (useGitActionStore.getState().busy || isPulling(repoId)) return "busy";
+      if (useGitActionStore.getState().busy || writesHeld(repoId)) return "busy";
       useGitActionStore.setState({ busy: true });
       try {
         const fail = (e: unknown): null => {
@@ -221,5 +224,11 @@ export function useGitAction(repoId: string | null) {
     [repoId, t],
   );
 
-  return { run, busy, pulling, disabled: repoId === null || !ready || busy || pulling };
+  return {
+    run,
+    busy,
+    pulling,
+    mergetool,
+    disabled: repoId === null || !ready || busy || held !== undefined,
+  };
 }

@@ -97,6 +97,11 @@
   line-height: var(--leading-sm);
 }
 
+/* Keeps the button on the trailing edge while Amend is hidden (merge, rebase) */
+.amendSpacer {
+  margin-right: auto;
+}
+
 .amend input {
   margin: 0;
   accent-color: var(--accent);

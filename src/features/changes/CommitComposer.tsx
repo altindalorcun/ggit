@@ -10,6 +10,7 @@ import { getRefs, getStatus, planCommit } from "../../ipc/repo";
 import { describeCommand } from "../actions/commandText";
 import { isExecuted, toastGitError, useGitAction } from "../actions/useGitAction";
 import { fetchCommitDetail } from "../commit-detail/queries";
+import { useOperationState } from "../conflicts/useOperationState";
 import { WIP, useSelection } from "../graph/selection";
 import { headCommitId, useRefs } from "../repo/useRefs";
 import type { CommitDraft } from "./commitDraft";
@@ -17,11 +18,13 @@ import {
   EMPTY_DRAFT,
   draftMessage,
   isPrefillUnedited,
+  mergeKey,
   splitForAmend,
   summaryLength,
   summaryTone,
   useCommitDraft,
 } from "./commitDraft";
+import { useComposerFocus } from "./composerFocus";
 import styles from "./CommitComposer.module.css";
 
 const SHORT_SHA = 7;
@@ -55,8 +58,10 @@ export interface CommitComposerProps {
   repoId: string;
   /** The Repository Tab whose graph selects the new commit. */
   tabId: string;
-  /** Staged entries: without any, only an amend can commit. */
+  /** Staged entries: without any, only an amend (or a merge commit) can commit. */
   stagedCount: number;
+  /** Conflicted files: while any is left, a merge can't be committed. */
+  conflictedCount?: number;
 }
 
 /**
@@ -65,8 +70,19 @@ export interface CommitComposerProps {
  * goes through `useGitAction`; on success the draft clears and, once the working tree
  * is clean, the graph selects the new HEAD (with changes left, the Changes panel stays).
  * A missing Git identity is explained inline, with the commands to set one.
+ *
+ * While a merge is in progress the button reads Commit Merge and waits for every conflict
+ * to be resolved; Amend is hidden (and turned off); an empty draft is prefilled with git's
+ * merge message, once per merge (`mergeKey`), so a later edit or clear is never undone.
+ * While a rebase is in progress the composer is disabled: Continue Rebase makes the commit.
+ * Commit Merge elsewhere asks for focus through `useComposerFocus`.
  */
-export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerProps) {
+export function CommitComposer({
+  repoId,
+  tabId,
+  stagedCount,
+  conflictedCount = 0,
+}: CommitComposerProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const draft = useCommitDraft((s) => s.drafts[repoId] ?? EMPTY_DRAFT);
@@ -74,7 +90,16 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
   const clear = useCommitDraft((s) => s.clear);
   const select = useSelection((s) => s.select);
   const { run, disabled } = useGitAction(repoId);
-  const headId = headCommitId(useRefs(repoId).data?.head);
+  const refs = useRefs(repoId).data;
+  const headId = headCommitId(refs?.head);
+  const merging = refs?.operation === "merging";
+  const rebasing = refs?.operation === "rebasing";
+  const operationState = useOperationState(repoId).data;
+  const mergeMessage = merging ? (operationState?.mergeMessage ?? null) : null;
+  const currentMerge = merging ? mergeKey(operationState) : null;
+  const summaryRef = useRef<HTMLInputElement>(null);
+  const focusRequested = useComposerFocus((s) => s.request === tabId);
+  const consumeFocus = useComposerFocus((s) => s.consume);
   const [committing, setCommitting] = useState(false);
   /** One commit at a time from this composer, whatever the render saw. */
   const inFlight = useRef(false);
@@ -90,8 +115,38 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
   const loadingHead = prefillFor !== null;
   // HEAD moved after the message was edited: keep the text, say what amend now rewrites.
   const headMovedTo = movedFromBase && draft.prefill !== null && !unedited ? headId : null;
+  const conflictsLeft = merging && conflictedCount > 0;
   const canCommit =
-    !disabled && !loadingHead && draft.summary.trim() !== "" && (stagedCount > 0 || draft.amend);
+    !disabled &&
+    !loadingHead &&
+    !rebasing &&
+    !conflictsLeft &&
+    draft.summary.trim() !== "" &&
+    (stagedCount > 0 || draft.amend || merging);
+
+  // A merge commit is never an amend: one in progress when the merge started is turned off.
+  useEffect(() => {
+    if (!merging) return;
+    const latest = useCommitDraft.getState().drafts[repoId] ?? EMPTY_DRAFT;
+    if (latest.amend) update(repoId, amendOff(latest));
+  }, [merging, repoId, update]);
+
+  // Git's merge message, offered once per merge, and only to a draft with nothing in it.
+  useEffect(() => {
+    if (currentMerge === null || mergeMessage === null) return;
+    const state = useCommitDraft.getState();
+    if (state.mergePrefilled[repoId] === currentMerge) return;
+    state.markMergePrefilled(repoId, currentMerge);
+    const latest = state.drafts[repoId] ?? EMPTY_DRAFT;
+    if (latest.amend || latest.summary.trim() !== "" || latest.description.trim() !== "") return;
+    update(repoId, splitForAmend(mergeMessage));
+  }, [currentMerge, mergeMessage, repoId, update]);
+
+  useEffect(() => {
+    if (!focusRequested) return;
+    consumeFocus(tabId);
+    summaryRef.current?.focus();
+  }, [focusRequested, consumeFocus, tabId]);
 
   useEffect(() => {
     if (prefillFor === null) return;
@@ -203,6 +258,7 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
     >
       <div className={styles.summary}>
         <TextField
+          ref={summaryRef}
           label={t("composer.summary")}
           hideLabel
           placeholder={t("composer.summaryPlaceholder")}
@@ -210,6 +266,7 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
           onChange={(summary) => update(repoId, { summary, identityHelp: false })}
           aria-describedby={length > 0 ? counterId : undefined}
           readOnly={loadingHead}
+          disabled={rebasing}
           spellCheck
         />
         {length > 0 && (
@@ -237,21 +294,32 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
         value={draft.description}
         onChange={(e) => update(repoId, { description: e.target.value })}
         readOnly={loadingHead}
+        disabled={rebasing}
         rows={3}
       />
 
       <div className={styles.footer}>
-        <label className={styles.amend}>
-          <input
-            type="checkbox"
-            checked={draft.amend}
-            disabled={headId === null || loadingHead || committing}
-            onChange={(e) => void toggleAmend(e.currentTarget.checked)}
-          />
-          {t("composer.amend")}
-        </label>
+        {merging || rebasing ? (
+          <span className={styles.amendSpacer} />
+        ) : (
+          <label className={styles.amend}>
+            <input
+              type="checkbox"
+              checked={draft.amend}
+              disabled={headId === null || loadingHead || committing}
+              onChange={(e) => void toggleAmend(e.currentTarget.checked)}
+            />
+            {t("composer.amend")}
+          </label>
+        )}
         <Tooltip
-          content={t(draft.amend ? "composer.amendHint" : "composer.commitHint")}
+          content={t(
+            merging
+              ? "composer.commitMergeHint"
+              : draft.amend
+                ? "composer.amendHint"
+                : "composer.commitHint",
+          )}
           command={describeCommand(draft.amend ? "amend" : "commit")}
           shortcut="Mod+Enter"
           side="top"
@@ -262,12 +330,20 @@ export function CommitComposer({ repoId, tabId, stagedCount }: CommitComposerPro
             loading={committing}
             onClick={() => void commit()}
           >
-            {t(draft.amend ? "composer.amendCommit" : "composer.commit")}
+            {t(
+              merging
+                ? "composer.commitMerge"
+                : draft.amend
+                  ? "composer.amendCommit"
+                  : "composer.commit",
+            )}
           </Button>
         </Tooltip>
       </div>
 
       <div role="status" className={styles.noticeRegion}>
+        {conflictsLeft && <p className={styles.notice}>{t("composer.conflictsLeft")}</p>}
+        {rebasing && <p className={styles.notice}>{t("composer.rebasing")}</p>}
         {headMovedTo !== null && (
           <p className={styles.notice}>
             {t("composer.headMoved", { id: headMovedTo.slice(0, SHORT_SHA) })}

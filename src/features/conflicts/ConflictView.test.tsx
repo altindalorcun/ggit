@@ -15,9 +15,13 @@ import type { Region } from "../../ipc/bindings/Region";
 import type { TextUnavailable } from "../../ipc/bindings/TextUnavailable";
 import { appInfo } from "../../ipc/commands";
 import {
+  cancelPlan,
   getConflict,
+  getMergetoolConfig,
   getOperationState,
+  getRefs,
   getStatus,
+  planMergetool,
   planMarkResolved,
   planResolveHunks,
   planResolveText,
@@ -27,15 +31,20 @@ import {
 import { GitActionHost } from "../actions/GitActionHost";
 import { useGitActionStore } from "../actions/useGitAction";
 import { resetGitReadiness } from "../git/useGitReady";
+import { useNetworkOps } from "../remotes/useNetworkOps";
 import { invalidateRepo } from "../repo/invalidateRepo";
 import { resetRepoGenerations } from "../repo/generation";
 import { useSettings } from "../settings/store";
 import { ConflictView } from "./ConflictView";
 
 vi.mock("../../ipc/repo", () => ({
+  cancelPlan: vi.fn(),
   getConflict: vi.fn(),
+  getMergetoolConfig: vi.fn(),
   getOperationState: vi.fn(),
+  getRefs: vi.fn(),
   getStatus: vi.fn(),
+  planMergetool: vi.fn(),
   planTakeSide: vi.fn(),
   planMarkResolved: vi.fn(),
   planResolveHunks: vi.fn(),
@@ -97,16 +106,22 @@ const plan = (id: string): OpPlanView => ({
 });
 
 let client: QueryClient;
+let unmountView: () => void = () => {};
+
+function cleanupView() {
+  unmountView();
+  act(() => toast.dismiss());
+}
 
 function renderView(onClose = vi.fn()) {
   client = createQueryClient();
-  render(
+  ({ unmount: unmountView } = render(
     <QueryClientProvider client={client}>
       <ConflictView tab={TAB} path={PATH} onClose={onClose} />
       <GitActionHost />
       <Toaster dismissLabel="Dismiss" />
     </QueryClientProvider>,
-  );
+  ));
   return onClose;
 }
 
@@ -158,6 +173,26 @@ describe("ConflictView", () => {
     }
     vi.mocked(runPlan).mockReset();
     vi.mocked(runPlan).mockResolvedValue({ generation: 2 });
+    vi.mocked(getRefs).mockResolvedValue({
+      head: { kind: "branch", name: "main", target: OID },
+      local: [],
+      remotes: [],
+      tags: [],
+      stashes: [],
+      operation: "merging",
+      conflictedCount: 1,
+    });
+    vi.mocked(getMergetoolConfig).mockReset();
+    vi.mocked(getMergetoolConfig).mockResolvedValue({ tool: "meld", gui: false });
+    vi.mocked(planMergetool).mockReset();
+    vi.mocked(planMergetool).mockResolvedValue({
+      planId: "mt",
+      commands: [{ args: ["mergetool", "--no-prompt", "--", PATH], stdinPreview: null }],
+      risky: null,
+    });
+    vi.mocked(cancelPlan).mockReset();
+    vi.mocked(cancelPlan).mockResolvedValue(undefined);
+    useNetworkOps.setState({ ops: {} });
   });
 
   afterEach(() => {
@@ -512,5 +547,87 @@ describe("ConflictView", () => {
     await user.click(screen.getByRole("button", { name: /Take Theirs/ }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("button", { name: "zz.ts" })).toHaveFocus();
+  });
+
+  describe("external mergetool", () => {
+    const mergetoolButton = () => screen.getByRole("button", { name: "Open in Mergetool" });
+
+    it("is offered for both-modified and both-added files only", async () => {
+      renderView();
+      await loaded();
+      await waitFor(() => expect(mergetoolButton()).not.toHaveAttribute("aria-disabled"));
+      cleanupView();
+
+      vi.mocked(getConflict).mockResolvedValue({ ...regionsFile(), kind: "bothAdded" });
+      renderView();
+      await loaded();
+      expect(mergetoolButton()).toBeInTheDocument();
+      cleanupView();
+
+      vi.mocked(getConflict).mockResolvedValue({
+        ...unavailableFile("noMarkers"),
+        kind: "deletedByUs",
+      });
+      renderView();
+      await screen.findByRole("button", { name: /Take Ours/ });
+      expect(screen.queryByRole("button", { name: "Open in Mergetool" })).toBeNull();
+    });
+
+    it("is disabled without a configured tool, saying how to set one", async () => {
+      vi.mocked(getMergetoolConfig).mockResolvedValue({ tool: null, gui: false });
+      const user = userEvent.setup();
+      renderView();
+      await loaded();
+      await waitFor(() => expect(mergetoolButton()).toHaveAttribute("aria-disabled", "true"));
+      act(() => mergetoolButton().focus());
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Set merge.tool in your git config to use an external mergetool",
+      );
+      await user.click(mergetoolButton());
+      expect(planMergetool).not.toHaveBeenCalled();
+    });
+
+    it("waits for the tool (named, escaped) with Cancel, which stops waiting", async () => {
+      vi.mocked(getMergetoolConfig).mockResolvedValue({ tool: "me\u202eld", gui: false });
+      let fail: (e: unknown) => void = () => {};
+      vi.mocked(runPlan).mockImplementation(
+        () =>
+          new Promise((_, reject) => {
+            fail = reject;
+          }),
+      );
+      const user = userEvent.setup();
+      const onClose = renderView();
+      await loaded();
+      await waitFor(() => expect(mergetoolButton()).not.toHaveAttribute("aria-disabled"));
+      await user.click(mergetoolButton());
+      await waitFor(() => expect(planMergetool).toHaveBeenCalledWith(REPO, PATH));
+      await waitFor(() => expect(runPlan).toHaveBeenCalledWith(REPO, "mt"));
+
+      const waiting = await screen.findByText("Waiting for me\\u202eld…");
+      expect(waiting.textContent).not.toContain("\u202e");
+      // Other writes wait for the tool.
+      expect(screen.getByRole("button", { name: /Take Ours/ })).toBeDisabled();
+
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(cancelPlan).toHaveBeenCalledWith("mt");
+      act(() => fail({ kind: "cancelled", message: "" }));
+      await waitFor(() => expect(screen.queryByText(/Waiting for/)).not.toBeInTheDocument());
+      expect(await screen.findByText("Stopped waiting for the mergetool")).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("closes once the tool resolved the file", async () => {
+      vi.mocked(runPlan).mockImplementation(async () => {
+        invalidateRepo(REPO, { worktree: true, generation: 2 }, client);
+        return { generation: 2 };
+      });
+      const user = userEvent.setup();
+      const onClose = renderView();
+      await loaded();
+      await waitFor(() => expect(mergetoolButton()).not.toHaveAttribute("aria-disabled"));
+      await user.click(mergetoolButton());
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    });
   });
 });

@@ -16,17 +16,31 @@ import type { Region } from "../../ipc/bindings/Region";
 import type { SideLabel } from "../../ipc/bindings/SideLabel";
 import { toIpcError } from "../../ipc/errors";
 import type { IpcError } from "../../ipc/errors";
-import { planMarkResolved, planResolveHunks, planResolveText, planTakeSide } from "../../ipc/repo";
+import {
+  planMarkResolved,
+  planMergetool,
+  planResolveHunks,
+  planResolveText,
+  planTakeSide,
+} from "../../ipc/repo";
+import type { ExecResult } from "../../ipc/bindings/ExecResult";
+import { ActionButton } from "../actions/ActionButton";
 import { describeCommand, escapeHidden } from "../actions/commandText";
 import { isExecuted, useGitAction } from "../actions/useGitAction";
+import type { GitActionOutcome } from "../actions/useGitAction";
+import { useConflictActions } from "../actions/useRepoActions";
 import { useStatus } from "../changes/useStatus";
 import { splitPath } from "../commit-detail/format";
 import { useDiffFocus } from "../commit-detail/useDiffFocus";
+import { useNetworkAction } from "../remotes/useNetworkAction";
+import { cancelRunningOp, useRunningMergetool } from "../remotes/useNetworkOps";
 import { whenRepoRefreshed } from "../repo/generation";
 import { composeResult } from "./compose";
 import { ConflictRegionCard, linesOf } from "./ConflictRegionCard";
 import type { ConflictRegion } from "./ConflictRegionCard";
+import { canOpenInMergetool, useMergetoolRequest } from "./mergetool";
 import { conflictKey, useConflict } from "./useConflict";
+import { useMergetoolConfig } from "./useMergetoolConfig";
 import { useOperationState } from "./useOperationState";
 import styles from "./ConflictView.module.css";
 
@@ -171,6 +185,9 @@ export interface ConflictViewProps {
  * Use Both and Save and Mark Resolved, or the result edited by hand. Every write goes
  * through `useGitAction` (Command Preview, errors, busy state) and sends the
  * `worktreeOid` it was shown: a file that changed since is reloaded, the choices reset.
+ * A both-modified or both-added file can open in the external mergetool (Open in
+ * Mergetool here, or in its Changes panel row's menu, which opens this view): while the
+ * tool runs the view says it is waiting for it, with Cancel, and other writes wait.
  * Once the file is resolved the view closes and focus moves to the next conflicted file
  * in the Changes panel. Render with a per-file `key`.
  */
@@ -182,6 +199,16 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
   const operation = useOperationState(repoId).data;
   const status = useStatus(repoId);
   const { run, disabled } = useGitAction(repoId);
+  const { run: runStreamed } = useNetworkAction(repoId);
+  const mergetoolAction = useConflictActions(tab).mergetool(path);
+  const tool = useMergetoolConfig(repoId).data?.tool ?? null;
+  const runningTool = useRunningMergetool(repoId);
+  const waiting = runningTool?.path === path ? runningTool : undefined;
+  const requested = useMergetoolRequest(
+    (s) => s.request?.tabId === tab.id && s.request.path === path,
+  );
+  const mergetoolSlot = useRef<HTMLSpanElement>(null);
+  const waitCancelRef = useRef<HTMLButtonElement>(null);
   const client = useQueryClient();
   const reduced = useReducedMotion() ?? false;
 
@@ -249,19 +276,68 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
     return true;
   }
 
-  /** Runs a resolving write; once it ran and the lists refreshed, the view closes. */
-  async function write(makePlan: () => Promise<OpPlanView>) {
+  /**
+   * Runs a resolving write with `start` (given where focus goes once it ran); once it ran
+   * and the lists refreshed, the view closes.
+   */
+  async function resolveWith(start: (back: ReturnFocus) => Promise<GitActionOutcome>) {
     if (repoId === null) return;
     const before = (status.data?.conflicted ?? []).map((entry) => entry.path);
     const listLabel = t("changes.conflicts");
     const back: ReturnFocus = () => rowAfterResolve(path, before, listLabel);
-    const outcome = await run(makePlan, { onError, returnFocus: back });
+    const outcome = await start(back);
     if (!isExecuted(outcome)) return;
+    await closeAfter(outcome, back);
+  }
+
+  async function closeAfter(outcome: ExecResult, back: ReturnFocus) {
+    if (repoId === null) return;
     await whenRepoRefreshed(repoId, outcome.generation);
     if (!mounted.current) return;
     returnTo.current = back;
     onClose();
   }
+
+  /** Runs a resolving write; once it ran and the lists refreshed, the view closes. */
+  function write(makePlan: () => Promise<OpPlanView>) {
+    return resolveWith((back) => run(makePlan, { onError, returnFocus: back }));
+  }
+
+  /**
+   * The external mergetool, run like a network operation (streamed, cancellable). A tool
+   * that resolved the file closes the view; a cancelled wait or a failed run leaves it.
+   * The preview dialog, if any, gives focus to Cancel as the wait starts.
+   */
+  function launchMergetool() {
+    void resolveWith(() =>
+      runStreamed("mergetool", () => planMergetool(id, path), {
+        path,
+        returnFocus: () => waitCancelRef.current,
+      }),
+    );
+  }
+
+  // Open in Mergetool (here or in the row menu) asks this file's view to start the tool.
+  useEffect(() => {
+    if (!requested) return;
+    useMergetoolRequest.getState().consume(tab.id, path);
+    launchMergetool();
+    // Started once per request; `launchMergetool` reads the latest state when it runs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requested]);
+
+  // Focus follows the wait: to Cancel as it starts, back to Open in Mergetool as it ends,
+  // unless the user has moved it somewhere else meanwhile.
+  const waitingId = waiting?.planId;
+  useEffect(() => {
+    const active = document.activeElement;
+    const lost = active === null || active === document.body;
+    if (waitingId !== undefined) {
+      if (lost || mergetoolSlot.current?.contains(active)) waitCancelRef.current?.focus();
+    } else if (lost) {
+      mergetoolSlot.current?.querySelector<HTMLElement>("button")?.focus();
+    }
+  }, [waitingId]);
 
   function choose(index: number, choice: HunkChoice) {
     setChoices((current) => {
@@ -444,6 +520,11 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
           {takeSide("ours", ours)}
           {takeSide("theirs", theirs)}
           <span className={styles.spacer} />
+          {canOpenInMergetool(file) && (
+            <span ref={mergetoolSlot} className={styles.mergetoolSlot}>
+              <ActionButton action={mergetoolAction} />
+            </span>
+          )}
           <Tooltip
             content={t("conflicts.markResolvedHint")}
             command={describeCommand("markResolved")}
@@ -454,6 +535,34 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
           </Tooltip>
         </div>
       )}
+      {/* The wait for the mergetool; its status line is a live region that stays mounted */}
+      <div className={styles.waiting} data-active={waiting ? "" : undefined}>
+        <div role="status" className={styles.waitingStatus}>
+          {waiting && (
+            <>
+              <span className={styles.waitingDot} aria-hidden="true" />
+              <p className={styles.waitingText}>
+                {waiting.cancelling
+                  ? t("remotes.progress.cancelling")
+                  : t("conflicts.mergetool.waiting", {
+                      tool: escapeHidden(tool ?? "mergetool"),
+                    })}
+              </p>
+            </>
+          )}
+        </div>
+        {waiting && (
+          <Button
+            ref={waitCancelRef}
+            size="sm"
+            variant="ghost"
+            disabled={waiting.cancelling}
+            onClick={() => cancelRunningOp(waiting)}
+          >
+            {t("common.cancel")}
+          </Button>
+        )}
+      </div>
       {/* A live region that stays mounted, so the note is announced when it appears */}
       <div role="status" className={styles.noteRegion}>
         {reloaded && (

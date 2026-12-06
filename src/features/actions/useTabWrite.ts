@@ -79,7 +79,7 @@ export interface TabWriteOptions {
  */
 export function useTabWrite(tab: RepoTab) {
   const { t } = useTranslation();
-  const { run, busy, pulling, disabled } = useGitAction(tab.repoId);
+  const { run, busy, pulling, mergetool, disabled } = useGitAction(tab.repoId);
   const refs = useRefs(tab.repoId).data;
   const openDialog = useActionDialogs((s) => s.open);
 
@@ -158,5 +158,5 @@ export function useTabWrite(tab: RepoTab) {
     });
   }
 
-  return { write, busy, pulling, disabled };
+  return { write, busy, pulling, mergetool, disabled };
 }

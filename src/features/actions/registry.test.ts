@@ -34,6 +34,22 @@ describe("action registry", () => {
     ]);
   });
 
+  it("defines the conflict Actions with their git commands", () => {
+    const cases: [string, string][] = [
+      ["continueRebase", "git rebase --continue"],
+      ["commitMerge", "git commit --file=-"],
+      ["takeOurs", "git checkout --ours -- <file>\ngit add -A -- <file>"],
+      ["takeTheirs", "git checkout --theirs -- <file>\ngit add -A -- <file>"],
+      ["markResolved", "git add -A -- <file>"],
+      ["openMergetool", "git mergetool --no-prompt -- <file>"],
+    ];
+    for (const [id, command] of cases) {
+      const spec = ACTION_SPECS[id as keyof typeof ACTION_SPECS];
+      expect(spec, id).toBeDefined();
+      expect(spec.command && describeCommand(spec.command), id).toBe(command);
+    }
+  });
+
   it("marks exactly fetch, pull and the pushes as network Actions", () => {
     const network = ACTION_IDS.filter((id) => ACTION_SPECS[id].network);
     expect(network.sort()).toEqual(["fetch", "forcePush", "pull", "push"]);

@@ -142,7 +142,7 @@
     "unstaged": "Unstaged",
     "staged": "Staged",
     "conflicts": "Conflicts",
-    "conflictsNote": "ggit can't resolve conflicts yet. Resolve these files in your editor or terminal.",
+    "conflictsHint": "Select a file to resolve it",
     "stage": "Stage",
     "unstage": "Unstage",
     "discard": "Discard",
@@ -174,7 +174,11 @@
     "committedNoId": "Committed",
     "identityTitle": "Git doesn't know who you are yet",
     "identityHint": "Run these commands in a terminal with your own name and email, then commit again.",
-    "copyCommands": "Copy commands"
+    "copyCommands": "Copy commands",
+    "commitMerge": "Commit Merge",
+    "commitMergeHint": "Commit the merge with the staged changes and this message",
+    "conflictsLeft": "Resolve all conflicts first",
+    "rebasing": "Continue Rebase commits your staged changes"
   },
   "sidebar": {
     "label": "Branches, tags and stashes",
@@ -278,6 +282,10 @@
     "takeTheirsHint": "Resolve the whole file with their side.",
     "markResolved": "Mark Resolved",
     "markResolvedHint": "Stage the file as it is on disk now.",
+    "mergetool": {
+      "waiting": "Waiting for {{tool}}…",
+      "cancelled": "Stopped waiting for the mergetool"
+    },
     "markersLeft_one": "{{file}} still has {{count}} conflict marker. Mark it resolved anyway?",
     "markersLeft_other": "{{file}} still has {{count}} conflict markers. Mark it resolved anyway?",
     "conflictOf": "Conflict {{index}} of {{count}}",
@@ -504,6 +512,10 @@
       "title": "Abort Merge",
       "description": "Stop the merge and go back to where you were before it started."
     },
+    "commitMerge": {
+      "title": "Commit Merge",
+      "description": "Go to the commit composer to finish the merge with a commit."
+    },
     "commandPalette": {
       "title": "Command Palette",
       "description": "Search for any action and run it."
@@ -578,6 +590,23 @@
       "title": "Drop Stash…",
       "description": "Delete this stash and the changes in it."
     },
+    "takeOurs": {
+      "title": "Take Ours",
+      "description": "Resolve the whole file with our side."
+    },
+    "takeTheirs": {
+      "title": "Take Theirs",
+      "description": "Resolve the whole file with their side."
+    },
+    "markResolved": {
+      "title": "Mark Resolved",
+      "description": "Stage the file as it is on disk now."
+    },
+    "openMergetool": {
+      "title": "Open in Mergetool",
+      "description": "Open this file in {{tool}} and wait until you close it.",
+      "anyTool": "your external mergetool"
+    },
     "reasons": {
       "opening": "The repository is still opening.",
       "gitUnavailable": "Git isn't ready yet.",
@@ -602,7 +631,11 @@
       "networkBusy": "Another network operation is running for this repository.",
       "noRemotes": "This repository has no remote. Add one first.",
       "noBranch": "No branch is checked out. Check out a branch first.",
-      "noUpstream": "{{name}} has no upstream branch. Push it to set one."
+      "noUpstream": "{{name}} has no upstream branch. Push it to set one.",
+      "conflictsLeft": "Resolve all conflicts first.",
+      "unstagedChanges": "Stage or discard the unstaged changes first.",
+      "noMergetool": "Set merge.tool in your git config to use an external mergetool",
+      "mergetool": "The mergetool is open. Close it, or stop waiting for it, first."
     },
     "fetch": {
       "title": "Fetch",
@@ -623,6 +656,10 @@
     "abortRebase": {
       "title": "Abort Rebase",
       "description": "Stop the rebase and put your branch back where it was before it started."
+    },
+    "continueRebase": {
+      "title": "Continue Rebase",
+      "description": "Commit the staged changes and go on with the rest of the rebase."
     },
     "addRemote": {
       "title": "Add Remote…",
@@ -698,7 +735,7 @@
       "merging_zero": "Merge in progress · no conflicted files left",
       "merging_one": "Merge in progress · {{count}} conflicted file",
       "merging_other": "Merge in progress · {{count}} conflicted files",
-      "mergingHint": "Resolving conflicts in ggit comes in a later version. For now, resolve them in your editor or terminal (git status lists them), then commit, or abort the merge.",
+      "mergingHint": "Resolve the conflicted files, then commit the merge",
       "mergingResolvedHint": "Commit to finish the merge, or abort it.",
       "rebasing": "Rebase in progress",
       "cherryPicking": "Cherry-pick in progress",
@@ -706,7 +743,8 @@
       "bisecting": "Bisect in progress",
       "applyingMailbox": "Applying patches (git am) in progress",
       "otherHint": "ggit can't continue or stop it yet. Finish it in the terminal (git status shows where it stands).",
-      "rebasingHint": "ggit can't continue a rebase yet. Finish it in the terminal (git status shows where it stands), or abort it."
+      "rebasingHint": "Resolve the conflicted files, then continue the rebase",
+      "rebasingResolvedHint": "Continue the rebase, or abort it."
     }
   },
   "palette": {

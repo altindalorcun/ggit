@@ -9,18 +9,25 @@ import {
   planCheckout,
   planDeleteBranch,
   planDeleteTag,
+  planMarkResolved,
   planMerge,
   planMergeAbort,
   planRebaseAbort,
+  planRebaseContinue,
   planRemoveRemote,
   planStashApply,
   planStashDrop,
   planStashPop,
+  planTakeSide,
   refreshRepository,
 } from "../../ipc/repo";
+import { useComposerFocus } from "../changes/composerFocus";
 import { useStatus } from "../changes/useStatus";
+import { openInMergetool } from "../conflicts/mergetool";
+import { useMergetoolConfig } from "../conflicts/useMergetoolConfig";
 import { useCommandLog } from "../command-log/store";
 import { useGitReady } from "../git/useGitReady";
+import { WIP, useSelection } from "../graph/selection";
 import { usePalette } from "../palette/store";
 import { invalidateRepo } from "../repo/invalidateRepo";
 import { useRunningOp } from "../remotes/useNetworkOps";
@@ -68,7 +75,10 @@ interface BuildOptions {
   blocked?: Reason;
   /** Overrides the registry's command (e.g. a remote checkout). */
   command?: WriteCommandKind;
-  /** Skips the "operation in progress" guard: only Abort Merge and Abort Rebase. */
+  /**
+   * Skips the "operation in progress" guard: only the Actions that finish or leave the
+   * operation (Abort, Commit Merge, Continue Rebase) and those resolving its conflicts.
+   */
   duringOperation?: boolean;
   /** Leaves out the registry shortcut (it acts on something else here). */
   noShortcut?: boolean;
@@ -99,13 +109,20 @@ export function headLabel(refs: RefsSnapshot | undefined): string {
 
 /** Why no git Action can start now, or `undefined` when they can. */
 function writeBlock(
-  state: { repoId: string | null; ready: boolean; busy: boolean; pulling: boolean },
+  state: {
+    repoId: string | null;
+    ready: boolean;
+    busy: boolean;
+    pulling: boolean;
+    mergetool: boolean;
+  },
   refs: RefsSnapshot | undefined,
   duringOperation: boolean,
 ): Reason | undefined {
   if (state.repoId === null) return reason("opening");
   if (!state.ready) return reason("gitUnavailable");
   if (state.pulling) return reason("pulling");
+  if (state.mergetool) return reason("mergetool");
   if (state.busy) return reason("busy");
   if (refs === undefined) return reason("loading");
   if (!duringOperation && refs.operation !== "none") {
@@ -121,7 +138,7 @@ function writeBlock(
 function useActionContext(tab: RepoTab) {
   const { t } = useTranslation();
   const repoId = tab.repoId;
-  const { write: tabWrite, busy, pulling } = useTabWrite(tab);
+  const { write: tabWrite, busy, pulling, mergetool } = useTabWrite(tab);
   const { ready } = useGitReady();
   const networkRunning = useRunningOp(repoId) !== undefined;
   const refs = useRefs(repoId).data;
@@ -137,7 +154,7 @@ function useActionContext(tab: RepoTab) {
   function build(actionId: ActionId, opts: BuildOptions): RepoAction {
     const spec = ACTION_SPECS[actionId];
     const guard = spec.git
-      ? writeBlock({ repoId, ready, busy, pulling }, refs, opts.duringOperation ?? false)
+      ? writeBlock({ repoId, ready, busy, pulling, mergetool }, refs, opts.duringOperation ?? false)
       : undefined;
     // One network operation per repository at a time.
     const network = spec.network && networkRunning ? reason("networkBusy") : undefined;
@@ -174,8 +191,9 @@ type ActionContext = ReturnType<typeof useActionContext>;
 
 /**
  * The repository-wide Actions of a tab: the network ones (Pull, Push, Force Push, Fetch)
- * first, then registry order: what the toolbar, the palette and the shortcuts run. Abort
- * Merge (Abort Rebase) is listed only while a merge (a rebase) is in progress. The
+ * first, then registry order: what the toolbar, the palette and the shortcuts run. Commit
+ * Merge and Abort Merge (Continue Rebase and Abort Rebase) are listed only while a merge
+ * (a rebase) is in progress; finishing waits for the conflicts to be resolved. The
  * pickers (Create Branch From…, Check Out Branch…, Branch…, Tag…, Stash…, Merge a Branch
  * into…) open the palette at that step.
  */
@@ -185,8 +203,14 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
   const commandPreview = useCommandPreviewAction();
   const toggleCommandLog = useCommandLog((s) => s.toggle);
   const showPalette = usePalette((s) => s.show);
+  const status = useStatus(repoId).data;
   // Unknown (still loading, or unreadable) is not "clean": git has the last word then.
-  const clean = useStatus(repoId).data?.isClean === true;
+  const clean = status?.isClean === true;
+  // Unknown status: the refs' count stands in; unknown unstaged changes are git's to refuse.
+  const conflictsLeft = (status?.conflicted.length ?? refs?.conflictedCount ?? 0) > 0;
+  const unstagedLeft = (status?.unstaged.length ?? 0) > 0;
+  const select = useSelection((s) => s.select);
+  const focusComposer = useComposerFocus((s) => s.requestFocus);
   const head = refs ? headTarget(refs) : null;
   const newest = refs?.stashes[0];
   const remote = useRemoteWrites(tab);
@@ -261,13 +285,30 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
     actions.splice(
       actions.findIndex((a) => a.id === "mergeInto") + 1,
       0,
+      build("commitMerge", {
+        // The commit itself is the composer's: it holds the message.
+        perform: () => {
+          select(tab.id, WIP);
+          focusComposer(tab.id);
+        },
+        blocked: conflictsLeft ? reason("conflictsLeft") : undefined,
+        duringOperation: true,
+      }),
       build("abortMerge", { perform: write(planMergeAbort), duringOperation: true }),
     );
   }
   if (refs?.operation === "rebasing") {
+    let notReady: Reason | undefined;
+    if (conflictsLeft) notReady = reason("conflictsLeft");
+    else if (unstagedLeft) notReady = reason("unstagedChanges");
     actions.splice(
       actions.findIndex((a) => a.id === "mergeInto") + 1,
       0,
+      build("continueRebase", {
+        perform: write(planRebaseContinue, MOVES_HEAD),
+        blocked: notReady,
+        duringOperation: true,
+      }),
       build("abortRebase", { perform: write(planRebaseAbort), duringOperation: true }),
     );
   }
@@ -291,6 +332,47 @@ export function useRemoteActions(tab: RepoTab): {
         perform: write((id) => planRemoveRemote(id, name)),
       }),
     ],
+  };
+}
+
+/**
+ * The Actions for conflicted files (the Changes panel's conflict rows): Take Ours, Take
+ * Theirs and Mark Resolved for any number of paths, each as one plan, and Open in
+ * Mergetool for one path (it opens that file's Conflict View, which waits for the tool).
+ * They run during the operation that stopped on the conflicts.
+ */
+export function useConflictActions(tab: RepoTab): {
+  sides(paths: readonly string[]): RepoAction[];
+  mergetool(path: string): RepoAction;
+} {
+  const { t } = useTranslation();
+  const { build, write } = useActionContext(tab);
+  const config = useMergetoolConfig(tab.repoId);
+  let noTool: Reason | undefined;
+  if (config.data === undefined) noTool = config.error ? undefined : reason("loading");
+  else if (config.data.tool === null) noTool = reason("noMergetool");
+  return {
+    sides: (paths) => [
+      build("takeOurs", {
+        perform: write((id) => planTakeSide(id, [...paths], "ours")),
+        duringOperation: true,
+      }),
+      build("takeTheirs", {
+        perform: write((id) => planTakeSide(id, [...paths], "theirs")),
+        duringOperation: true,
+      }),
+      build("markResolved", {
+        perform: write((id) => planMarkResolved(id, [...paths])),
+        duringOperation: true,
+      }),
+    ],
+    mergetool: (path) =>
+      build("openMergetool", {
+        params: { tool: config.data?.tool ?? t("actions.openMergetool.anyTool") },
+        perform: () => openInMergetool(tab.id, path),
+        blocked: noTool,
+        duringOperation: true,
+      }),
   };
 }
 

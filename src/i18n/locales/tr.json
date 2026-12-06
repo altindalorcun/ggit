@@ -142,7 +142,7 @@
     "unstaged": "Stage edilmemiş",
     "staged": "Stage edilmiş",
     "conflicts": "Çakışmalar",
-    "conflictsNote": "ggit henüz çakışmaları çözemiyor. Bu dosyaları düzenleyicinizde ya da terminalde çözün.",
+    "conflictsHint": "Çözmek için bir dosya seçin",
     "stage": "Stage et",
     "unstage": "Unstage et",
     "discard": "At",
@@ -174,7 +174,11 @@
     "committedNoId": "Commit edildi",
     "identityTitle": "Git henüz kim olduğunuzu bilmiyor",
     "identityHint": "Bu komutları kendi adınız ve e-postanızla bir terminalde çalıştırın, sonra yeniden commit edin.",
-    "copyCommands": "Komutları kopyala"
+    "copyCommands": "Komutları kopyala",
+    "commitMerge": "Merge'ü commit et",
+    "commitMergeHint": "Merge'ü stage edilmiş değişiklikler ve bu mesajla commit edin",
+    "conflictsLeft": "Önce tüm çakışmaları çözün",
+    "rebasing": "Stage edilmiş değişikliklerinizi Rebase'e Devam Et commit eder"
   },
   "sidebar": {
     "label": "Branch'ler, tag'ler ve stash'ler",
@@ -278,6 +282,10 @@
     "takeTheirsHint": "Dosyanın tamamını onların tarafıyla çözün.",
     "markResolved": "Çözüldü olarak işaretle",
     "markResolvedHint": "Dosyayı diskteki şu anki hâliyle stage edin.",
+    "mergetool": {
+      "waiting": "{{tool}} bekleniyor…",
+      "cancelled": "Mergetool artık beklenmiyor"
+    },
     "markersLeft_one": "{{file}} dosyasında hâlâ {{count}} çakışma işareti var. Yine de çözüldü olarak işaretlensin mi?",
     "markersLeft_other": "{{file}} dosyasında hâlâ {{count}} çakışma işareti var. Yine de çözüldü olarak işaretlensin mi?",
     "conflictOf": "Çakışma {{index}} / {{count}}",
@@ -504,6 +512,10 @@
       "title": "Merge'ü İptal Et",
       "description": "Merge'ü durdurun ve başlamadan önceki duruma dönün."
     },
+    "commitMerge": {
+      "title": "Merge'ü Commit Et",
+      "description": "Merge'ü bir commit ile bitirmek için commit alanına gidin."
+    },
     "commandPalette": {
       "title": "Komut Paleti",
       "description": "Herhangi bir eylemi arayın ve çalıştırın."
@@ -578,6 +590,23 @@
       "title": "Stash'i Sil…",
       "description": "Bu stash'i ve içindeki değişiklikleri silin."
     },
+    "takeOurs": {
+      "title": "Bizimkini al",
+      "description": "Dosyanın tamamını bizim tarafla çözün."
+    },
+    "takeTheirs": {
+      "title": "Onlarınkini al",
+      "description": "Dosyanın tamamını onların tarafıyla çözün."
+    },
+    "markResolved": {
+      "title": "Çözüldü olarak işaretle",
+      "description": "Dosyayı diskteki şu anki hâliyle stage edin."
+    },
+    "openMergetool": {
+      "title": "Mergetool'da Aç",
+      "description": "Bu dosyayı {{tool}} ile açın; siz kapatana kadar beklenir.",
+      "anyTool": "harici mergetool'unuz"
+    },
     "reasons": {
       "opening": "Repo hâlâ açılıyor.",
       "gitUnavailable": "Git henüz hazır değil.",
@@ -602,7 +631,11 @@
       "networkBusy": "Bu repoda başka bir ağ işlemi sürüyor.",
       "noRemotes": "Bu reponun remote'u yok. Önce bir remote ekleyin.",
       "noBranch": "Checkout edilmiş bir branch yok. Önce bir branch'e geçin.",
-      "noUpstream": "{{name}} branch'inin upstream'i yok. Upstream ayarlamak için push edin."
+      "noUpstream": "{{name}} branch'inin upstream'i yok. Upstream ayarlamak için push edin.",
+      "conflictsLeft": "Önce tüm çakışmaları çözün.",
+      "unstagedChanges": "Önce stage edilmemiş değişiklikleri stage edin veya atın.",
+      "noMergetool": "Harici bir mergetool kullanmak için git yapılandırmanızda merge.tool ayarını yapın",
+      "mergetool": "Mergetool açık. Önce onu kapatın ya da beklemeyi durdurun."
     },
     "fetch": {
       "title": "Fetch",
@@ -623,6 +656,10 @@
     "abortRebase": {
       "title": "Rebase'i İptal Et",
       "description": "Rebase'i durdurun ve branch'inizi başlamadan önceki yerine geri getirin."
+    },
+    "continueRebase": {
+      "title": "Rebase'e Devam Et",
+      "description": "Stage edilmiş değişiklikleri commit edin ve rebase'in kalanıyla devam edin."
     },
     "addRemote": {
       "title": "Remote Ekle…",
@@ -698,7 +735,7 @@
       "merging_zero": "Merge sürüyor · çakışmalı dosya kalmadı",
       "merging_one": "Merge sürüyor · {{count}} çakışmalı dosya",
       "merging_other": "Merge sürüyor · {{count}} çakışmalı dosya",
-      "mergingHint": "Çakışmaları ggit içinde çözmek sonraki bir sürümde geliyor. Şimdilik onları düzenleyicinizde ya da terminalde çözün (git status hepsini listeler), sonra commit'leyin ya da merge'ü iptal edin.",
+      "mergingHint": "Çakışmalı dosyaları çözün, sonra merge'ü commit edin",
       "mergingResolvedHint": "Merge'ü bitirmek için commit'leyin ya da iptal edin.",
       "rebasing": "Rebase sürüyor",
       "cherryPicking": "Cherry-pick sürüyor",
@@ -706,7 +743,8 @@
       "bisecting": "Bisect sürüyor",
       "applyingMailbox": "Patch'ler uygulanıyor (git am)",
       "otherHint": "ggit bunu henüz sürdüremiyor ya da durduramıyor. Terminalde bitirin (git status nerede kaldığını gösterir).",
-      "rebasingHint": "ggit rebase'i henüz sürdüremiyor. Terminalde bitirin (git status nerede kaldığını gösterir) ya da iptal edin."
+      "rebasingHint": "Çakışmalı dosyaları çözün, sonra rebase'e devam edin",
+      "rebasingResolvedHint": "Rebase'e devam edin ya da iptal edin."
     }
   },
   "palette": {

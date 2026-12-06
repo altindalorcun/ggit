@@ -11,7 +11,17 @@ import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import { appInfo } from "../../ipc/commands";
 import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
-import { getCommitDetail, getRefs, getStatus, planCommit, runPlan } from "../../ipc/repo";
+import type { OperationState } from "../../ipc/bindings/OperationState";
+import type { RepoOperation } from "../../ipc/bindings/RepoOperation";
+import {
+  getCommitDetail,
+  getOperationState,
+  getRefs,
+  getStatus,
+  planCommit,
+  runPlan,
+} from "../../ipc/repo";
+import { invalidateRepo } from "../repo/invalidateRepo";
 import { GitActionHost } from "../actions/GitActionHost";
 import { useGitActionStore } from "../actions/useGitAction";
 import { resetGitReadiness } from "../git/useGitReady";
@@ -25,6 +35,7 @@ vi.mock("../../ipc/repo", () => ({
   getRefs: vi.fn(),
   getStatus: vi.fn(),
   getCommitDetail: vi.fn(),
+  getOperationState: vi.fn(),
   planCommit: vi.fn(),
   runPlan: vi.fn(),
 }));
@@ -36,14 +47,23 @@ const TAB = "tab:/r/a";
 const OLD_HEAD = "a".repeat(40);
 const NEW_HEAD = "b1c2d3e4f5".padEnd(40, "0");
 
-const refs = (head: HeadState): RefsSnapshot => ({
+const refs = (head: HeadState, operation: RepoOperation = "none"): RefsSnapshot => ({
   head,
   local: [],
   remotes: [],
   tags: [],
   stashes: [],
-  operation: "none",
+  operation,
   conflictedCount: 0,
+});
+
+const MERGE_MESSAGE = "Merge branch 'feature'\n\nBrings in the greeting.";
+
+const merging = (mergeMessage: string | null = MERGE_MESSAGE): OperationState => ({
+  operation: "merging",
+  ours: { name: "main", summary: "Ship it" },
+  theirs: { name: "feature", summary: "Add greeting" },
+  mergeMessage,
 });
 
 const status = (dirty: boolean): WorkingStatus => ({
@@ -87,11 +107,16 @@ const commitPlan: OpPlanView = {
   risky: null,
 };
 
-function renderComposer(stagedCount = 2) {
+function renderComposer(stagedCount = 2, conflictedCount = 0) {
   const client = createQueryClient();
   const view = render(
     <QueryClientProvider client={client}>
-      <CommitComposer repoId={REPO} tabId={TAB} stagedCount={stagedCount} />
+      <CommitComposer
+        repoId={REPO}
+        tabId={TAB}
+        stagedCount={stagedCount}
+        conflictedCount={conflictedCount}
+      />
       <GitActionHost />
       <Toaster dismissLabel="Dismiss" />
     </QueryClientProvider>,
@@ -102,7 +127,8 @@ function renderComposer(stagedCount = 2) {
 const summary = () => screen.getByRole("textbox", { name: "Summary" });
 const description = () => screen.getByRole("textbox", { name: "Description" });
 const amend = () => screen.getByRole("checkbox", { name: "Amend last commit" });
-const commitButton = () => screen.getByRole("button", { name: /^(Commit|Amend Commit)$/ });
+const commitButton = () =>
+  screen.getByRole("button", { name: /^(Commit|Amend Commit|Commit Merge)$/ });
 
 /** Waits until git is ready and HEAD is known (the amend toggle depends on it). */
 async function settled() {
@@ -119,7 +145,7 @@ describe("CommitComposer", () => {
     resetGitReadiness();
     useGitActionStore.setState({ pending: null, busy: false });
     useSettings.setState({ showCommandPreview: false });
-    useCommitDraft.setState({ drafts: {} });
+    useCommitDraft.setState({ drafts: {}, mergePrefilled: {} });
     useSelection.setState({ selectedByTab: {} });
     vi.mocked(isMac).mockReturnValue(true);
     vi.mocked(appInfo).mockResolvedValue({
@@ -137,6 +163,13 @@ describe("CommitComposer", () => {
     vi.mocked(runPlan).mockResolvedValue({ generation: 3 });
     vi.mocked(getStatus).mockReset();
     vi.mocked(getStatus).mockResolvedValue(status(false));
+    vi.mocked(getOperationState).mockReset();
+    vi.mocked(getOperationState).mockResolvedValue({
+      operation: "none",
+      ours: null,
+      theirs: null,
+      mergeMessage: null,
+    });
   });
 
   afterEach(() => {
@@ -571,5 +604,113 @@ describe("CommitComposer", () => {
     await waitFor(() =>
       expect(screen.queryByText(/Git doesn't know who you are yet/)).not.toBeInTheDocument(),
     );
+  });
+
+  describe("during a merge or rebase", () => {
+    const head = { kind: "branch", name: "main", target: OLD_HEAD } as const;
+
+    it("prefills an empty draft with the merge message once, and keeps a user edit on refetch", async () => {
+      vi.mocked(getRefs).mockResolvedValue(refs(head, "merging"));
+      vi.mocked(getOperationState).mockResolvedValue(merging());
+      const { user, client } = renderComposer(0);
+      await waitFor(() => expect(summary()).toHaveValue("Merge branch 'feature'"));
+      expect(description()).toHaveValue("Brings in the greeting.");
+      expect(commitButton()).toHaveAccessibleName("Commit Merge");
+      // A merge commit is made with nothing new staged too.
+      await waitFor(() => expect(commitButton()).toBeEnabled());
+      expect(screen.queryByRole("checkbox", { name: "Amend last commit" })).toBeNull();
+
+      await user.clear(summary());
+      await user.clear(description());
+      await user.type(summary(), "Merge feature, keep both greetings");
+      act(() => invalidateRepo(REPO, { refs: true, worktree: true }, client));
+      await waitFor(() => expect(getOperationState).toHaveBeenCalledTimes(2));
+      await act(async () => {});
+      expect(summary()).toHaveValue("Merge feature, keep both greetings");
+      expect(description()).toHaveValue("");
+
+      await user.clear(summary());
+      act(() => invalidateRepo(REPO, { refs: true, worktree: true }, client));
+      await waitFor(() => expect(getOperationState).toHaveBeenCalledTimes(3));
+      await act(async () => {});
+      // Cleared by hand is the user's choice too: the prefill happened once for this merge.
+      expect(summary()).toHaveValue("");
+
+      await user.type(summary(), "Merge it");
+      await user.click(commitButton());
+      await waitFor(() => expect(planCommit).toHaveBeenCalledWith(REPO, "Merge it", false));
+    });
+
+    it("leaves a draft that already has text alone", async () => {
+      useCommitDraft.getState().update(REPO, { summary: "My own words" });
+      vi.mocked(getRefs).mockResolvedValue(refs(head, "merging"));
+      vi.mocked(getOperationState).mockResolvedValue(merging());
+      renderComposer(1);
+      await waitFor(() => expect(getOperationState).toHaveBeenCalled());
+      await waitFor(() => expect(commitButton()).toHaveAccessibleName("Commit Merge"));
+      await act(async () => {});
+      expect(summary()).toHaveValue("My own words");
+      expect(description()).toHaveValue("");
+    });
+
+    it("prefills again for the next merge", async () => {
+      vi.mocked(getRefs).mockResolvedValue(refs(head, "merging"));
+      vi.mocked(getOperationState).mockResolvedValue(merging());
+      const { user, client } = renderComposer(0);
+      await waitFor(() => expect(summary()).toHaveValue("Merge branch 'feature'"));
+      await user.clear(summary());
+      await user.clear(description());
+
+      vi.mocked(getOperationState).mockResolvedValue({
+        ...merging("Merge branch 'other'"),
+        theirs: { name: "other", summary: "Other work" },
+      });
+      act(() => invalidateRepo(REPO, { refs: true }, client));
+      await waitFor(() => expect(summary()).toHaveValue("Merge branch 'other'"));
+    });
+
+    it("with conflicts left, Commit Merge is disabled and says to resolve them first", async () => {
+      vi.mocked(getRefs).mockResolvedValue(refs(head, "merging"));
+      vi.mocked(getOperationState).mockResolvedValue(merging());
+      renderComposer(1, 2);
+      await waitFor(() => expect(summary()).toHaveValue("Merge branch 'feature'"));
+      expect(commitButton()).toHaveAccessibleName("Commit Merge");
+      expect(commitButton()).toBeDisabled();
+      expect(screen.getByText("Resolve all conflicts first")).toBeInTheDocument();
+    });
+
+    it("turns an amend in progress off when a merge starts", async () => {
+      useCommitDraft.getState().update(REPO, {
+        amend: true,
+        summary: "Previous summary",
+        saved: { summary: "kept", description: "" },
+        amendBase: OLD_HEAD,
+        prefill: { summary: "Previous summary", description: "" },
+        prefillRaw: "Previous summary\n",
+      });
+      vi.mocked(getRefs).mockResolvedValue(refs(head, "merging"));
+      vi.mocked(getOperationState).mockResolvedValue(merging());
+      renderComposer(1);
+      await waitFor(() => expect(useCommitDraft.getState().drafts[REPO]?.amend).toBe(false));
+      expect(summary()).toHaveValue("kept");
+    });
+
+    it("is disabled while rebasing: Continue Rebase makes the commit", async () => {
+      vi.mocked(getRefs).mockResolvedValue(refs(head, "rebasing"));
+      vi.mocked(getOperationState).mockResolvedValue({
+        operation: "rebasing",
+        ours: null,
+        theirs: null,
+        mergeMessage: null,
+      });
+      renderComposer(1);
+      expect(
+        await screen.findByText("Continue Rebase commits your staged changes"),
+      ).toBeInTheDocument();
+      expect(summary()).toBeDisabled();
+      expect(description()).toBeDisabled();
+      expect(commitButton()).toBeDisabled();
+      expect(screen.queryByRole("checkbox", { name: "Amend last commit" })).toBeNull();
+    });
   });
 });

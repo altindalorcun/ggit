@@ -12,20 +12,26 @@ import { presentPlan, toastGitError, useGitActionStore } from "../actions/useGit
 import type { GitActionOptions, GitActionOutcome } from "../actions/useGitAction";
 import { isGitReady } from "../git/useGitReady";
 import { runningOpOf, useNetworkOps } from "./useNetworkOps";
-import type { NetworkKind } from "./useNetworkOps";
+import type { StreamedKind } from "./useNetworkOps";
 
-/** Same as `useGitAction`'s: a success toast, an error hook, and where focus returns. */
-export type NetworkActionOptions = GitActionOptions;
+/** Same as `useGitAction`'s (a success toast, an error hook, where focus returns), plus: */
+export interface NetworkActionOptions extends GitActionOptions {
+  /** The file the operation works on (the mergetool's), kept on its `NetworkOp`. */
+  path?: string;
+}
 
 /**
- * Error toast for a network operation: a cancelled one is a quiet note, a refused second
- * one (`busy`) says another is running; everything else is the translated error with
- * git's own words under Details.
+ * Error toast for a network operation (or the mergetool): a cancelled one is a quiet
+ * note, a refused second one (`busy`) says another is running; everything else is the
+ * translated error with git's own words under Details.
  */
-export function toastNetworkError(error: IpcError, kind: NetworkKind, t: TFunction): void {
+export function toastNetworkError(error: IpcError, kind: StreamedKind, t: TFunction): void {
   switch (error.kind) {
     case "cancelled":
-      toast(t(`remotes.cancelled.${kind}`), { kind: "info" });
+      toast(
+        t(kind === "mergetool" ? "conflicts.mergetool.cancelled" : `remotes.cancelled.${kind}`),
+        { kind: "info" },
+      );
       return;
     case "busy":
       toast(t("remotes.busy"), { kind: "info" });
@@ -45,7 +51,8 @@ export function toastNetworkError(error: IpcError, kind: NetworkKind, t: TFuncti
 }
 
 /**
- * Runs a network Action (fetch, pull, push) for one repository. Planning, the Command
+ * Runs a network Action (fetch, pull, push), or the external mergetool, for one
+ * repository. Planning, the Command
  * Preview and the Risky Action dialog are `useGitAction`'s (`presentPlan`), with the same
  * `returnFocus` rule: asked only once the user confirmed; a cancelled dialog gives focus
  * back to its opener. Unlike a local write, the dialog closes as soon as the operation
@@ -62,7 +69,7 @@ export function useNetworkAction(repoId: string | null) {
 
   const run = useCallback(
     async (
-      kind: NetworkKind,
+      kind: StreamedKind,
       makePlan: () => Promise<OpPlanView>,
       opts: NetworkActionOptions = {},
     ): Promise<GitActionOutcome> => {
@@ -96,7 +103,7 @@ export function useNetworkAction(repoId: string | null) {
         }
         const ops = useNetworkOps.getState();
         const start = async (): Promise<ExecResult | null> => {
-          ops.start({ planId: plan.planId, repoId, kind });
+          ops.start({ planId: plan.planId, repoId, kind, path: opts.path });
           release();
           try {
             const result = await runPlan(repoId, plan.planId);

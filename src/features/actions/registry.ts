@@ -35,6 +35,22 @@ export type ActionId =
   | "abortMerge"
   /** Listed only while a rebase is in progress. */
   | "abortRebase"
+  /** Listed only while a rebase is in progress: `git rebase --continue`. */
+  | "continueRebase"
+  /**
+   * Listed only while a merge is in progress: selects the WIP row and focuses the commit
+   * composer (which makes the merge commit); it commits nothing by itself.
+   */
+  | "commitMerge"
+  // Conflicted files (the Changes panel's conflict rows and the Conflict View)
+  /** Every given path resolved to our side, as one plan. */
+  | "takeOurs"
+  /** Every given path resolved to their side, as one plan. */
+  | "takeTheirs"
+  /** Every given path staged as it is on disk now, as one plan. */
+  | "markResolved"
+  /** One path in the configured external mergetool (opens the Conflict View to wait). */
+  | "openMergetool"
   // Remotes (network Actions run through `useNetworkAction`)
   | "fetch"
   | "pull"
@@ -95,6 +111,12 @@ export const ACTION_SPECS: Record<ActionId, ActionSpec> = {
   mergeInto: { git: true, command: "merge" },
   abortMerge: { git: true, command: "mergeAbort" },
   abortRebase: { git: true, command: "rebaseAbort" },
+  continueRebase: { git: true, command: "rebaseContinue" },
+  commitMerge: { git: true, command: "commit" },
+  takeOurs: { git: true, command: "takeOurs" },
+  takeTheirs: { git: true, command: "takeTheirs" },
+  markResolved: { git: true, command: "markResolved" },
+  openMergetool: { git: true, command: "mergetool" },
   fetch: { git: true, network: true, command: "fetch", shortcut: "fetch" },
   pull: { git: true, network: true, command: "pull", shortcut: "pull" },
   push: { git: true, network: true, command: "push", shortcut: "push" },

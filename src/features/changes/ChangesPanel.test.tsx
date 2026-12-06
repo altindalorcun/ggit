@@ -10,8 +10,15 @@ import type { OpPlanView } from "../../ipc/bindings/OpPlanView";
 import type { StatusEntry } from "../../ipc/bindings/StatusEntry";
 import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { appInfo } from "../../ipc/commands";
+import { useState } from "react";
+import { DETAIL_REGION_ID } from "../../app/regions";
+import type { ConflictFile } from "../../ipc/bindings/ConflictFile";
 import {
+  getConflict,
+  getMergetoolConfig,
+  getOperationState,
   getStatus,
+  planTakeSide,
   planDiscard,
   planStage,
   planCommit,
@@ -22,6 +29,7 @@ import {
 import { GitActionHost } from "../actions/GitActionHost";
 import { useGitActionStore } from "../actions/useGitAction";
 import { useDiffView } from "../commit-detail/diffStore";
+import { ConflictView } from "../conflicts/ConflictView";
 import { resetGitReadiness } from "../git/useGitReady";
 import { WIP } from "../graph/selection";
 import { resetRepoGenerations } from "../repo/generation";
@@ -43,9 +51,17 @@ vi.mock("../../ipc/repo", () => ({
     remotes: [],
     tags: [],
     stashes: [],
+    // Conflicts with no operation in progress, as a stash pop leaves them.
+    operation: "none",
+    conflictedCount: 1,
   })),
   getCommitDetail: vi.fn(),
   planCommit: vi.fn(),
+  planTakeSide: vi.fn(),
+  planMarkResolved: vi.fn(),
+  getConflict: vi.fn(),
+  getOperationState: vi.fn(),
+  getMergetoolConfig: vi.fn(),
 }));
 vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
 vi.mock("../../design/platform", () => ({ isMac: () => true }));
@@ -67,6 +83,27 @@ const STATUS: WorkingStatus = {
   conflicted: [{ path: "src/merge.ts", oldPath: null, kind: "conflicted" }],
   needsIndexRefresh: false,
   isClean: false,
+};
+
+function conflictFile(path: string): ConflictFile {
+  const stage = { oid: "b".repeat(40), mode: 0o100644 };
+  return {
+    path,
+    kind: "bothModified",
+    base: stage,
+    ours: stage,
+    theirs: stage,
+    worktreeOid: "c".repeat(40),
+    text: { kind: "unavailable", reason: "binary" },
+  };
+}
+
+const TWO_CONFLICTS: WorkingStatus = {
+  ...STATUS,
+  conflicted: [
+    { path: "src/merge.ts", oldPath: null, kind: "conflicted" },
+    { path: "src/other.ts", oldPath: null, kind: "conflicted" },
+  ],
 };
 
 const plan = (id: string, risky: OpPlanView["risky"] = null): OpPlanView => ({
@@ -114,7 +151,7 @@ describe("ChangesPanel", () => {
     resetGitReadiness();
     useGitActionStore.setState({ pending: null, busy: false });
     useDiffView.setState({ open: null });
-    useCommitDraft.setState({ drafts: {} });
+    useCommitDraft.setState({ drafts: {}, mergePrefilled: {} });
     useSettings.setState({ showCommandPreview: false });
     vi.mocked(appInfo).mockResolvedValue({
       appVersion: "0.1.0",
@@ -130,6 +167,16 @@ describe("ChangesPanel", () => {
     vi.mocked(runPlan).mockReset();
     vi.mocked(runPlan).mockResolvedValue({ generation: 2 });
     vi.mocked(refreshRepository).mockReset();
+    vi.mocked(planTakeSide).mockReset();
+    vi.mocked(planTakeSide).mockResolvedValue(plan("take"));
+    vi.mocked(getOperationState).mockResolvedValue({
+      operation: "merging",
+      ours: { name: "main", summary: null },
+      theirs: { name: "feature", summary: null },
+      mergeMessage: null,
+    });
+    vi.mocked(getMergetoolConfig).mockResolvedValue({ tool: "meld", gui: false });
+    vi.mocked(getConflict).mockImplementation(async (_id, path) => conflictFile(path));
   });
 
   afterEach(() => {
@@ -291,12 +338,149 @@ describe("ChangesPanel", () => {
     );
   });
 
-  it("lists conflicted files read-only, with a note", async () => {
+  it("lists conflicted files with a hint, without stage or discard controls", async () => {
     renderPanel();
     const conflicts = await screen.findByRole("region", { name: /Conflicts/ });
     expect(within(conflicts).getByText("merge.ts")).toBeInTheDocument();
-    expect(within(conflicts).getByText(/can't resolve conflicts yet/)).toBeInTheDocument();
+    expect(within(conflicts).getByText("Select a file to resolve it")).toBeInTheDocument();
     expect(within(conflicts).queryByRole("button", { name: /Stage|Discard/ })).toBeNull();
+  });
+
+  it("a click, or Enter, on a conflicted file opens the Conflict View", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await ready();
+    await user.click(row("src/merge.ts"));
+    expect(useDiffView.getState().open).toEqual({
+      tabId: TAB.id,
+      commitId: WIP,
+      path: "src/merge.ts",
+      conflict: true,
+    });
+    expect(row("src/merge.ts")).toHaveAttribute("aria-current", "true");
+
+    act(() => useDiffView.getState().close());
+    row("src/merge.ts").focus();
+    await user.keyboard("{Enter}");
+    expect(useDiffView.getState().open).toMatchObject({ path: "src/merge.ts", conflict: true });
+  });
+
+  it("the row menu takes a side for every selected conflicted file as one plan", async () => {
+    vi.mocked(getStatus).mockResolvedValue(TWO_CONFLICTS);
+    const user = userEvent.setup();
+    renderPanel();
+    await ready();
+    await user.click(row("src/merge.ts"));
+    await user.keyboard("{Shift>}");
+    await user.click(row("src/other.ts"));
+    await user.keyboard("{/Shift}");
+    expect(row("src/merge.ts")).toHaveAttribute("aria-pressed", "true");
+
+    await user.pointer({ keys: "[MouseRight]", target: row("src/other.ts") });
+    const menu = await screen.findByRole("menu");
+    await waitFor(() =>
+      expect(
+        within(menu)
+          .getAllByRole("menuitem")
+          .map((i) => i.textContent),
+      ).toEqual(["Take Ours", "Take Theirs", "Mark Resolved", "Open in Mergetool"]),
+    );
+    await waitFor(() =>
+      expect(within(menu).getByRole("menuitem", { name: "Take Ours" })).not.toHaveAttribute(
+        "data-disabled",
+      ),
+    );
+    await user.click(within(menu).getByRole("menuitem", { name: "Take Ours" }));
+    await waitFor(() =>
+      expect(planTakeSide).toHaveBeenCalledWith("/r/a", ["src/merge.ts", "src/other.ts"], "ours"),
+    );
+    expect(planTakeSide).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "take"));
+  });
+
+  it("the Menu key opens a conflicted row's menu for that row alone", async () => {
+    vi.mocked(getStatus).mockResolvedValue(TWO_CONFLICTS);
+    const user = userEvent.setup();
+    renderPanel();
+    await ready();
+    row("src/other.ts").focus();
+    await user.keyboard("{ContextMenu}");
+    const menu = await screen.findByRole("menu");
+    await waitFor(() =>
+      expect(within(menu).getByRole("menuitem", { name: "Take Theirs" })).not.toHaveAttribute(
+        "data-disabled",
+      ),
+    );
+    await user.click(within(menu).getByRole("menuitem", { name: "Take Theirs" }));
+    await waitFor(() =>
+      expect(planTakeSide).toHaveBeenCalledWith("/r/a", ["src/other.ts"], "theirs"),
+    );
+  });
+
+  it("the row menu leaves out the mergetool for a conflict it can't open", async () => {
+    vi.mocked(getConflict).mockImplementation(async (_id, path) => ({
+      ...conflictFile(path),
+      kind: "deletedByThem",
+    }));
+    const user = userEvent.setup();
+    renderPanel();
+    await ready();
+    await user.pointer({ keys: "[MouseRight]", target: row("src/merge.ts") });
+    const menu = await screen.findByRole("menu");
+    await waitFor(() => expect(getConflict).toHaveBeenCalledWith("/r/a", "src/merge.ts"));
+    await waitFor(() =>
+      expect(within(menu).queryByRole("menuitem", { name: "Open in Mergetool" })).toBeNull(),
+    );
+    expect(within(menu).getByRole("menuitem", { name: "Take Ours" })).toBeInTheDocument();
+  });
+
+  it("resolving a file in the Conflict View moves focus to the next conflicted row", async () => {
+    resetRepoGenerations();
+    vi.mocked(getStatus).mockResolvedValue(TWO_CONFLICTS);
+    const client = createQueryClient();
+    vi.mocked(runPlan).mockImplementation(async () => {
+      vi.mocked(getStatus).mockResolvedValue({
+        ...TWO_CONFLICTS,
+        conflicted: [{ path: "src/other.ts", oldPath: null, kind: "conflicted" }],
+      });
+      invalidateRepo("/r/a", { worktree: true, generation: 2 }, client);
+      return { generation: 2 };
+    });
+    /** The app's layout: the Changes panel in the detail region, a conflict over the graph. */
+    function Shell() {
+      const open = useDiffView((s) => s.open);
+      const close = useDiffView((s) => s.close);
+      const [, rerender] = useState(0);
+      return (
+        <QueryClientProvider client={client}>
+          {open?.conflict && (
+            <ConflictView
+              key={open.path}
+              tab={TAB}
+              path={open.path}
+              onClose={() => {
+                close();
+                rerender((n) => n + 1);
+              }}
+            />
+          )}
+          <aside id={DETAIL_REGION_ID}>
+            <ChangesPanel tab={TAB} />
+          </aside>
+          <GitActionHost />
+        </QueryClientProvider>
+      );
+    }
+    const user = userEvent.setup();
+    render(<Shell />);
+    await ready();
+    await user.click(row("src/merge.ts"));
+    const view = await screen.findByTestId("conflict-view");
+    const takeTheirs = within(view).getByRole("button", { name: /Take Theirs/ });
+    await waitFor(() => expect(takeTheirs).toBeEnabled());
+    await user.click(takeTheirs);
+    await waitFor(() => expect(screen.queryByTestId("conflict-view")).not.toBeInTheDocument());
+    await waitFor(() => expect(row("src/other.ts")).toHaveFocus());
   });
 
   it("opens a file's working-copy diff and marks its row", async () => {

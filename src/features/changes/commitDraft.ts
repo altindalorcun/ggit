@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { OperationState } from "../../ipc/bindings/OperationState";
 
 export interface MessageFields {
   summary: string;
@@ -49,13 +50,24 @@ export function isPrefillUnedited(draft: CommitDraft): boolean {
 interface CommitDraftState {
   /** Draft per repoId; survives switching tabs and leaving the Changes panel. */
   drafts: Record<string, CommitDraft>;
+  /**
+   * Per repoId, the merge (see `mergeKey`) whose message was last offered to the draft:
+   * each merge prefills the composer once. Kept apart from the draft, so the commit that
+   * clears the draft doesn't offer the message again before the refs say the merge ended.
+   */
+  mergePrefilled: Record<string, string>;
   update(repoId: string, patch: Partial<CommitDraft>): void;
   /** Drops the repository's draft (after a commit, or when its tab closes). */
   clear(repoId: string): void;
+  markMergePrefilled(repoId: string, key: string): void;
 }
 
 export const useCommitDraft = create<CommitDraftState>()((set) => ({
   drafts: {},
+  mergePrefilled: {},
+  markMergePrefilled(repoId, key) {
+    set((s) => ({ mergePrefilled: { ...s.mergePrefilled, [repoId]: key } }));
+  },
   update(repoId, patch) {
     set((s) => ({
       drafts: { ...s.drafts, [repoId]: { ...(s.drafts[repoId] ?? EMPTY_DRAFT), ...patch } },
@@ -70,6 +82,17 @@ export const useCommitDraft = create<CommitDraftState>()((set) => ({
     });
   },
 }));
+
+/**
+ * Which merge is in progress, as far as the UI can tell: the merged side (its name and
+ * subject) and git's prepared message. `OperationState` carries no MERGE_HEAD id, and
+ * these change with it: a new merge of another branch, or of a newer commit of the same
+ * branch, has a different key. `null` while no merge message is known.
+ */
+export function mergeKey(state: OperationState | undefined): string | null {
+  if (state?.operation !== "merging" || state.mergeMessage === null) return null;
+  return [state.theirs?.name ?? "", state.theirs?.summary ?? "", state.mergeMessage].join("\0");
+}
 
 /** The commit message git receives: the summary, then the description after a blank line. */
 export function composeMessage(summary: string, description: string): string {

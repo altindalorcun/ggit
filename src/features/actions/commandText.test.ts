@@ -18,3 +18,16 @@ describe("describeCommand", () => {
     expect(describeCommand("mergeAbort")).toBe("git merge --abort");
   });
 });
+
+describe("describeCommand for conflicts", () => {
+  it("spells out every command of a multi-command write, one per line", () => {
+    expect(describeCommand("takeOurs")).toBe("git checkout --ours -- <file>\ngit add -A -- <file>");
+    expect(describeCommand("takeTheirs")).toBe(
+      "git checkout --theirs -- <file>\ngit add -A -- <file>",
+    );
+    expect(describeCommand("resolveConflict")).toBe("git apply -\ngit add -A -- <file>");
+    expect(describeCommand("markResolved")).toBe("git add -A -- <file>");
+    expect(describeCommand("rebaseContinue")).toBe("git rebase --continue");
+    expect(describeCommand("mergetool")).toBe("git mergetool --no-prompt -- <file>");
+  });
+});
