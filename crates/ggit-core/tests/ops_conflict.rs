@@ -3,7 +3,9 @@
 //! of a resolved path, and the staged blob and the working-tree file must hold exactly
 //! the expected bytes.
 
-use ggit_core::cli::{CommandLogEntry, CommandSink, GitCli, StreamOpts};
+#[cfg(unix)]
+use ggit_core::cli::StreamOpts;
+use ggit_core::cli::{CommandLogEntry, CommandSink, GitCli};
 use ggit_core::conflict::{conflict_file, ConflictFile, ConflictText, Region};
 use ggit_core::error::{ErrorKind, GitError};
 #[cfg(unix)]
