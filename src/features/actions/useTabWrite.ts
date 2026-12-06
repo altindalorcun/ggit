@@ -139,7 +139,7 @@ export function useTabWrite(tab: RepoTab) {
       if (conflicted) {
         // The conflicted state is reached as git returns; its event is newer than `baseline`.
         const fresh = await refsAfterWrite(client, repoId, baseline + 1, null);
-        toastMergeConflict(fresh?.conflictedCount ?? null, t);
+        toastMergeConflict(fresh?.conflictedCount ?? null, t, fresh?.operation);
         return;
       }
       if (!isExecuted(outcome) || (!follow && !onStash && mergeSource === undefined)) return;

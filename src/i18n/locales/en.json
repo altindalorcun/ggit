@@ -739,6 +739,9 @@
     "conflicts_one": "Merge stopped with conflicts in {{count}} file.",
     "conflicts_other": "Merge stopped with conflicts in {{count}} files.",
     "conflictsNoCount": "Merge stopped with conflicts.",
+    "rebaseConflicts_one": "Rebase stopped with conflicts in {{count}} file.",
+    "rebaseConflicts_other": "Rebase stopped with conflicts in {{count}} files.",
+    "rebaseConflictsNoCount": "Rebase stopped with conflicts.",
     "banner": {
       "merging_zero": "Merge in progress · no conflicted files left",
       "merging_one": "Merge in progress · {{count}} conflicted file",

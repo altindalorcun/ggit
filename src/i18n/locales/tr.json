@@ -739,6 +739,9 @@
     "conflicts_one": "Merge, {{count}} dosyadaki çakışmalar yüzünden durdu.",
     "conflicts_other": "Merge, {{count}} dosyadaki çakışmalar yüzünden durdu.",
     "conflictsNoCount": "Merge çakışmalar yüzünden durdu.",
+    "rebaseConflicts_one": "Rebase, {{count}} dosyadaki çakışmalar yüzünden durdu.",
+    "rebaseConflicts_other": "Rebase, {{count}} dosyadaki çakışmalar yüzünden durdu.",
+    "rebaseConflictsNoCount": "Rebase çakışmalar yüzünden durdu.",
     "banner": {
       "merging_zero": "Merge sürüyor · çakışmalı dosya kalmadı",
       "merging_one": "Merge sürüyor · {{count}} çakışmalı dosya",

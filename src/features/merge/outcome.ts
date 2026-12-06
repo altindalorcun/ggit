@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { toast } from "../../design/primitives";
+import type { RepoOperation } from "../../ipc/bindings/RepoOperation";
 import type { IpcError } from "../../ipc/errors";
 import { displayOutput, escapeHidden } from "../actions/commandText";
 import { overwrittenList } from "../branches/checkoutConflict";
@@ -47,12 +48,21 @@ export async function toastMergeResult(
 /**
  * A merge that stopped on conflicts is a state the repository is now in, not a failure:
  * the merge banner takes over, and a calm toast says how many files conflict (`count`,
- * read fresh by the caller; left out when `null`).
+ * read fresh by the caller; left out when `null`). When the repository is now `rebasing`
+ * (Continue Rebase stopped on the next commit's conflicts), the toast says the rebase
+ * stopped.
  */
-export function toastMergeConflict(count: number | null, t: TFunction): void {
-  toast(count === null ? t("merge.conflictsNoCount") : t("merge.conflicts", { count }), {
-    kind: "info",
-  });
+export function toastMergeConflict(
+  count: number | null,
+  t: TFunction,
+  operation?: RepoOperation,
+): void {
+  const rebase = operation === "rebasing";
+  let message: string;
+  if (count === null)
+    message = t(rebase ? "merge.rebaseConflictsNoCount" : "merge.conflictsNoCount");
+  else message = t(rebase ? "merge.rebaseConflicts" : "merge.conflicts", { count });
+  toast(message, { kind: "info" });
 }
 
 /**

@@ -421,5 +421,19 @@ describe("MergeBanner", () => {
       await waitFor(() => expect(next).toHaveAttribute("aria-disabled", "true"));
       await waitFor(() => expect(next).toHaveFocus());
     });
+
+    it("says the rebase stopped, not a merge, when it stops on the next conflict", async () => {
+      useSettings.setState({ showCommandPreview: false });
+      const { user, next } = await readyToContinue();
+      vi.mocked(runPlan).mockImplementation(async () => {
+        current = refs("rebasing", 1);
+        throw { kind: "mergeConflict", message: "CONFLICT (content): b.txt" };
+      });
+      await user.click(next);
+      expect(
+        await screen.findByText("Rebase stopped with conflicts in 1 file."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Merge stopped/)).not.toBeInTheDocument();
+    });
   });
 });
