@@ -348,4 +348,78 @@ describe("MergeBanner", () => {
     await user.click(within(dialog).getByRole("button", { name: "Run" }));
     await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "continue"));
   });
+
+  describe("focus after Continue Rebase", () => {
+    const continuePlan = {
+      planId: "continue",
+      commands: [{ args: ["rebase", "--continue"], stdinPreview: null }],
+      risky: null,
+    };
+
+    async function readyToContinue() {
+      current = refs("rebasing", 0);
+      vi.mocked(getStatus).mockResolvedValue(conflictedStatus([]));
+      vi.mocked(planRebaseContinue).mockResolvedValue(continuePlan);
+      resetRepoGenerations();
+      const user = userEvent.setup();
+      const client = renderBanner();
+      const next = await screen.findByRole("button", { name: "Continue Rebase" });
+      await waitFor(() => expect(next).not.toHaveAttribute("aria-disabled"));
+      return { user, client, next };
+    }
+
+    /** The run finishes the rebase; its `repo-changed` (generation 2) follows. */
+    function runFinishes() {
+      vi.mocked(runPlan).mockImplementation(async () => {
+        current = refs("none");
+        return { generation: 2 };
+      });
+    }
+    const repoChanged = (client: ReturnType<typeof createQueryClient>) =>
+      act(() => invalidateRepo("/r/a", { refs: true, worktree: true, generation: 2 }, client));
+
+    it("gives focus to the graph once the rebase finished, after the preview", async () => {
+      const { user, client } = await readyToContinue();
+      runFinishes();
+      act(() => screen.getByRole("button", { name: "Continue Rebase" }).focus());
+      await user.keyboard("{Enter}");
+      const dialog = await screen.findByRole("dialog", { name: /Run this Git command/ });
+      await user.click(within(dialog).getByRole("button", { name: "Run" }));
+      await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "continue"));
+      repoChanged(client);
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole("grid", { name: "Commit graph" })).toHaveFocus());
+    });
+
+    it("gives focus to the graph once the rebase finished, with no preview", async () => {
+      useSettings.setState({ showCommandPreview: false });
+      const { user, client, next } = await readyToContinue();
+      runFinishes();
+      act(() => next.focus());
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "continue"));
+      repoChanged(client);
+      await waitFor(() => expect(screen.getByRole("grid", { name: "Commit graph" })).toHaveFocus());
+      expect(document.activeElement).not.toBe(document.body);
+    });
+
+    it("keeps focus on Continue Rebase when the rebase stops on the next conflict", async () => {
+      const { user, client } = await readyToContinue();
+      vi.mocked(runPlan).mockImplementation(async () => {
+        current = refs("rebasing", 1);
+        vi.mocked(getStatus).mockResolvedValue(conflictedStatus(["b.txt"]));
+        throw { kind: "mergeConflict", message: "CONFLICT (content): b.txt" };
+      });
+      act(() => screen.getByRole("button", { name: "Continue Rebase" }).focus());
+      await user.keyboard("{Enter}");
+      const dialog = await screen.findByRole("dialog", { name: /Run this Git command/ });
+      await user.click(within(dialog).getByRole("button", { name: "Run" }));
+      await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "continue"));
+      act(() => invalidateRepo("/r/a", { refs: true, worktree: true }, client));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      const next = screen.getByRole("button", { name: "Continue Rebase" });
+      await waitFor(() => expect(next).toHaveAttribute("aria-disabled", "true"));
+      await waitFor(() => expect(next).toHaveFocus());
+    });
+  });
 });

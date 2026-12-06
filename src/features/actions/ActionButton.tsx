@@ -31,6 +31,7 @@ export function ActionButton({ action, variant = "secondary", className }: Actio
         variant={variant}
         size="sm"
         aria-disabled={action.disabled || undefined}
+        data-action={action.id}
         className={clsx(styles.button, action.destructive && styles.destructive, className)}
         onClick={() => action.perform()}
       >

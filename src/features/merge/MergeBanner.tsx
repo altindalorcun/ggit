@@ -1,10 +1,13 @@
 import { GitMerge, Info } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import type { Variants } from "motion/react";
-import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import type { FocusEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { RepoTab } from "../../app/store/tabs";
 import { spring, useReducedMotionSafe } from "../../design/motion";
+import type { RefsSnapshot } from "../../ipc/bindings/RefsSnapshot";
 import type { RepoOperation } from "../../ipc/bindings/RepoOperation";
 import { ActionButton } from "../actions/ActionButton";
 import type { RepoAction } from "../actions/registry";
@@ -133,27 +136,73 @@ export interface MergeBannerProps {
  *
  * A visually hidden copy of the title is the live region: it stays mounted, so the
  * banner's arrival (and a changed count) is announced, without the hint or the button.
+ *
+ * Focus never drops to the page when the banner goes with a button in it: a dialog that
+ * ran Abort or Continue Rebase gives focus to the graph once the banner is gone (to
+ * Continue Rebase while the rebase goes on), and a banner that folds away while it holds
+ * focus (Continue Rebase with no dialog, or the operation ended in a terminal) hands it to
+ * the graph.
  */
 export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
   const refs = useRefs(tab.repoId).data;
   const status = useStatus(tab.repoId).data;
   const actions = useRepoActions(tab);
+  const operation = refs?.operation ?? "none";
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const client = useQueryClient();
+  const bannerId = `merge-banner-${tab.id}`;
+  const graph = () => document.getElementById(graphGridId(tab.id));
+  const withFocus = (
+    action: RepoAction | undefined,
+    returnFocus: () => HTMLElement | null,
+  ): RepoAction | undefined =>
+    action && { ...action, perform: () => action.perform({ returnFocus }) };
   // The banner, and the button with it, goes as the abort lands: focus goes to the graph.
-  const toGraph = (action: RepoAction | undefined): RepoAction | undefined =>
-    action && {
-      ...action,
-      perform: () =>
-        action.perform({ returnFocus: () => document.getElementById(graphGridId(tab.id)) }),
-    };
-  const abort = toGraph(actions.find((a) => a.id === "abortMerge"));
-  const abortRebase = toGraph(actions.find((a) => a.id === "abortRebase"));
+  const abort = withFocus(
+    actions.find((a) => a.id === "abortMerge"),
+    graph,
+  );
+  const abortRebase = withFocus(
+    actions.find((a) => a.id === "abortRebase"),
+    graph,
+  );
   const commitMerge = actions.find((a) => a.id === "commitMerge");
-  const continueRebase = actions.find((a) => a.id === "continueRebase");
+  // A finished rebase takes the banner with it; one that stopped again keeps the button.
+  // Asked once the write's refresh has settled: the refs then say which.
+  const continueRebase = withFocus(
+    actions.find((a) => a.id === "continueRebase"),
+    () => {
+      const now = client.getQueryData<RefsSnapshot>(["refs", tab.repoId]);
+      const button =
+        now?.operation === "rebasing"
+          ? document
+              .getElementById(bannerId)
+              ?.querySelector<HTMLElement>('[data-action="continueRebase"]')
+          : null;
+      return button ?? graph();
+    },
+  );
   const variants = useReducedMotionSafe(fold);
   const [el, setEl] = useState<HTMLDivElement | null>(null);
   useHeightReport(el, onHeightChange);
 
-  const operation = refs?.operation ?? "none";
+  // Whether focus is in the banner: set as it enters, cleared only when it moves elsewhere
+  // (a control that goes away or turns inert takes focus nowhere, which still counts).
+  const focusInside = useRef(false);
+  const onBannerBlur = (e: FocusEvent<HTMLDivElement>) => {
+    const next = e.relatedTarget;
+    if (next instanceof Node && !e.currentTarget.contains(next)) focusInside.current = false;
+  };
+  useEffect(() => {
+    if (operation !== "none" || !focusInside.current) return;
+    focusInside.current = false;
+    const active = document.activeElement;
+    const lost = active === null || active === document.body || anchorRef.current?.contains(active);
+    if (lost) graph()?.focus();
+    // Only the operation ending moves focus.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [operation]);
+
   const conflicted = status?.conflicted.length ?? refs?.conflictedCount ?? 0;
   const { t } = useTranslation();
   let announced = "";
@@ -161,7 +210,15 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
   else if (operation !== "none") announced = t(`merge.banner.${operation}`);
 
   return (
-    <div className={styles.anchor}>
+    <div
+      ref={anchorRef}
+      id={bannerId}
+      className={styles.anchor}
+      onFocus={() => {
+        focusInside.current = true;
+      }}
+      onBlur={onBannerBlur}
+    >
       <p className={styles.srOnly} role="status" aria-live="polite">
         {announced}
       </p>
