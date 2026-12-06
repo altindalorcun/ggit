@@ -134,7 +134,7 @@ describe("MergeBanner", () => {
     });
     useSelection.setState({ selectedByTab: {} });
     useComposerFocus.setState({ request: null });
-    useCommitDraft.setState({ drafts: {}, mergePrefilled: {} });
+    useCommitDraft.setState({ drafts: {}, mergePrefilled: {}, mergePrefill: {} });
   });
 
   it("says a merge is in progress with the conflicted count, and where to resolve it", async () => {

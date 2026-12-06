@@ -72,7 +72,7 @@ describe("summary counter", () => {
 });
 
 describe("useCommitDraft", () => {
-  beforeEach(() => useCommitDraft.setState({ drafts: {} }));
+  beforeEach(() => useCommitDraft.setState({ drafts: {}, mergePrefill: {} }));
 
   it("keeps one draft per repository and drops it on clear", () => {
     const { update, clear } = useCommitDraft.getState();
@@ -84,5 +84,30 @@ describe("useCommitDraft", () => {
     clear("/r/a");
     expect(useCommitDraft.getState().drafts["/r/a"]).toBeUndefined();
     expect(useCommitDraft.getState().drafts["/r/b"]?.summary).toBe("B");
+  });
+});
+
+describe("merge prefill", () => {
+  const fields = { summary: "Merge branch 'feature'", description: "Brings it in." };
+  beforeEach(() => useCommitDraft.setState({ drafts: {}, mergePrefill: {} }));
+
+  it("drops the draft once the merge ended, while it still holds the prefill", () => {
+    useCommitDraft.getState().prefillMerge("/r", fields);
+    expect(useCommitDraft.getState().drafts["/r"]).toMatchObject(fields);
+    useCommitDraft.getState().mergeEnded("/r");
+    expect(useCommitDraft.getState().drafts["/r"]).toBeUndefined();
+    expect(useCommitDraft.getState().mergePrefill["/r"]).toBeUndefined();
+  });
+
+  it("keeps an edited draft, and does nothing without a prefill", () => {
+    useCommitDraft.getState().prefillMerge("/r", fields);
+    useCommitDraft.getState().update("/r", { description: "Mine." });
+    useCommitDraft.getState().mergeEnded("/r");
+    expect(useCommitDraft.getState().drafts["/r"]?.description).toBe("Mine.");
+    expect(useCommitDraft.getState().mergePrefill["/r"]).toBeUndefined();
+
+    useCommitDraft.getState().update("/s", fields);
+    useCommitDraft.getState().mergeEnded("/s");
+    expect(useCommitDraft.getState().drafts["/s"]).toMatchObject(fields);
   });
 });

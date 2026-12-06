@@ -56,17 +56,50 @@ interface CommitDraftState {
    * clears the draft doesn't offer the message again before the refs say the merge ended.
    */
   mergePrefilled: Record<string, string>;
+  /** Per repoId, the merge message the draft was prefilled with, while that merge lasts. */
+  mergePrefill: Record<string, MessageFields>;
   update(repoId: string, patch: Partial<CommitDraft>): void;
   /** Drops the repository's draft (after a commit, or when its tab closes). */
   clear(repoId: string): void;
   markMergePrefilled(repoId: string, key: string): void;
+  /** Fills the draft with a merge's message, remembered for `mergeEnded`. */
+  prefillMerge(repoId: string, fields: MessageFields): void;
+  /**
+   * The merge is over (aborted, or finished outside ggit): its message goes from the
+   * draft, but only if the draft still holds it exactly as prefilled.
+   */
+  mergeEnded(repoId: string): void;
 }
 
 export const useCommitDraft = create<CommitDraftState>()((set) => ({
   drafts: {},
   mergePrefilled: {},
+  mergePrefill: {},
   markMergePrefilled(repoId, key) {
     set((s) => ({ mergePrefilled: { ...s.mergePrefilled, [repoId]: key } }));
+  },
+  prefillMerge(repoId, fields) {
+    set((s) => ({
+      drafts: { ...s.drafts, [repoId]: { ...(s.drafts[repoId] ?? EMPTY_DRAFT), ...fields } },
+      mergePrefill: { ...s.mergePrefill, [repoId]: fields },
+    }));
+  },
+  mergeEnded(repoId) {
+    set((s) => {
+      const fields = s.mergePrefill[repoId];
+      if (fields === undefined) return s;
+      const mergePrefill = { ...s.mergePrefill };
+      delete mergePrefill[repoId];
+      const draft = s.drafts[repoId];
+      const unedited =
+        draft !== undefined &&
+        draft.summary === fields.summary &&
+        draft.description === fields.description;
+      if (!unedited) return { mergePrefill };
+      const drafts = { ...s.drafts };
+      delete drafts[repoId];
+      return { drafts, mergePrefill };
+    });
   },
   update(repoId, patch) {
     set((s) => ({

@@ -156,7 +156,7 @@ describe("ChangesPanel", () => {
     resetGitReadiness();
     useGitActionStore.setState({ pending: null, busy: false });
     useDiffView.setState({ open: null });
-    useCommitDraft.setState({ drafts: {}, mergePrefilled: {} });
+    useCommitDraft.setState({ drafts: {}, mergePrefilled: {}, mergePrefill: {} });
     useSettings.setState({ showCommandPreview: false });
     vi.mocked(appInfo).mockResolvedValue({
       appVersion: "0.1.0",

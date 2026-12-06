@@ -145,7 +145,7 @@ describe("CommitComposer", () => {
     resetGitReadiness();
     useGitActionStore.setState({ pending: null, busy: false });
     useSettings.setState({ showCommandPreview: false });
-    useCommitDraft.setState({ drafts: {}, mergePrefilled: {} });
+    useCommitDraft.setState({ drafts: {}, mergePrefilled: {}, mergePrefill: {} });
     useSelection.setState({ selectedByTab: {} });
     vi.mocked(isMac).mockReturnValue(true);
     vi.mocked(appInfo).mockResolvedValue({
@@ -651,6 +651,35 @@ describe("CommitComposer", () => {
       await act(async () => {});
       expect(summary()).toHaveValue("My own words");
       expect(description()).toHaveValue("");
+    });
+
+    it("drops the merge message once the merge is aborted, unless it was edited", async () => {
+      vi.mocked(getRefs).mockResolvedValue(refs(head, "merging"));
+      vi.mocked(getOperationState).mockResolvedValue(merging());
+      const { client } = renderComposer(0);
+      await waitFor(() => expect(summary()).toHaveValue("Merge branch 'feature'"));
+
+      vi.mocked(getRefs).mockResolvedValue(refs(head));
+      vi.mocked(getOperationState).mockResolvedValue({ ...merging(), operation: "none" });
+      act(() => invalidateRepo(REPO, { refs: true, worktree: true }, client));
+      await waitFor(() => expect(summary()).toHaveValue(""));
+      expect(description()).toHaveValue("");
+    });
+
+    it("keeps an edited merge message after the merge is aborted", async () => {
+      vi.mocked(getRefs).mockResolvedValue(refs(head, "merging"));
+      vi.mocked(getOperationState).mockResolvedValue(merging());
+      const { user, client } = renderComposer(0);
+      await waitFor(() => expect(summary()).toHaveValue("Merge branch 'feature'"));
+      await user.type(summary(), "!");
+
+      vi.mocked(getRefs).mockResolvedValue(refs(head));
+      vi.mocked(getOperationState).mockResolvedValue({ ...merging(), operation: "none" });
+      act(() => invalidateRepo(REPO, { refs: true, worktree: true }, client));
+      await waitFor(() => expect(commitButton()).toHaveAccessibleName("Commit"));
+      await act(async () => {});
+      expect(summary()).toHaveValue("Merge branch 'feature'!");
+      expect(description()).toHaveValue("Brings in the greeting.");
     });
 
     it("prefills again for the next merge", async () => {

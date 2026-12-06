@@ -139,8 +139,15 @@ export function CommitComposer({
     state.markMergePrefilled(repoId, currentMerge);
     const latest = state.drafts[repoId] ?? EMPTY_DRAFT;
     if (latest.amend || latest.summary.trim() !== "" || latest.description.trim() !== "") return;
-    update(repoId, splitForAmend(mergeMessage));
-  }, [currentMerge, mergeMessage, repoId, update]);
+    state.prefillMerge(repoId, splitForAmend(mergeMessage));
+  }, [currentMerge, mergeMessage, repoId]);
+
+  // Once the merge is over without its commit (Abort Merge, or ended in a terminal), its
+  // message goes too, unless the user has made it their own. Read once the refs are known.
+  const mergeOver = refs !== undefined && !merging;
+  useEffect(() => {
+    if (mergeOver) useCommitDraft.getState().mergeEnded(repoId);
+  }, [mergeOver, repoId]);
 
   useEffect(() => {
     if (!focusRequested) return;
