@@ -59,6 +59,7 @@ const ERROR_KINDS: Record<ErrorKind, true> = {
   noUpstream: true,
   notRebasing: true,
   alreadyRepository: true,
+  notConflicted: true,
   busy: true,
 };
 

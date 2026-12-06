@@ -69,6 +69,8 @@ pub enum RepoError {
     DestinationNotEmpty(String),
     #[error("{0} is already a Git repository")]
     AlreadyRepository(String),
+    #[error("{0} is not conflicted")]
+    NotConflicted(String),
 }
 
 impl RepoError {
@@ -96,6 +98,7 @@ impl RepoError {
             RepoError::InvalidUrl { .. } => ErrorKind::InvalidUrl,
             RepoError::DestinationNotEmpty(_) => ErrorKind::DestinationNotEmpty,
             RepoError::AlreadyRepository(_) => ErrorKind::AlreadyRepository,
+            RepoError::NotConflicted(_) => ErrorKind::NotConflicted,
         }
     }
 }

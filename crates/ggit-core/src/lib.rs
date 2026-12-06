@@ -1,6 +1,7 @@
 //! ggit-core: UI-independent core of ggit. Must not depend on Tauri.
 
 pub mod cli;
+pub mod conflict;
 pub mod diff;
 pub mod error;
 pub mod graph;

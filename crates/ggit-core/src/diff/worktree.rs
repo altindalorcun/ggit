@@ -239,7 +239,7 @@ fn filter_driver(
 /// (`core.autocrlf`, `text`/`eol`), `ident` and `working-tree-encoding` conversion
 /// through gix's filter pipeline. External `filter.<name>.clean`/`process` drivers are
 /// never run here; a path that needs one is an error.
-fn to_git_form(g: &gix::Repository, path: &str, raw: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn to_git_form(g: &gix::Repository, path: &str, raw: &[u8]) -> Result<Vec<u8>, String> {
     use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
     let s = |e: &dyn std::fmt::Display| e.to_string();
     let (mut pipeline, index) = g.filter_pipeline(None).map_err(|e| s(&e))?;

@@ -85,6 +85,9 @@ pub enum ErrorKind {
     NotRebasing,
     /// `git init` was asked for a directory that already is a repository.
     AlreadyRepository,
+    // Conflicts (Phase 5)
+    /// A conflict read or resolution named a path with no unmerged index stages.
+    NotConflicted,
     // GitError
     /// The git executable is missing (not on PATH).
     GitNotFound,
