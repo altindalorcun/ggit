@@ -6,10 +6,12 @@
 use ggit_core::cli::{CommandLogEntry, CommandSink, GitCli, StreamOpts};
 use ggit_core::conflict::{conflict_file, ConflictFile, ConflictText, Region};
 use ggit_core::error::{ErrorKind, GitError};
+#[cfg(unix)]
+use ggit_core::ops::failure_text;
 use ggit_core::ops::{
-    classify_error, execute, failure_text, mergetool_config, plan_commit, plan_mark_resolved,
-    plan_mergetool, plan_rebase_continue, plan_resolve_hunks, plan_resolve_text, plan_take_side,
-    HunkChoice, MergetoolConfig, OpKind, OpPlan, Side, MERGETOOL_INACTIVITY,
+    classify_error, execute, mergetool_config, plan_commit, plan_mark_resolved, plan_mergetool,
+    plan_rebase_continue, plan_resolve_hunks, plan_resolve_text, plan_take_side, HunkChoice,
+    MergetoolConfig, OpKind, OpPlan, Side, MERGETOOL_INACTIVITY,
 };
 use ggit_core::repo::{open, RepoError, RepoOperation};
 use ggit_core::testing::TestRepo;
@@ -947,6 +949,7 @@ fn mergetool_is_refused_on_windows() {
 }
 
 /// Runs a mergetool plan the way the app does: streamed, with the 24-hour quiet limit.
+#[cfg(unix)]
 async fn run_mergetool(t: &TestRepo, plan: &OpPlan) -> ggit_core::cli::CommandOutput {
     let opts = StreamOpts {
         inactivity: MERGETOOL_INACTIVITY,
@@ -959,6 +962,7 @@ async fn run_mergetool(t: &TestRepo, plan: &OpPlan) -> ggit_core::cli::CommandOu
 }
 
 /// `f` conflicted, with `merge.tool=fake` running `cmd` (exit code trusted).
+#[cfg(unix)]
 fn fake_tool_conflict(cmd: &str) -> TestRepo {
     let t = conflicted("base\n", "ours\n", "theirs\n");
     config(

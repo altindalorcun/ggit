@@ -3248,6 +3248,7 @@ mod tests {
             self.s.invalidate(&self.id, all).await.unwrap();
         }
 
+        #[cfg(unix)]
         fn spawn_run(
             &self,
             plan: &OpPlanView,
@@ -3262,6 +3263,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     async fn finished<T>(task: tokio::task::JoinHandle<T>) -> T {
         tokio::time::timeout(Duration::from_secs(10), task)
             .await
