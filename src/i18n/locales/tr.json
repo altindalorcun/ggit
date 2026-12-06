@@ -305,6 +305,7 @@
     "discardEdits": {
       "title": "Düzenlemeleriniz atılsın mı?",
       "description": "Sonuç, seçimlerinize geri döner.",
+      "lost": "Sonuca yazdıklarınız kaybolacak.",
       "confirm": "Düzenlemeleri at"
     },
     "unchangedLines_one": "{{count}} değişmemiş satır",

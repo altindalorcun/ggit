@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "../design/primitives";
+import { leaveTabDiff } from "../features/commit-detail/diffStore";
 import { closeRepositoryTab } from "../features/repo/useOpenRepository";
 import { WELCOME_FIRST_ACTION_ID } from "../features/welcome/ids";
 import { showNewTab } from "../features/welcome/newTab";
@@ -54,6 +55,19 @@ export function TabBar() {
 
   if (repoTabs.length === 0) return null;
 
+  /**
+   * Activates `id`, then runs `then`. Leaving the active tab takes its open diff away, so
+   * an unsaved conflict result asks first.
+   */
+  function goTo(id: string, then?: () => void) {
+    const go = () => {
+      activate(id);
+      then?.();
+    };
+    if (activeId === null || id === activeId) go();
+    else leaveTabDiff(activeId, go);
+  }
+
   const tabs: TabItem[] = repoTabs.map((tab) => ({
     id: tab.id,
     name: tab.name,
@@ -88,8 +102,7 @@ export function TabBar() {
       return;
     e.preventDefault();
     const id = tabs[next].id;
-    activate(id);
-    document.getElementById(tabElementId(id))?.focus();
+    goTo(id, () => document.getElementById(tabElementId(id))?.focus());
   }
 
   // Close buttons live in a sibling layer stacked over the tablist (same grid tracks), so the
@@ -123,7 +136,7 @@ export function TabBar() {
                 data-active={active || undefined}
                 data-hover={hoverId === tab.id || undefined}
                 data-restoring={restoring || undefined}
-                onClick={() => activate(tab.id)}
+                onClick={() => goTo(tab.id)}
                 onPointerEnter={() => setHoverId(tab.id)}
                 onPointerLeave={() => setHoverId(null)}
               >

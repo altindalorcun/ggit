@@ -305,6 +305,7 @@
     "discardEdits": {
       "title": "Discard your edits?",
       "description": "The result goes back to your choices.",
+      "lost": "What you typed in the result will be lost.",
       "confirm": "Discard Edits"
     },
     "unchangedLines_one": "{{count}} unchanged line",

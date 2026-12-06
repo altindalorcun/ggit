@@ -31,6 +31,7 @@ import {
 import { GitActionHost } from "../actions/GitActionHost";
 import { useGitActionStore } from "../actions/useGitAction";
 import { resetGitReadiness } from "../git/useGitReady";
+import { leaveTabDiff, useDiffView } from "../commit-detail/diffStore";
 import { useNetworkOps } from "../remotes/useNetworkOps";
 import { invalidateRepo } from "../repo/invalidateRepo";
 import { resetRepoGenerations } from "../repo/generation";
@@ -212,6 +213,7 @@ describe("ConflictView", () => {
     vi.mocked(cancelPlan).mockReset();
     vi.mocked(cancelPlan).mockResolvedValue(undefined);
     useNetworkOps.setState({ ops: {} });
+    useDiffView.setState({ open: null, guard: null });
   });
 
   afterEach(() => {
@@ -466,7 +468,7 @@ describe("ConflictView", () => {
     await user.click(screen.getByRole("button", { name: "Mark Resolved" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent(
-      `${PATH} still has 2 conflict markers. Mark it resolved anyway?`,
+      `${PATH} still has 7 conflict markers. Mark it resolved anyway?`,
     );
     expect(planMarkResolved).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole("button", { name: "Mark Resolved" }));
@@ -566,6 +568,241 @@ describe("ConflictView", () => {
     await user.click(screen.getByRole("button", { name: /Take Theirs/ }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("button", { name: "zz.ts" })).toHaveFocus();
+  });
+
+  describe("conflict markers are never staged without asking", () => {
+    it("Save of an edited result that still has markers asks first, counting them", async () => {
+      const user = userEvent.setup();
+      renderView();
+      await loaded();
+      await user.click(within(group("Conflict 1 of 2")).getByRole("button", { name: "Use Ours" }));
+      await user.click(screen.getByRole("button", { name: "Edit Result" }));
+      // Conflict 2 is unchosen: its four marker lines are in the prefill.
+      await user.click(screen.getByRole("button", { name: "Save and Mark Resolved" }));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveTextContent(
+        `${PATH} still has 4 conflict markers. Mark it resolved anyway?`,
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      expect(planResolveText).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: "Save and Mark Resolved" }));
+      await user.click(
+        within(await screen.findByRole("alertdialog")).getByRole("button", {
+          name: "Save and Mark Resolved",
+        }),
+      );
+      await waitFor(() => expect(planResolveText).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(planResolveText).mock.calls[0][2]).toContain("<<<<<<< HEAD\n");
+    });
+
+    it("Save of an edited result without markers runs straight away", async () => {
+      const user = userEvent.setup();
+      renderView();
+      await loaded();
+      await user.click(screen.getByRole("button", { name: "Edit Result" }));
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "done\n=======x\n" } });
+      await user.click(screen.getByRole("button", { name: "Save and Mark Resolved" }));
+      await waitFor(() =>
+        expect(planResolveText).toHaveBeenCalledWith(REPO, PATH, "done\n=======x\n", OID),
+      );
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
+
+    it("uses the path's marker size for the prefill and the check", async () => {
+      const user = userEvent.setup();
+      vi.mocked(getConflict).mockResolvedValue(
+        fileOf(regionsText({ markerSize: 10 }), OID, REGIONS_MARKERS),
+      );
+      renderView();
+      await loaded();
+      await user.click(screen.getByRole("button", { name: "Edit Result" }));
+      const editor = screen.getByRole("textbox");
+      expect(editor).toHaveValue(
+        "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n<<<<<<<<<< HEAD\no1\n==========\nt1\n>>>>>>>>>> feat\n" +
+          "m\n<<<<<<<<<< HEAD\no2\n||||||||||\nb2\n==========\nt2\n>>>>>>>>>> feat\nz\n",
+      );
+      // Seven-character runs are content for this path.
+      fireEvent.change(editor, { target: { value: "Title\n=======\n" } });
+      await user.click(screen.getByRole("button", { name: "Save and Mark Resolved" }));
+      await waitFor(() =>
+        expect(planResolveText).toHaveBeenCalledWith(REPO, PATH, "Title\n=======\n", OID),
+      );
+    });
+
+    it("Mark Resolved on a file with malformed markers asks first", async () => {
+      const user = userEvent.setup();
+      vi.mocked(getConflict).mockResolvedValue(
+        fileOf({ kind: "unavailable", reason: "malformed" }, OID, 1),
+      );
+      renderView();
+      await user.click(await screen.findByRole("button", { name: "Mark Resolved" }));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveTextContent(
+        `${PATH} still has 1 conflict marker. Mark it resolved anyway?`,
+      );
+      expect(planMarkResolved).not.toHaveBeenCalled();
+    });
+
+    it("Save without edits sends what Save by choices would write, final newline and all", async () => {
+      const user = userEvent.setup();
+      // The file ends in conflict 2; our stage has no final newline (git added one).
+      vi.mocked(getConflict).mockResolvedValue(
+        fileOf(regionsText({ regions: REGIONS.slice(0, 4), oursNoFinalNewline: true }), OID, 7),
+      );
+      renderView();
+      await loaded();
+      for (const name of ["Conflict 1 of 2", "Conflict 2 of 2"]) {
+        await user.click(within(group(name)).getByRole("button", { name: "Use Ours" }));
+      }
+      await user.click(screen.getByRole("button", { name: "Edit Result" }));
+      expect(screen.getByRole("textbox")).toHaveValue("l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\no1\nm\no2");
+      await user.click(screen.getByRole("button", { name: "Save and Mark Resolved" }));
+      await waitFor(() =>
+        expect(planResolveText).toHaveBeenCalledWith(
+          REPO,
+          PATH,
+          "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\no1\nm\no2",
+          OID,
+        ),
+      );
+    });
+  });
+
+  describe("an edited result is never lost without asking", () => {
+    async function typed(user: ReturnType<typeof userEvent.setup>) {
+      await loaded();
+      await user.click(screen.getByRole("button", { name: "Edit Result" }));
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: "mine\n" } });
+    }
+
+    it("Take Ours asks first, saying the text is lost; Cancel keeps it", async () => {
+      const user = userEvent.setup();
+      renderView();
+      await typed(user);
+      await user.click(screen.getByRole("button", { name: /Take Ours/ }));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveTextContent("Discard your edits?");
+      expect(dialog).toHaveTextContent("What you typed in the result will be lost.");
+      expect(dialog).not.toHaveTextContent("goes back to your choices");
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      expect(planTakeSide).not.toHaveBeenCalled();
+      expect(screen.getByRole("textbox")).toHaveValue("mine\n");
+
+      await user.click(screen.getByRole("button", { name: /Take Ours/ }));
+      await user.click(
+        within(await screen.findByRole("alertdialog")).getByRole("button", {
+          name: "Discard Edits",
+        }),
+      );
+      await waitFor(() => expect(planTakeSide).toHaveBeenCalledWith(REPO, [PATH], "ours"));
+    });
+
+    it("Mark Resolved asks to discard the edits, then about the markers on disk", async () => {
+      const user = userEvent.setup();
+      renderView();
+      await typed(user);
+      await user.click(screen.getByRole("button", { name: "Mark Resolved" }));
+      await user.click(
+        within(await screen.findByRole("alertdialog")).getByRole("button", {
+          name: "Discard Edits",
+        }),
+      );
+      const markers = await screen.findByRole("alertdialog", { name: /still has 7 conflict/ });
+      expect(planMarkResolved).not.toHaveBeenCalled();
+      await user.click(within(markers).getByRole("button", { name: "Mark Resolved" }));
+      await waitFor(() => expect(planMarkResolved).toHaveBeenCalledWith(REPO, [PATH]));
+    });
+
+    it("Esc asks before closing, without saying the result goes back to the choices", async () => {
+      const user = userEvent.setup();
+      const onClose = renderView();
+      await typed(user);
+      act(() => screen.getByTestId("conflict-view").focus());
+      await user.keyboard("{Escape}");
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveTextContent("What you typed in the result will be lost.");
+      expect(onClose).not.toHaveBeenCalled();
+      await user.click(within(dialog).getByRole("button", { name: "Discard Edits" }));
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    });
+
+    it("opening another file, closing, or leaving the tab asks through the diff store", async () => {
+      const user = userEvent.setup();
+      const target = { tabId: TAB.id, commitId: "WIP", path: PATH, conflict: true as const };
+      act(() => useDiffView.setState({ open: target, guard: null }));
+      renderView(vi.fn(() => useDiffView.getState().close()));
+      await typed(user);
+
+      const other = { ...target, path: "src/other.ts" };
+      act(() => useDiffView.getState().openDiff(other));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(useDiffView.getState().open).toBe(target);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      expect(useDiffView.getState().open).toBe(target);
+
+      let left = false;
+      act(() => leaveTabDiff(TAB.id, () => (left = true)));
+      await user.click(
+        within(await screen.findByRole("alertdialog")).getByRole("button", {
+          name: "Discard Edits",
+        }),
+      );
+      expect(left).toBe(true);
+    });
+
+    it("the store's close (a tab or commit switch) asks too, and goes once agreed", async () => {
+      const user = userEvent.setup();
+      const target = { tabId: TAB.id, commitId: "WIP", path: PATH, conflict: true as const };
+      act(() => useDiffView.setState({ open: target, guard: null }));
+      renderView(vi.fn(() => useDiffView.getState().close()));
+      await typed(user);
+      act(() => useDiffView.getState().close());
+      const dialog = await screen.findByRole("alertdialog");
+      expect(useDiffView.getState().open).toBe(target);
+      await user.click(within(dialog).getByRole("button", { name: "Discard Edits" }));
+      expect(useDiffView.getState().open).toBeNull();
+    });
+
+    it("drops its guard once the text is back to the prefill or saved", async () => {
+      const user = userEvent.setup();
+      renderView();
+      await loaded();
+      await user.click(screen.getByRole("button", { name: "Edit Result" }));
+      const editor = screen.getByRole("textbox") as HTMLTextAreaElement;
+      const prefill = editor.value;
+      fireEvent.change(editor, { target: { value: "mine\n" } });
+      expect(useDiffView.getState().guard).not.toBeNull();
+      fireEvent.change(editor, { target: { value: prefill } });
+      expect(useDiffView.getState().guard).toBeNull();
+    });
+  });
+
+  it("closes when the file is no longer conflicted (resolved elsewhere)", async () => {
+    const onClose = renderView();
+    await loaded();
+    vi.mocked(getConflict).mockRejectedValue({ kind: "notConflicted", message: "resolved" });
+    await act(() => client.invalidateQueries({ queryKey: ["conflict", REPO] }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps focus in the view when a reload takes the result editor away", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Edit Result" }));
+    act(() => screen.getByRole("textbox").focus());
+    vi.mocked(getConflict).mockResolvedValue(regionsFile("c".repeat(40)));
+    await act(() => client.invalidateQueries({ queryKey: ["conflict", REPO] }));
+    await screen.findByText("The file changed on disk and was reloaded");
+    await waitFor(() =>
+      expect(
+        within(group("Conflict 1 of 2")).getByRole("button", { name: "Use Ours" }),
+      ).toHaveFocus(),
+    );
   });
 
   describe("external mergetool", () => {

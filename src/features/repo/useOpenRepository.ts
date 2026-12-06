@@ -4,6 +4,7 @@ import { NEW_TAB_ID, useTabs } from "../../app/store/tabs";
 import { toast } from "../../design/primitives";
 import { toIpcError } from "../../ipc/errors";
 import { closeRepository, openRepository, pickDirectory } from "../../ipc/repo";
+import { leaveTabDiff } from "../commit-detail/diffStore";
 import { forgetRepo } from "./forgetRepo";
 import { useRecentRepos } from "./recent";
 
@@ -54,8 +55,21 @@ export function useOpenRepository(): (
   );
 }
 
-/** Closes a tab and releases its backend handle. Returns whether a tab was closed. */
+/**
+ * Closes a tab and releases its backend handle. Returns whether a tab was closed: not
+ * (yet) when its Conflict View holds an unsaved result, which asks first and closes the
+ * tab once the user agrees.
+ */
 export function closeRepositoryTab(tabId: string): boolean {
+  if (!useTabs.getState().tabs.some((x) => x.id === tabId)) return false;
+  let closed = false;
+  leaveTabDiff(tabId, () => {
+    closed = closeTabNow(tabId);
+  });
+  return closed;
+}
+
+function closeTabNow(tabId: string): boolean {
   const tab = useTabs.getState().tabs.find((x) => x.id === tabId);
   if (!tab) return false;
   useTabs.getState().closeTab(tabId);

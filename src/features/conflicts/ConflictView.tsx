@@ -31,11 +31,13 @@ import type { GitActionOutcome } from "../actions/useGitAction";
 import { useConflictActions } from "../actions/useRepoActions";
 import { useStatus } from "../changes/useStatus";
 import { splitPath } from "../commit-detail/format";
+import { useDiffView } from "../commit-detail/diffStore";
+import type { LeaveGuard } from "../commit-detail/diffStore";
 import { useDiffFocus } from "../commit-detail/useDiffFocus";
 import { useNetworkAction } from "../remotes/useNetworkAction";
 import { cancelRunningOp, useRunningMergetool } from "../remotes/useNetworkOps";
 import { whenRepoRefreshed } from "../repo/generation";
-import { composeResult } from "./compose";
+import { composeResult, countMarkers } from "./compose";
 import { ConflictRegionCard, linesOf } from "./ConflictRegionCard";
 import type { ConflictRegion } from "./ConflictRegionCard";
 import { canOpenInMergetool, useMergetoolRequest } from "./mergetool";
@@ -164,7 +166,14 @@ function reasonKey(file: ConflictFile, reason: string): string {
   return `conflicts.reasons.${reason}`;
 }
 
-type Confirm = "markResolved" | "leaveEditor" | "close";
+/** What the confirmation dialog asks. */
+type Confirm =
+  /** Conflict markers would be staged (Mark Resolved, or Save of an edited result). */
+  | { kind: "markers"; count: number; action: "markResolved" | "save"; proceed(): void }
+  /** Back to Choices from an edited result. */
+  | { kind: "leaveEditor" }
+  /** The edited result would be lost (the view closes or is left, or a whole-file action runs). */
+  | { kind: "discard"; proceed(): void };
 
 interface Editor {
   text: string;
@@ -216,15 +225,21 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
   const [editor, setEditor] = useState<Editor | null>(null);
   const [reloaded, setReloaded] = useState(false);
+  /** Bumped whenever the file was reloaded under the view (see the focus effect below). */
+  const [reloads, setReloads] = useState(0);
+  /** A resolving write (or the mergetool) is under way: it closes the view itself. */
+  const [resolving, setResolving] = useState(false);
   // Kept while the dialog fades out, so its copy doesn't change as it leaves.
-  const [confirm, setConfirmState] = useState<{ kind: Confirm; open: boolean }>({
-    kind: "close",
+  const [confirm, setConfirmState] = useState<{ value: Confirm; open: boolean }>({
+    value: { kind: "leaveEditor" },
     open: false,
   });
-  const setConfirm = (kind: Confirm | null) =>
+  const setConfirm = (value: Confirm | null) =>
     setConfirmState((current) =>
-      kind === null ? { ...current, open: false } : { kind, open: true },
+      value === null ? { ...current, open: false } : { value, open: true },
     );
+  /** Set just before the view closes on its own terms: its leave guard then lets it go. */
+  const leaving = useRef(false);
   /** The `worktreeOid` the choices and the editor belong to (`undefined`: nothing shown yet). */
   const [shownOid, setShownOid] = useState<string | null | undefined>(undefined);
   const returnTo = useRef<ReturnFocus | null>(null);
@@ -243,6 +258,7 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
     setExpanded(new Set());
     setEditor(null);
     setReloaded(true);
+    setReloads((n) => n + 1);
   }
 
   const file = query.data;
@@ -254,8 +270,35 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
   }
 
   const dirty = editor !== null && editor.text !== editor.prefill;
-  const requestClose = () => (dirty ? setConfirm("close") : onClose());
+  /** Closes the view without asking (what it held is saved, or the user let it go). */
+  const closeNow = () => {
+    leaving.current = true;
+    onClose();
+  };
+  /** Asks before `proceed` throws the edited result away. */
+  const askDiscard = (proceed: () => void) => setConfirm({ kind: "discard", proceed });
+  const requestClose = () => (dirty ? askDiscard(closeNow) : onClose());
   const viewRef = useDiffFocus(requestClose, returnTo);
+
+  // While the result holds unsaved text, opening another file, closing the view, or
+  // leaving its tab or commit asks first.
+  useEffect(() => {
+    if (!dirty) return;
+    const guard: LeaveGuard = (proceed) => {
+      if (leaving.current) return true;
+      askDiscard(() => {
+        leaving.current = true;
+        proceed();
+      });
+      return false;
+    };
+    useDiffView.getState().setGuard(guard);
+    return () => {
+      if (useDiffView.getState().guard === guard) useDiffView.getState().setGuard(null);
+    };
+    // `askDiscard` only sets state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty]);
 
   const regions = file?.text.kind === "regions" ? file.text.regions : null;
   const conflicts = regions?.filter(isConflict) ?? [];
@@ -268,6 +311,38 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
   // editing a file that mixes endings would rewrite lines nobody touched. Choices only.
   const mixedEol = file?.text.kind === "regions" && file.text.eol === "mixed";
   const mixedHintId = useId();
+  const markerSize = file?.text.kind === "regions" ? file.text.markerSize : 7;
+
+  /** Where focus goes once `path` is resolved: the next conflicted file's row. */
+  function nextRowFocus(): ReturnFocus {
+    const before = (status.data?.conflicted ?? []).map((entry) => entry.path);
+    const listLabel = t("changes.conflicts");
+    return () => rowAfterResolve(path, before, listLabel);
+  }
+
+  // Resolved elsewhere (a terminal, another view): the file is no longer conflicted, and
+  // what is shown is stale. The view closes rather than write against it. A write of this
+  // view's own closes the view itself, once the lists refreshed.
+  const gone = query.error !== null && toIpcError(query.error).kind === "notConflicted";
+  useEffect(() => {
+    if (!gone || resolving) return;
+    returnTo.current = nextRowFocus();
+    closeNow();
+    // Closes once per disappearance; the rest is read as it happens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gone, resolving]);
+
+  // The file reloaded under the view: what had focus (the result editor, a card's button)
+  // may be gone. Focus stays in the view: the first conflict's first choice, else the view.
+  useEffect(() => {
+    if (reloads === 0) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const view = viewRef.current;
+    const first = view?.querySelector<HTMLElement>('[role="group"] button');
+    (first ?? view)?.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reloads]);
 
   function onError(error: IpcError): boolean {
     if (error.kind !== "conflictChanged") return false;
@@ -282,12 +357,15 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
    */
   async function resolveWith(start: (back: ReturnFocus) => Promise<GitActionOutcome>) {
     if (repoId === null) return;
-    const before = (status.data?.conflicted ?? []).map((entry) => entry.path);
-    const listLabel = t("changes.conflicts");
-    const back: ReturnFocus = () => rowAfterResolve(path, before, listLabel);
-    const outcome = await start(back);
-    if (!isExecuted(outcome)) return;
-    await closeAfter(outcome, back);
+    const back = nextRowFocus();
+    setResolving(true);
+    try {
+      const outcome = await start(back);
+      if (!isExecuted(outcome)) return;
+      await closeAfter(outcome, back);
+    } finally {
+      if (mounted.current) setResolving(false);
+    }
   }
 
   async function closeAfter(outcome: ExecResult, back: ReturnFocus) {
@@ -295,7 +373,7 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
     await whenRepoRefreshed(repoId, outcome.generation);
     if (!mounted.current) return;
     returnTo.current = back;
-    onClose();
+    closeNow();
   }
 
   /** Runs a resolving write; once it ran and the lists refreshed, the view closes. */
@@ -349,11 +427,15 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
   }
 
   function save() {
-    if (file === undefined || regions === null) return;
+    if (file === undefined || regions === null || gone) return;
     const expected = file.worktreeOid;
     if (editor !== null) {
       const text = editor.text;
-      void write(() => planResolveText(id, path, text, expected));
+      const proceed = () => void write(() => planResolveText(id, path, text, expected));
+      // Markers left in the typed result would be staged as they are: ask first.
+      const count = countMarkers(text, markerSize);
+      if (count > 0) setConfirm({ kind: "markers", count, action: "save", proceed });
+      else proceed();
       return;
     }
     if (!allChosen) return;
@@ -372,16 +454,30 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
 
   function onConfirmed() {
     if (!confirm.open) return;
-    const what = confirm.kind;
+    const what = confirm.value;
     setConfirm(null);
-    if (what === "markResolved") void write(() => planMarkResolved(id, [path]));
-    else if (what === "leaveEditor") setEditor(null);
-    else if (what === "close") onClose();
+    if (what.kind === "leaveEditor") setEditor(null);
+    else what.proceed();
+  }
+
+  /** Runs a whole-file action, after asking when it would throw an edited result away. */
+  function wholeFile(action: () => void) {
+    if (!dirty) return action();
+    askDiscard(() => {
+      setEditor(null);
+      action();
+    });
   }
 
   function markResolved() {
-    if (conflicts.length > 0) setConfirm("markResolved");
-    else void write(() => planMarkResolved(id, [path]));
+    wholeFile(() => {
+      const proceed = () => void write(() => planMarkResolved(id, [path]));
+      // The file is staged as it is on disk: markers in it (in a block, malformed or
+      // stray) would be staged too.
+      const count = file?.markerCount ?? 0;
+      if (count > 0) setConfirm({ kind: "markers", count, action: "markResolved", proceed });
+      else proceed();
+    });
   }
 
   const { dir, name } = splitPath(path);
@@ -405,7 +501,7 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
       <Button
         size="sm"
         disabled={disabled}
-        onClick={() => void write(() => planTakeSide(id, [path], side))}
+        onClick={() => wholeFile(() => void write(() => planTakeSide(id, [path], side)))}
       >
         {t(side === "ours" ? "conflicts.takeOurs" : "conflicts.takeTheirs")}
         {label.name !== "" && <span className={styles.takeLabel}> {label.name}</span>}
@@ -594,7 +690,7 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
             aria-describedby={mixedEol ? mixedHintId : undefined}
             onClick={() => {
               if (editor === null) openEditor();
-              else if (dirty) setConfirm("leaveEditor");
+              else if (dirty) setConfirm({ kind: "leaveEditor" });
               else setEditor(null);
             }}
           >
@@ -604,7 +700,7 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
             <Button
               size="sm"
               variant="primary"
-              disabled={disabled || (editor === null && !allChosen)}
+              disabled={disabled || gone || (editor === null && !allChosen)}
               onClick={save}
             >
               {t("conflicts.save")}
@@ -620,12 +716,18 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
         role="alertdialog"
         initialFocusRef={cancelRef}
         title={
-          confirm.kind === "markResolved"
-            ? t("conflicts.markersLeft", { file: shownPath, count: conflicts.length })
+          confirm.value.kind === "markers"
+            ? t("conflicts.markersLeft", { file: shownPath, count: confirm.value.count })
             : t("conflicts.discardEdits.title")
         }
         description={
-          confirm.kind === "markResolved" ? undefined : t("conflicts.discardEdits.description")
+          confirm.value.kind === "markers"
+            ? undefined
+            : t(
+                confirm.value.kind === "leaveEditor"
+                  ? "conflicts.discardEdits.description"
+                  : "conflicts.discardEdits.lost",
+              )
         }
         actions={
           <>
@@ -634,8 +736,10 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
             </Button>
             <Button variant="primary" onClick={onConfirmed}>
               {t(
-                confirm.kind === "markResolved"
-                  ? "conflicts.markResolved"
+                confirm.value.kind === "markers"
+                  ? confirm.value.action === "save"
+                    ? "conflicts.save"
+                    : "conflicts.markResolved"
                   : "conflicts.discardEdits.confirm",
               )}
             </Button>

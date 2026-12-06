@@ -12,19 +12,69 @@ export interface OpenDiff {
   conflict?: true;
 }
 
+/**
+ * Asked before the open view goes away (another file opens, it closes, its tab or commit
+ * is left). Returns true to let it go now; false to hold it, having asked the user, and
+ * then calls `proceed` once they agree (never, if they don't).
+ */
+export type LeaveGuard = (proceed: () => void) => boolean;
+
 interface DiffViewState {
   /** The file diff shown over the graph, or null when the graph is showing. */
   open: OpenDiff | null;
+  /** Set by a view with unsaved work (the Conflict View's edited result); see `leaveDiff`. */
+  guard: LeaveGuard | null;
+  /** Shows `target`, once the open view's guard lets it go. */
   openDiff(target: OpenDiff): void;
+  /** Back to the graph, once the open view's guard lets it go. */
   close(): void;
+  /** Installs (or, with `null`, removes) the open view's guard. */
+  setGuard(guard: LeaveGuard | null): void;
 }
 
-export const useDiffView = create<DiffViewState>()((set) => ({
+const sameDiff = (a: OpenDiff | null, b: OpenDiff) =>
+  a !== null &&
+  a.tabId === b.tabId &&
+  a.commitId === b.commitId &&
+  a.path === b.path &&
+  a.side === b.side &&
+  a.conflict === b.conflict;
+
+export const useDiffView = create<DiffViewState>()((set, get) => ({
   open: null,
+  guard: null,
   openDiff(target) {
-    set({ open: target });
+    if (sameDiff(get().open, target)) {
+      set({ open: target });
+      return;
+    }
+    leaveDiff(() => set({ open: target }));
   },
   close() {
-    set((s) => (s.open === null ? s : { open: null }));
+    if (get().open === null) return;
+    leaveDiff(() => set((s) => (s.open === null ? s : { open: null })));
+  },
+  setGuard(guard) {
+    set({ guard });
   },
 }));
+
+/**
+ * Runs `proceed` (which takes the open view away: another file, the graph, another tab or
+ * commit) now, or once the open view's guard has the user's agreement. With nothing open,
+ * or no guard, it runs at once.
+ */
+export function leaveDiff(proceed: () => void): void {
+  const { open, guard } = useDiffView.getState();
+  if (open === null || guard === null || guard(proceed)) proceed();
+}
+
+/**
+ * Runs `proceed` (which leaves `tabId`, or selects another commit in it) once the open
+ * view of `tabId`, if any, may go: as `leaveDiff`, for a change that takes the view away
+ * only when it belongs to that tab.
+ */
+export function leaveTabDiff(tabId: string, proceed: () => void): void {
+  if (useDiffView.getState().open?.tabId !== tabId) proceed();
+  else leaveDiff(proceed);
+}

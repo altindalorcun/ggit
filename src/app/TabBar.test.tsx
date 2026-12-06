@@ -4,7 +4,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
 import { initI18n } from "../i18n";
 import { summaryFor } from "../test/summary";
-import { NEW_TAB_ID, useTabs } from "./store/tabs";
+import { useDiffView } from "../features/commit-detail/diffStore";
+import { NEW_TAB_ID, tabIdFor, useTabs } from "./store/tabs";
 import { TabBar } from "./TabBar";
 
 const repo = vi.hoisted(() => ({
@@ -41,6 +42,27 @@ describe("TabBar", () => {
     for (const child of Array.from(tablist.children)) {
       expect(child.getAttribute("role")).toBe("tab");
     }
+  });
+
+  it("leaving a tab whose Conflict View holds unsaved text asks its guard first", async () => {
+    const user = userEvent.setup();
+    openThree();
+    const held: (() => void)[] = [];
+    useDiffView.setState({
+      open: { tabId: tabIdFor("/r/c"), commitId: "WIP", path: "f", conflict: true },
+      guard: (proceed) => {
+        held.push(proceed);
+        return false;
+      },
+    });
+    render(<TabBar />);
+    await user.click(screen.getByRole("tab", { name: "a" }));
+    expect(useTabs.getState().activeId).toBe(tabIdFor("/r/c"));
+    await user.click(screen.getByRole("button", { name: "Close c" }));
+    expect(useTabs.getState().tabs).toHaveLength(3);
+    act(() => held[0]());
+    expect(useTabs.getState().activeId).toBe(tabIdFor("/r/a"));
+    useDiffView.setState({ open: null, guard: null });
   });
 
   it("moves between tabs with the arrow keys", async () => {
