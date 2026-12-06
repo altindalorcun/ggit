@@ -327,6 +327,19 @@ describe("ConflictView", () => {
     );
   });
 
+  it("moves focus into the editor on Edit Result and back to it on Back to Choices", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await loaded();
+    expect(screen.getByRole("button", { name: "Edit Result" })).not.toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Edit Result" }));
+    const editor = screen.getByRole("textbox", { name: `Result for ${PATH}` });
+    expect(editor).toHaveFocus();
+    expect((editor as HTMLTextAreaElement).selectionStart).toBe(0);
+    await user.click(screen.getByRole("button", { name: "Back to Choices" }));
+    expect(await screen.findByRole("button", { name: "Edit Result" })).toHaveFocus();
+  });
+
   it("offers no result editor for a file that mixes line endings, and says why", async () => {
     const user = userEvent.setup();
     vi.mocked(getConflict).mockResolvedValue(

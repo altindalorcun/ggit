@@ -280,6 +280,24 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
   const requestClose = () => (dirty ? askDiscard(closeNow) : onClose());
   const viewRef = useDiffFocus(requestClose, returnTo);
 
+  // Edit Result moves focus into the textarea, Back to Choices back to Edit Result; only
+  // when the toggle itself asked for it, never on first render or a refetch.
+  const editing = editor !== null;
+  const focusAfterToggle = useRef<"editor" | "toggle" | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editToggleRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const target = focusAfterToggle.current;
+    focusAfterToggle.current = null;
+    if (target === "editor") {
+      const area = textareaRef.current;
+      area?.focus({ preventScroll: true });
+      area?.setSelectionRange(0, 0);
+    } else if (target === "toggle") {
+      editToggleRef.current?.focus({ preventScroll: true });
+    }
+  }, [editing]);
+
   // While the result holds unsaved text, opening another file, closing the view, or
   // leaving its tab or commit asks first.
   useEffect(() => {
@@ -449,14 +467,20 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
     if (file?.text.kind !== "regions" || mixedEol) return;
     // A textarea's value has LF line breaks; a CRLF file gets them back from the backend.
     const prefill = composeResult(file.text, choices).replace(/\r\n/g, "\n");
+    focusAfterToggle.current = "editor";
     setEditor({ text: prefill, prefill });
+  }
+
+  function leaveEditor() {
+    focusAfterToggle.current = "toggle";
+    setEditor(null);
   }
 
   function onConfirmed() {
     if (!confirm.open) return;
     const what = confirm.value;
     setConfirm(null);
-    if (what.kind === "leaveEditor") setEditor(null);
+    if (what.kind === "leaveEditor") leaveEditor();
     else what.proceed();
   }
 
@@ -533,6 +557,7 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
         <textarea
           className={styles.textarea}
           aria-label={t("conflicts.result", { path: shownPath })}
+          ref={textareaRef}
           value={editor.text}
           spellCheck={false}
           autoCapitalize="off"
@@ -615,20 +640,21 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
         <div className={styles.wholeFile}>
           {takeSide("ours", ours)}
           {takeSide("theirs", theirs)}
-          <span className={styles.spacer} />
-          {canOpenInMergetool(file) && (
-            <span ref={mergetoolSlot} className={styles.mergetoolSlot}>
-              <ActionButton action={mergetoolAction} />
-            </span>
-          )}
-          <Tooltip
-            content={t("conflicts.markResolvedHint")}
-            command={describeCommand("markResolved")}
-          >
-            <Button size="sm" disabled={disabled} onClick={markResolved}>
-              {t("conflicts.markResolved")}
-            </Button>
-          </Tooltip>
+          <div className={styles.trailing}>
+            {canOpenInMergetool(file) && (
+              <span ref={mergetoolSlot} className={styles.mergetoolSlot}>
+                <ActionButton action={mergetoolAction} />
+              </span>
+            )}
+            <Tooltip
+              content={t("conflicts.markResolvedHint")}
+              command={describeCommand("markResolved")}
+            >
+              <Button size="sm" disabled={disabled} onClick={markResolved}>
+                {t("conflicts.markResolved")}
+              </Button>
+            </Tooltip>
+          </div>
         </div>
       )}
       {/* The wait for the mergetool; its status line is a live region that stays mounted */}
@@ -680,32 +706,33 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
             <p role="status" className={styles.counter}>
               {t("conflicts.chosen", { chosen, count: conflicts.length })}
             </p>
-          ) : (
-            <span className={styles.spacer} />
-          )}
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={editor === null && mixedEol}
-            aria-describedby={mixedEol ? mixedHintId : undefined}
-            onClick={() => {
-              if (editor === null) openEditor();
-              else if (dirty) setConfirm({ kind: "leaveEditor" });
-              else setEditor(null);
-            }}
-          >
-            {t(editor === null ? "conflicts.editResult" : "conflicts.backToChoices")}
-          </Button>
-          <Tooltip content={t("conflicts.saveHint")} command={describeCommand("resolveConflict")}>
+          ) : null}
+          <div className={styles.footerActions}>
             <Button
+              ref={editToggleRef}
               size="sm"
-              variant="primary"
-              disabled={disabled || gone || (editor === null && !allChosen)}
-              onClick={save}
+              variant="ghost"
+              disabled={editor === null && mixedEol}
+              aria-describedby={mixedEol ? mixedHintId : undefined}
+              onClick={() => {
+                if (editor === null) openEditor();
+                else if (dirty) setConfirm({ kind: "leaveEditor" });
+                else leaveEditor();
+              }}
             >
-              {t("conflicts.save")}
+              {t(editor === null ? "conflicts.editResult" : "conflicts.backToChoices")}
             </Button>
-          </Tooltip>
+            <Tooltip content={t("conflicts.saveHint")} command={describeCommand("resolveConflict")}>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={disabled || gone || (editor === null && !allChosen)}
+                onClick={save}
+              >
+                {t("conflicts.save")}
+              </Button>
+            </Tooltip>
+          </div>
         </footer>
       )}
       <Dialog

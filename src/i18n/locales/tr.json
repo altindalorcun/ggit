@@ -175,7 +175,7 @@
     "identityTitle": "Git henüz kim olduğunuzu bilmiyor",
     "identityHint": "Bu komutları kendi adınız ve e-postanızla bir terminalde çalıştırın, sonra yeniden commit edin.",
     "copyCommands": "Komutları kopyala",
-    "commitMerge": "Merge'ü commit et",
+    "commitMerge": "Merge'ü Commit Et",
     "commitMergeHint": "Merge'ü stage edilmiş değişiklikler ve bu mesajla commit edin",
     "conflictsLeft": "Önce tüm çakışmaları çözün",
     "rebasing": "Stage edilmiş değişikliklerinizi Rebase'e Devam Et commit eder"
