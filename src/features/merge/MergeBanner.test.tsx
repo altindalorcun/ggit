@@ -422,6 +422,16 @@ describe("MergeBanner", () => {
       await waitFor(() => expect(next).toHaveFocus());
     });
 
+    it("focus handed back to the departing Continue Rebase goes on to the graph", async () => {
+      const { client, next } = await readyToContinue();
+      current = refs("none");
+      act(() => invalidateRepo("/r/a", { refs: true, worktree: true }, client));
+      // Folding away, inert: a dialog closing now may still hand focus back to it.
+      await waitFor(() => expect(next.closest("[inert]")).not.toBeNull());
+      act(() => next.focus());
+      expect(screen.getByRole("grid", { name: "Commit graph" })).toHaveFocus();
+    });
+
     it("says the rebase stopped, not a merge, when it stops on the next conflict", async () => {
       useSettings.setState({ showCommandPreview: false });
       const { user, next } = await readyToContinue();

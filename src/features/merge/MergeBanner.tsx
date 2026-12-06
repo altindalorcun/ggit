@@ -28,6 +28,10 @@ const fold: Variants = {
 
 type Operation = Exclude<RepoOperation, "none">;
 
+/** Whether `el` can take focus: still in the page and not in an inert (departing) subtree. */
+const focusable = (el: Element | null | undefined): el is HTMLElement =>
+  el instanceof HTMLElement && el.isConnected && el.closest("[inert]") === null;
+
 /** Reports `el`'s height whenever it changes (every frame while it animates), 0 once gone. */
 function useHeightReport(el: HTMLElement | null, onHeightChange?: (height: number) => void) {
   useEffect(() => {
@@ -141,7 +145,9 @@ export interface MergeBannerProps {
  * ran Abort or Continue Rebase gives focus to the graph once the banner is gone (to
  * Continue Rebase while the rebase goes on), and a banner that folds away while it holds
  * focus (Continue Rebase with no dialog, or the operation ended in a terminal) hands it to
- * the graph.
+ * the graph. The order the dialog's close and the banner's departure come in doesn't
+ * matter: focus handed back to the departing (inert) banner, or left on the page once it
+ * has folded away, moves on to the graph too.
  */
 export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
   const refs = useRefs(tab.repoId).data;
@@ -168,7 +174,8 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
   );
   const commitMerge = actions.find((a) => a.id === "commitMerge");
   // A finished rebase takes the banner with it; one that stopped again keeps the button.
-  // Asked once the write's refresh has settled: the refs then say which.
+  // Asked once the write's refresh has settled: the refs then say which. Whatever the
+  // order things settle in, a button that is gone or departing (inert) never gets it.
   const continueRebase = withFocus(
     actions.find((a) => a.id === "continueRebase"),
     () => {
@@ -179,7 +186,7 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
               .getElementById(bannerId)
               ?.querySelector<HTMLElement>('[data-action="continueRebase"]')
           : null;
-      return button ?? graph();
+      return focusable(button) ? button : graph();
     },
   );
   const variants = useReducedMotionSafe(fold);
@@ -189,9 +196,17 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
   // Whether focus is in the banner: set as it enters, cleared only when it moves elsewhere
   // (a control that goes away or turns inert takes focus nowhere, which still counts).
   const focusInside = useRef(false);
+  // Whether the banner's focus is still owed back: focus is in it, or went from it to a
+  // dialog (Command Preview) that may hand it back once the banner has gone.
+  const owed = useRef(false);
   const onBannerBlur = (e: FocusEvent<HTMLDivElement>) => {
     const next = e.relatedTarget;
-    if (next instanceof Node && !e.currentTarget.contains(next)) focusInside.current = false;
+    if (next instanceof Node && !e.currentTarget.contains(next)) {
+      focusInside.current = false;
+      const toDialog =
+        next instanceof Element && next.closest('[role="dialog"], [role="alertdialog"]');
+      if (!toDialog) owed.current = false;
+    }
   };
   useEffect(() => {
     if (operation !== "none" || !focusInside.current) return;
@@ -202,6 +217,17 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
     // Only the operation ending moves focus.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [operation]);
+
+  /** Focus that is nowhere (the page) or in the departing banner goes to the graph. */
+  const rescueFocus = () => {
+    const active = document.activeElement;
+    const lost = active === null || active === document.body || anchorRef.current?.contains(active);
+    if (lost) graph()?.focus();
+  };
+  const onExitComplete = () => {
+    if (owed.current) rescueFocus();
+    owed.current = false;
+  };
 
   const conflicted = status?.conflicted.length ?? refs?.conflictedCount ?? 0;
   const { t } = useTranslation();
@@ -215,14 +241,21 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
       id={bannerId}
       className={styles.anchor}
       onFocus={() => {
-        focusInside.current = true;
+        // The banner is gone (folding away, inert): a dialog that closes after it may still
+        // hand focus back to its button. It goes on to the graph instead.
+        if (operation === "none") rescueFocus();
+        else {
+          focusInside.current = true;
+          owed.current = true;
+        }
       }}
       onBlur={onBannerBlur}
     >
       <p className={styles.srOnly} role="status" aria-live="polite">
         {announced}
       </p>
-      <AnimatePresence initial={false}>
+      {/* Once the banner has folded away, focus left behind on its button is on the page. */}
+      <AnimatePresence initial={false} onExitComplete={onExitComplete}>
         {operation !== "none" && (
           <motion.div
             key="banner"

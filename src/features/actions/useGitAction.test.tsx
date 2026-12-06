@@ -12,7 +12,7 @@ import { resetGitReadiness } from "../git/useGitReady";
 import { useSettings } from "../settings/store";
 import { describeCommand, formatCommand, subcommand } from "./commandText";
 import { GitActionHost } from "./GitActionHost";
-import { useGitAction, useGitActionStore } from "./useGitAction";
+import { presentPlan, useGitAction, useGitActionStore } from "./useGitAction";
 import type { GitActionOutcome } from "./useGitAction";
 
 vi.mock("../../ipc/repo", () => ({ runPlan: vi.fn() }));
@@ -381,6 +381,29 @@ describe("useGitAction outcomes", () => {
     expect(declined).toHaveBeenCalledWith({ kind: "invalidPath", message: "outside" });
     expect(await screen.findByRole("alert")).toHaveTextContent("ggit can't change this path.");
     act(() => toast.dismiss());
+  });
+
+  it("a run that settles late closes its own dialog only, never a newer one", async () => {
+    const plan = (planId: string): OpPlanView => ({ ...stagePlan, planId });
+    let settle: (r: ExecResult) => void = () => {};
+    vi.mocked(runPlan).mockImplementationOnce(
+      () =>
+        new Promise<ExecResult>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    // Run the first action's plan, then let a newer one take the dialog before it settles.
+    const first = presentPlan(plan("old"), () => runPlan("/r/a", "old"));
+    act(() => void useGitActionStore.getState().pending?.run());
+    const newer = presentPlan(plan("new"), async () => null);
+    const pending = useGitActionStore.getState().pending;
+    expect(pending?.plan.planId).toBe("new");
+    await act(async () => settle({ generation: 1 }));
+    await expect(first).resolves.toEqual({ generation: 1 });
+    expect(useGitActionStore.getState().pending).toBe(pending);
+    act(() => pending?.cancel());
+    await expect(newer).resolves.toBeNull();
+    expect(useGitActionStore.getState().pending).toBeNull();
   });
 
   it("answers “unavailable” while git isn't ready or there is no repository", async () => {

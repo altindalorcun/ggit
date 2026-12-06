@@ -123,35 +123,36 @@ export function presentPlan<R>(
   return new Promise<R | null>((resolve) => {
     let started = false;
     let closed = false;
+    // Closes this action's dialog only: a later action may have taken its place by then
+    // (a run that settles late must not dismiss the next dialog).
     const close = () => {
       if (closed) return;
       closed = true;
-      useGitActionStore.setState({ pending: null });
+      useGitActionStore.setState((s) => (s.pending === pending ? { pending: null } : s));
     };
-    useGitActionStore.setState({
-      pending: {
-        plan,
-        run: async () => {
-          if (started || closed) return;
-          started = true;
-          if (closeOnStart) {
-            close();
-            resolve(start());
-            return;
-          }
-          const result = await start();
-          if (result !== null) await afterRun?.(result);
+    const pending: PendingAction = {
+      plan,
+      run: async () => {
+        if (started || closed) return;
+        started = true;
+        if (closeOnStart) {
           close();
-          resolve(result);
-        },
-        cancel: () => {
-          if (started || closed) return;
-          close();
-          resolve(null);
-        },
-        returnFocus,
+          resolve(start());
+          return;
+        }
+        const result = await start();
+        if (result !== null) await afterRun?.(result);
+        close();
+        resolve(result);
       },
-    });
+      cancel: () => {
+        if (started || closed) return;
+        close();
+        resolve(null);
+      },
+      returnFocus,
+    };
+    useGitActionStore.setState({ pending });
   });
 }
 
