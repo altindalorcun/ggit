@@ -54,10 +54,12 @@ function validContext(v: unknown): TutorialContext {
   const featureBranch = str(v.featureBranch);
   const conflictBaseOid = str(v.conflictBaseOid);
   const baseTipBeforeMerge = str(v.baseTipBeforeMerge);
+  const featureTipAtBranch = str(v.featureTipAtBranch);
   if (baseBranch) out.baseBranch = baseBranch;
   if (featureBranch) out.featureBranch = featureBranch;
   if (conflictBaseOid) out.conflictBaseOid = conflictBaseOid;
   if (baseTipBeforeMerge) out.baseTipBeforeMerge = baseTipBeforeMerge;
+  if (featureTipAtBranch) out.featureTipAtBranch = featureTipAtBranch;
   return out;
 }
 
@@ -80,12 +82,24 @@ function sanitize(saved: unknown): TutorialState {
   if ((status === "active" || status === "finished") && practice === null) {
     return { ...INITIAL, firstLaunchSeen };
   }
+  const context = validContext(saved.context);
+  // A Mission needs what the earlier ones recorded; without it the state cannot continue.
+  const needs: (keyof TutorialContext)[] = [];
+  if (mission >= 4) needs.push("baseBranch");
+  if (mission >= 5) needs.push("featureBranch", "featureTipAtBranch", "baseTipBeforeMerge");
+  if (mission >= 8) needs.push("conflictBaseOid");
+  if (
+    (status === "active" || status === "finished") &&
+    needs.some((k) => context[k] === undefined)
+  ) {
+    return { ...INITIAL, firstLaunchSeen };
+  }
   return {
     status,
     practice: status === "active" || status === "finished" ? practice : null,
     mission,
     explaining: saved.explaining === true,
-    context: validContext(saved.context),
+    context,
     collapsed: saved.collapsed === true,
     firstLaunchSeen,
   };
@@ -137,7 +151,7 @@ export function applyFacts(facts: PracticeFacts | undefined): void {
 /** Moves to the next Mission; one the user already did goes straight to its explanation. */
 export function nextMission(): void {
   const s = useTutorial.getState();
-  if (s.status !== "active" || s.mission >= MISSIONS.length - 1) return;
+  if (s.status !== "active" || !s.explaining || s.mission >= MISSIONS.length - 1) return;
   useTutorial.setState({ mission: s.mission + 1, explaining: false });
   applyFacts(latestFacts);
 }

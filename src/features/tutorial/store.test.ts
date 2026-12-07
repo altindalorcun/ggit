@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useTabs } from "../../app/store/tabs";
+import { useDiffView, type LeaveGuard } from "../commit-detail/diffStore";
 import type { PracticeFacts } from "../../ipc/bindings/PracticeFacts";
 import { summaryFor } from "../../test/summary";
 
@@ -89,18 +90,87 @@ describe("tutorial store", () => {
     expect(badCtx.context).toEqual({});
   });
 
+  it("resets an active state missing context its mission needs", async () => {
+    expect(
+      (
+        await rehydrateWith({
+          status: "active",
+          practice: PRACTICE,
+          mission: 5,
+          context: { baseBranch: "main" },
+        })
+      ).status,
+    ).toBe("notStarted");
+    expect(
+      (await rehydrateWith({ status: "active", practice: PRACTICE, mission: 4, context: {} }))
+        .status,
+    ).toBe("notStarted");
+    expect(
+      (
+        await rehydrateWith({
+          status: "active",
+          practice: PRACTICE,
+          mission: 4,
+          context: { baseBranch: "main" },
+        })
+      ).status,
+    ).toBe("active");
+  });
+
+  it("nextMission does nothing until the mission is explained", () => {
+    useTutorial.setState({ status: "active", practice: PRACTICE, mission: 2, explaining: false });
+    nextMission();
+    expect(useTutorial.getState().mission).toBe(2);
+  });
+
+  it("a double launch creates one repository", async () => {
+    await Promise.all([launchTutorial(), launchTutorial()]);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("launch from finished removes the old practice before creating a new one", async () => {
+    await launchTutorial();
+    useTutorial.setState({ status: "finished" });
+    create.mockImplementationOnce(async () => {
+      calls.push("create");
+      return { ...PRACTICE, id: "id2", projectDir: "/p2/project" };
+    });
+    await launchTutorial();
+    expect(calls).toEqual(["remove", "create"]);
+    expect(remove).toHaveBeenCalledWith("id1");
+    expect(useTutorial.getState().practice?.id).toBe("id2");
+    expect(useTabs.getState().tabs.map((t) => t.path)).toEqual(["/p2/project"]);
+  });
+
+  it("a tab that defers its close keeps the folder and the state (end and restart)", async () => {
+    await launchTutorial();
+    const tab = useTabs.getState().tabs[0];
+    const guard: LeaveGuard = () => false;
+    useDiffView.setState({
+      open: { tabId: tab?.id ?? "" } as never,
+      guard,
+    });
+    await endTutorial();
+    await restartTutorial();
+    useDiffView.setState({ open: null, guard: null });
+    expect(remove).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(useTutorial.getState().status).toBe("active");
+    expect(useTabs.getState().tabs).toHaveLength(1);
+  });
+
   it("keeps a valid saved state", async () => {
     const s = await rehydrateWith({
       status: "active",
       practice: PRACTICE,
       mission: 3,
       explaining: true,
-      context: { baseBranch: "main", baseTipBeforeMerge: A },
+      context: { baseBranch: "main" },
       collapsed: true,
       firstLaunchSeen: true,
     });
     expect(s.mission).toBe(3);
-    expect(s.context).toEqual({ baseBranch: "main", baseTipBeforeMerge: A });
+    expect(s.context).toEqual({ baseBranch: "main" });
     expect(s.collapsed).toBe(true);
   });
 

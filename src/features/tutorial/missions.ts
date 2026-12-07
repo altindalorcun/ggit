@@ -22,8 +22,10 @@ export interface TutorialContext {
   baseBranch?: string;
   featureBranch?: string;
   conflictBaseOid?: string;
-  /** The base branch's tip when the feature branch got its commit: a real merge moves it. */
+  /** The base branch's tip when the feature branch was created: a real merge moves it. */
   baseTipBeforeMerge?: string;
+  /** The feature branch's tip when it was created: a commit on it moves the tip. */
+  featureTipAtBranch?: string;
 }
 export type MissionHint = "mergeAborted" | "featureMissing" | "wrongBranch";
 export interface MissionCheck {
@@ -65,27 +67,35 @@ export function checkMission(
     case "createRepository":
       return { done: true };
     case "editFile":
-      return { done: facts.seedChanged };
+      return { done: facts.seedChanged || facts.seedStaged || head.oid !== null };
     case "stageFile":
-      return { done: facts.seedStaged };
+      return { done: facts.seedStaged || head.oid !== null };
     case "commit":
       return head.oid !== null && head.branch !== null
         ? { done: true, record: { baseBranch: head.branch } }
         : NOT_DONE;
     case "createBranch":
       return head.branch !== null &&
+        head.oid !== null &&
         base !== undefined &&
         head.branch !== base &&
         hasBranch(facts, head.branch)
-        ? { done: true, record: { featureBranch: head.branch } }
+        ? {
+            done: true,
+            record: {
+              featureBranch: head.branch,
+              featureTipAtBranch: head.oid,
+              baseTipBeforeMerge: head.oid,
+            },
+          }
         : NOT_DONE;
     case "commitOnBranch": {
       if (featureGone(facts, ctx)) return { done: false, hint: "featureMissing" };
-      const baseTip = tip(facts, base);
-      if (facts.featureVsBase !== null && facts.featureVsBase.ahead >= 1 && baseTip !== undefined) {
-        return { done: true, record: { baseTipBeforeMerge: baseTip } };
-      }
-      return NOT_DONE;
+      // A feature tip that moved also counts: the user may have merged it already.
+      const featureTip = tip(facts, ctx.featureBranch);
+      const ahead = facts.featureVsBase !== null && facts.featureVsBase.ahead >= 1;
+      const moved = featureTip !== undefined && featureTip !== ctx.featureTipAtBranch;
+      return { done: ahead || moved };
     }
     case "merge": {
       if (featureGone(facts, ctx)) return { done: false, hint: "featureMissing" };
@@ -112,6 +122,7 @@ export function checkMission(
         head.parents[0] === ctx.conflictBaseOid &&
         facts.conflicted.length === 0;
       if (done) return { done: true };
+      if (featureGone(facts, ctx)) return { done: false, hint: "featureMissing" };
       if (
         facts.operation === "none" &&
         ctx.conflictBaseOid !== undefined &&
@@ -141,7 +152,7 @@ export function terminalEquivalent(
   const onOther = facts.head.branch !== null && facts.head.branch !== base;
   const feature = ctx.featureBranch ?? (onOther ? facts.head.branch : null) ?? "feature";
   const remote = facts.remoteConfigured ?? "origin";
-  const message = "message";
+  const message = facts.head.subject ?? "message";
   switch (id) {
     case "createRepository":
       return [formatCommand(["init"])];

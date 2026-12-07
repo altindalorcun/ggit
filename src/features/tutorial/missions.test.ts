@@ -87,7 +87,7 @@ describe("checkMission", () => {
     });
     expect(checkMission("createBranch", f, ctx())).toEqual({
       done: true,
-      record: { featureBranch: "main2" },
+      record: { featureBranch: "main2", featureTipAtBranch: A, baseTipBeforeMerge: A },
     });
   });
 
@@ -107,7 +107,22 @@ describe("checkMission", () => {
     expect(checkMission("createBranch", f, ctx()).done).toBe(false);
   });
 
-  it("commitOnBranch needs the feature ahead, records the base tip", () => {
+  it("createBranch records the feature and base tips at that moment", () => {
+    const f = facts({
+      head: { branch: "feature", oid: A, parents: [], subject: "x" },
+      branches: [
+        { name: "main", oid: A },
+        { name: "feature", oid: A },
+      ],
+    });
+    expect(checkMission("createBranch", f, ctx()).record).toEqual({
+      featureBranch: "feature",
+      featureTipAtBranch: A,
+      baseTipBeforeMerge: A,
+    });
+  });
+
+  it("commitOnBranch needs the feature ahead", () => {
     const f = facts({
       branches: [
         { name: "main", oid: A },
@@ -115,12 +130,37 @@ describe("checkMission", () => {
       ],
       featureVsBase: { ahead: 1, behind: 0, baseContainsFeature: false },
     });
-    expect(checkMission("commitOnBranch", f, ctx())).toEqual({
+    expect(checkMission("commitOnBranch", f, ctx({ featureTipAtBranch: A }))).toEqual({
       done: true,
-      record: { baseTipBeforeMerge: A },
     });
-    const none = { ...f, featureVsBase: { ahead: 0, behind: 0, baseContainsFeature: true } };
-    expect(checkMission("commitOnBranch", none, ctx()).done).toBe(false);
+    const none = facts({
+      branches: [
+        { name: "main", oid: A },
+        { name: "feature", oid: A },
+      ],
+      featureVsBase: { ahead: 0, behind: 0, baseContainsFeature: true },
+    });
+    expect(checkMission("commitOnBranch", none, ctx({ featureTipAtBranch: A })).done).toBe(false);
+  });
+
+  it("commit on feature then fast-forward merge before it was checked: both done", () => {
+    const f = facts({
+      head: { branch: "main", oid: B, parents: [A], subject: "x" },
+      branches: [
+        { name: "main", oid: B },
+        { name: "feature", oid: B },
+      ],
+      featureVsBase: { ahead: 0, behind: 0, baseContainsFeature: true },
+    });
+    const c = ctx({ featureTipAtBranch: A, baseTipBeforeMerge: A });
+    expect(checkMission("commitOnBranch", f, c).done).toBe(true);
+    expect(checkMission("merge", f, c).done).toBe(true);
+  });
+
+  it("running ahead: staging then committing before facts refresh completes earlier missions", () => {
+    const f = facts(onBase());
+    expect(checkMission("editFile", f, {}).done).toBe(true);
+    expect(checkMission("stageFile", f, {}).done).toBe(true);
   });
 
   it("a deleted feature branch gives featureMissing", () => {
@@ -204,6 +244,28 @@ describe("checkMission", () => {
         hint: "mergeAborted",
       });
     });
+    it("an aborted conflict merge on a two-parent HEAD hints mergeAborted", () => {
+      const f = facts({
+        head: { branch: "main", oid: C, parents: [A, D], subject: "m" },
+        branches: [
+          { name: "main", oid: C },
+          { name: "feature", oid: B },
+        ],
+      });
+      expect(checkMission("resolveConflict", f, ctx({ conflictBaseOid: C }))).toEqual({
+        done: false,
+        hint: "mergeAborted",
+      });
+    });
+    it("a deleted feature branch hints featureMissing, not mergeAborted", () => {
+      const f = facts({
+        head: { branch: "main", oid: C, parents: [A], subject: "m" },
+        branches: [{ name: "main", oid: C }],
+      });
+      expect(checkMission("resolveConflict", f, ctx({ conflictBaseOid: C })).hint).toBe(
+        "featureMissing",
+      );
+    });
     it("done on a two-parent commit whose first parent is the recorded base", () => {
       const f = facts({
         head: { branch: "main", oid: D, parents: [C, B], subject: "m" },
@@ -262,6 +324,11 @@ describe("terminalEquivalent", () => {
       "git remote add origin /p/remote.git",
     ]);
     expect(terminalEquivalent("push", f, ctx(), practice)).toEqual(["git push -u origin main"]);
+  });
+  it("uses the HEAD subject for the commit message", () => {
+    const g = facts({ head: { branch: "main", oid: A, parents: [], subject: "Add it" } });
+    expect(terminalEquivalent("commit", g, {}, practice)).toEqual(["git commit -m 'Add it'"]);
+    expect(terminalEquivalent("commit", facts(), {}, practice)).toEqual(["git commit -m message"]);
   });
   it("quotes a branch named it's", () => {
     const g = facts({
