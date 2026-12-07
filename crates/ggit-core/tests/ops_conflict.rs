@@ -885,6 +885,8 @@ fn mergetool_refuses_missing_and_terminal_tools() {
             "--literal-pathspecs",
             "-c",
             "mergetool.writeToTemp=true",
+            "-c",
+            "mergetool.keepBackup=false",
             "mergetool",
             "--no-prompt",
             "--",
@@ -898,6 +900,8 @@ fn mergetool_refuses_missing_and_terminal_tools() {
             "--literal-pathspecs",
             "-c",
             "mergetool.writeToTemp=true",
+            "-c",
+            "mergetool.keepBackup=false",
             "mergetool",
             "--no-prompt",
             "--gui",
@@ -996,6 +1000,40 @@ async fn mergetool_resolves_and_stages_what_the_tool_saved() {
     // went to $TMPDIR (`writeToTemp`), not beside the file.
     assert_eq!(raw_git(&t, &["ls-files", "--others"]), b"f.orig\n");
     assert_eq!(worktree(&t, "f.orig"), Some(marked));
+    assert!(args(&plan)[0].iter().all(|a| !a.contains("keepBackup")));
+}
+
+// The fake tool is a shell command line.
+#[cfg(unix)]
+#[tokio::test]
+async fn mergetool_leaves_no_orig_when_keep_backup_is_unset() {
+    // The global config is empty (see `cli`), so `keepBackup` is unset here.
+    let t = fake_tool_conflict(r#"printf 'merged\n' > "$MERGED""#);
+    let plan = plan_mergetool(&open(t.path()).unwrap(), "f").unwrap();
+    assert!(args(&plan)[0]
+        .windows(2)
+        .any(|w| w == ["-c", "mergetool.keepBackup=false"]));
+    let out = run_mergetool(&t, &plan).await;
+    assert_eq!(out.exit_code, 0, "{}", failure_text(&out));
+    assert_resolved(&t, "f");
+    assert_eq!(staged(&t, "f"), b"merged\n");
+    assert_eq!(raw_git(&t, &["ls-files", "--others"]), b"");
+}
+
+// An explicit keepBackup (either way) is the user's: no override.
+#[cfg(unix)]
+#[test]
+fn mergetool_does_not_override_an_explicit_keep_backup() {
+    for v in ["true", "false"] {
+        let t = fake_tool_conflict("true");
+        config(&t, &[("mergetool.keepBackup", v)]);
+        let plan = plan_mergetool(&open(t.path()).unwrap(), "f").unwrap();
+        assert!(
+            args(&plan)[0].iter().all(|a| !a.contains("keepBackup")),
+            "{v}: {:?}",
+            args(&plan)
+        );
+    }
 }
 
 // The fake tool is a shell command line.

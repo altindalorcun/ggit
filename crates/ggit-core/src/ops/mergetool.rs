@@ -1,9 +1,10 @@
 //! Opening a conflicted file in the user's external mergetool (`git mergetool`).
 //!
 //! The tool is git's own `merge.guitool` / `merge.tool` configuration, and the user's
-//! `mergetool.*` settings (`keepBackup`, `trustExitCode`, ...) apply unchanged. The one
-//! override is `mergetool.writeToTemp=true` (see [`plan_mergetool`]). The plan runs through the streaming runner, so it is
-//! cancellable (its process group is killed) and waits for the tool as long as it takes.
+//! `mergetool.*` settings (`keepBackup`, `trustExitCode`, ...) apply unchanged. The two
+//! overrides are `mergetool.writeToTemp=true`, and `mergetool.keepBackup=false` when the
+//! user hasn't set `keepBackup` (see [`plan_mergetool`]). The plan runs through the
+//! streaming runner, so it is cancellable (its process group is killed) and waits for the tool as long as it takes.
 
 use super::{invocation, OpKind, OpPlan};
 use crate::conflict::{conflict_file, ConflictKind, ConflictText, TextUnavailable};
@@ -58,7 +59,12 @@ pub fn mergetool_config(repo: &Repo) -> Result<MergetoolConfig, RepoError> {
 /// `writeToTemp` is always forced: git-mergetool has no signal trap, so the
 /// `_BACKUP_`/`_BASE_`/`_LOCAL_`/`_REMOTE_` copies it writes beside the file by default
 /// would stay in the working tree after a cancel (and a later "stage all" would commit
-/// them). In `$TMPDIR` they are harmless. The user's other `mergetool.*` settings apply.
+/// them). In `$TMPDIR` they are harmless.
+///
+/// `-c mergetool.keepBackup=false` follows it only when `mergetool.keepBackup` is set in
+/// no config git reads: git's default `true` would leave an untracked `<file>.orig` (the
+/// conflict-marked copy) after every successful merge, which ggit has no use for. A user
+/// who set it (either way) gets what they asked for. The other `mergetool.*` settings apply.
 ///
 /// Refused before git runs:
 /// - `mergetoolUnavailable` on Windows, where Cancel could not stop the tool yet (no job
@@ -104,13 +110,16 @@ pub fn plan_mergetool(repo: &Repo, path: &str) -> Result<OpPlan, RepoError> {
             "{path}: git mergetool cannot open a {reason:?} conflict; take a side"
         )));
     }
-    let mut args = vec![
-        "--literal-pathspecs",
-        "-c",
-        "mergetool.writeToTemp=true",
-        "mergetool",
-        "--no-prompt",
-    ];
+    let mut args = vec!["--literal-pathspecs", "-c", "mergetool.writeToTemp=true"];
+    if repo
+        .gix()
+        .config_snapshot()
+        .string("mergetool.keepBackup")
+        .is_none()
+    {
+        args.extend(["-c", "mergetool.keepBackup=false"]);
+    }
+    args.extend(["mergetool", "--no-prompt"]);
     if config.gui {
         args.push("--gui");
     }
