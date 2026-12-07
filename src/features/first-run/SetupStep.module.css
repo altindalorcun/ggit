@@ -1,0 +1,84 @@
+/* One card for the first unmet need, in the capsule language of the Git status banner */
+.card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-popover);
+  transform-origin: top center;
+}
+
+.warn,
+.accent {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.warn {
+  color: var(--warning);
+}
+
+.accent {
+  color: var(--accent);
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: var(--tracking-md);
+  line-height: var(--leading-md);
+}
+
+.text {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: var(--leading-md);
+  overflow-wrap: anywhere;
+}
+
+.commands {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-hover);
+}
+
+.code {
+  min-width: 0;
+  color: var(--text-primary);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-sm);
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-contrast: more) {
+  .card {
+    box-shadow:
+      0 0 0 1px var(--border-control),
+      var(--shadow-popover);
+  }
+}

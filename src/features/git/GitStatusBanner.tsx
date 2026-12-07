@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { spring, useReducedMotionSafe } from "../../design/motion";
 import { Button } from "../../design/primitives";
-import { useGitReady } from "./useGitReady";
+import { gitVersionNumber, useGitReady } from "./useGitReady";
 import styles from "./GitStatusBanner.module.css";
 
 /** Probing usually settles almost at once: only say so if it takes a moment. */
@@ -17,12 +17,6 @@ const capsule: Variants = {
   visible: { opacity: 1, y: 0, scale: 1, transition: spring.default },
   exit: { opacity: 0, y: -6, scale: 0.98, transition: spring.snappy },
 };
-
-/** `git version 2.24.1 (Apple Git-1)` → `2.24.1`. */
-function versionNumber(raw: string | null): string {
-  const rest = (raw ?? "").trim().replace(/^git version\s+/, "");
-  return rest.split(/\s+/)[0] ?? "";
-}
 
 /**
  * Git readiness in the repository view: "Git was not found" with Retry when git is
@@ -58,7 +52,7 @@ export function GitStatusBanner() {
         <TriangleAlert aria-hidden="true" size={16} strokeWidth={2} className={styles.icon} />
         <span className={styles.message}>
           {status === "tooOld"
-            ? t("git.tooOld", { version: versionNumber(version) })
+            ? t("git.tooOld", { version: gitVersionNumber(version) })
             : t("git.missing")}
         </span>
         <Button size="sm" onClick={retry}>

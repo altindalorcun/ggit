@@ -9,6 +9,7 @@ import type { IpcError } from "../../ipc/errors";
 import { getRefs, getStatus, planCommit } from "../../ipc/repo";
 import { describeCommand } from "../actions/commandText";
 import { isExecuted, toastGitError, useGitAction } from "../actions/useGitAction";
+import { useIdentityDialog } from "../first-run/useIdentity";
 import { fetchCommitDetail } from "../commit-detail/queries";
 import { useOperationState } from "../conflicts/useOperationState";
 import { WIP, useSelection } from "../graph/selection";
@@ -29,7 +30,7 @@ import styles from "./CommitComposer.module.css";
 
 const SHORT_SHA = 7;
 
-/** Placeholders, not the user's details: Phase 6 brings an interactive identity setup. */
+/** Placeholders, not the user's details: the Set Up Identity… button writes the real ones. */
 const IDENTITY_COMMANDS = [
   'git config --global user.name "Your Name"',
   'git config --global user.email "you@example.com"',
@@ -105,6 +106,7 @@ export function CommitComposer({
   const inFlight = useRef(false);
   const counterId = useId();
   const helpTitleId = useId();
+  const showIdentityDialog = useIdentityDialog((s) => s.show);
 
   const length = summaryLength(draft.summary);
   const tone = summaryTone(length);
@@ -365,10 +367,18 @@ export function CommitComposer({
           </p>
           <p className={styles.helpText}>{t("composer.identityHint")}</p>
           <pre className={styles.helpCommands}>{IDENTITY_COMMANDS.join("\n")}</pre>
-          <Button size="sm" variant="ghost" onClick={() => void copyIdentityCommands()}>
-            <Copy aria-hidden="true" size={12} strokeWidth={2.25} />
-            {t("composer.copyCommands")}
-          </Button>
+          <div className={styles.helpActions}>
+            <Button
+              size="sm"
+              onClick={() => showIdentityDialog(() => update(repoId, { identityHelp: false }))}
+            >
+              {t("composer.setUpIdentity")}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => void copyIdentityCommands()}>
+              <Copy aria-hidden="true" size={12} strokeWidth={2.25} />
+              {t("composer.copyCommands")}
+            </Button>
+          </div>
         </div>
       )}
     </div>

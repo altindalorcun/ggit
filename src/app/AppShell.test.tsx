@@ -25,6 +25,7 @@ vi.mock("../ipc/commands", () => ({
     platform: "macos",
   })),
   reprobeGit: vi.fn(),
+  getIdentity: vi.fn(async () => ({ name: "Ada", email: "ada@example.com" })),
 }));
 vi.mock("../ipc/repo", () => ({
   openRepository: vi.fn(),

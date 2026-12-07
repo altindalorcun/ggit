@@ -173,12 +173,13 @@
     "committed": "Committed {{id}}",
     "committedNoId": "Committed",
     "identityTitle": "Git doesn't know who you are yet",
-    "identityHint": "Run these commands in a terminal with your own name and email, then commit again.",
+    "identityHint": "Set it up here, or run these commands in a terminal with your own name and email, then commit again.",
     "copyCommands": "Copy commands",
     "commitMerge": "Commit Merge",
     "commitMergeHint": "Commit the merge with the staged changes and this message",
     "conflictsLeft": "Resolve all conflicts first",
-    "rebasing": "Continue Rebase commits your staged changes"
+    "rebasing": "Continue Rebase commits your staged changes",
+    "setUpIdentity": "Set Up Identity…"
   },
   "sidebar": {
     "label": "Branches, tags and stashes",
@@ -907,5 +908,38 @@
     "continue": "Continue",
     "accept": "Accept",
     "reject": "Reject"
+  },
+  "firstRun": {
+    "setup": {
+      "missingTitle": "Git was not found",
+      "missingBody": "ggit needs Git installed. Run one of these in a terminal, then try again.",
+      "tooOldTitle": "Git {{version}} is too old",
+      "tooOldBody": "ggit needs Git 2.30 or newer. Update it with one of these, then try again.",
+      "windowsHint": "Download Git for Windows from git-scm.com, install it, then try again.",
+      "commands": "Install commands",
+      "copy": "Copy",
+      "copyCommand": "Copy {{command}}",
+      "identityTitle": "Tell Git who you are",
+      "identityBody": "Every commit records a name and an email. Set them once and ggit uses them for all your repositories.",
+      "identityAction": "Set Up Identity…"
+    },
+    "identity": {
+      "title": "Set Up Identity",
+      "description": "Git records this name and email in every commit you make. It is saved in your global Git configuration.",
+      "name": "Name",
+      "email": "Email",
+      "namePlaceholder": "Ada Lovelace",
+      "emailPlaceholder": "ada@example.com",
+      "emailNote": "This doesn't look like an email address. You can still save it.",
+      "save": "Save",
+      "saved": "Identity saved",
+      "problems": {
+        "empty": "{{field}} can't be empty.",
+        "tooLong": "{{field}} is too long (256 characters at most).",
+        "controlChar": "{{field}} can't contain line breaks or control characters.",
+        "angleBracket": "{{field}} can't contain < or >.",
+        "whitespace": "{{field}} can't contain spaces."
+      }
+    }
   }
 }

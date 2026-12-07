@@ -1,6 +1,8 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createQueryClient } from "../../app/queryClient";
 import { TooltipProvider } from "../../design/primitives";
 import { initI18n } from "../../i18n";
 import { summaryFor } from "../../test/summary";
@@ -14,12 +16,24 @@ const repo = vi.hoisted(() => ({
   pickDirectory: vi.fn(),
 }));
 vi.mock("../../ipc/repo", () => repo);
+vi.mock("../../ipc/commands", () => ({
+  appInfo: vi.fn(async () => ({
+    appVersion: "0.1.0",
+    gitStatus: "ready",
+    gitVersion: "git version 2.47.0",
+    platform: "macos",
+  })),
+  reprobeGit: vi.fn(),
+  getIdentity: vi.fn(async () => ({ name: "Ada", email: "ada@example.com" })),
+}));
 
 function renderWelcome() {
   return render(
-    <TooltipProvider>
-      <WelcomeScreen />
-    </TooltipProvider>,
+    <QueryClientProvider client={createQueryClient()}>
+      <TooltipProvider>
+        <WelcomeScreen />
+      </TooltipProvider>
+    </QueryClientProvider>,
   );
 }
 
