@@ -1,7 +1,17 @@
+import i18next from "i18next";
 import { queryClient } from "../../app/queryClient";
 import { useTabs } from "../../app/store/tabs";
-import { createPracticeRepository, openRepository, removePracticeRepository } from "../../ipc/repo";
+import { toast } from "../../design/primitives";
+import {
+  closeRepository,
+  createPracticeRepository,
+  openRepository,
+  removePracticeRepository,
+} from "../../ipc/repo";
 import type { PracticeRepository } from "../../ipc/bindings/PracticeRepository";
+import { toIpcError } from "../../ipc/errors";
+import { displayOutput } from "../actions/commandText";
+import { leaveTabDiff } from "../commit-detail/diffStore";
 import { closeRepositoryTab } from "../repo/useOpenRepository";
 import { applyFacts, useTutorial } from "./store";
 
@@ -10,16 +20,39 @@ function practiceTabId(practice: PracticeRepository): string | undefined {
   return useTabs.getState().tabs.find((t) => t.path === practice.projectDir)?.id;
 }
 
-/** Opens the practice repository in a tab (or activates it). */
+/**
+ * Opens the practice repository in a tab (or activates it); leaving a tab with an unsaved
+ * conflict result asks first. Before Mission 1 the folder is no repository: opening it
+ * fails, or finds a repository that encloses it, which is closed again and never shown.
+ */
 async function showPracticeTab(practice: PracticeRepository): Promise<void> {
   const existing = practiceTabId(practice);
   const open = useTabs.getState().tabs.find((t) => t.id === existing);
+  const { activeId } = useTabs.getState();
   if (open && open.repoId !== null) {
-    useTabs.getState().activate(open.id);
+    if (activeId === null || activeId === open.id) useTabs.getState().activate(open.id);
+    else leaveTabDiff(activeId, () => useTabs.getState().activate(open.id));
     return;
   }
   const summary = await openRepository(practice.projectDir);
+  if (summary.path !== practice.projectDir) {
+    await closeRepository(summary.id);
+    throw new Error("the practice folder is not a repository of its own");
+  }
   useTabs.getState().openTab(summary);
+}
+
+/** A launch that failed: logged, and told in a toast with the reason under Details. */
+function reportLaunchFailure(error: unknown): void {
+  console.error("ggit: could not start the tutorial", error);
+  const { message } = toIpcError(error);
+  toast(i18next.t("tutorial.launchFailed"), {
+    kind: "error",
+    details:
+      message.trim() === ""
+        ? undefined
+        : { label: i18next.t("gitAction.details"), text: displayOutput(message) },
+  });
 }
 
 let launching: Promise<void> | null = null;
@@ -40,7 +73,12 @@ async function launch(): Promise<void> {
     const state = useTutorial.getState();
     if (state.status === "active" && state.practice !== null) {
       useTutorial.setState({ collapsed: false });
-      await showPracticeTab(state.practice);
+      // Before Mission 1 is done there is no repository to show.
+      if (state.mission === 0 && !state.explaining) return;
+      // Not being able to show the tab (no repository yet, say) is no failed launch.
+      await showPracticeTab(state.practice).catch((error: unknown) => {
+        console.error("ggit: could not open the practice repository", error);
+      });
       return;
     }
     // A finished (or otherwise left-over) practice is cleaned up before a new one starts.
@@ -58,9 +96,9 @@ async function launch(): Promise<void> {
       context: {},
       collapsed: false,
     });
-    await showPracticeTab(practice);
+    // No tab yet: the folder becomes a repository in Mission 1, which opens it.
   } catch (error) {
-    console.error("ggit: could not start the tutorial", error);
+    reportLaunchFailure(error);
   }
 }
 

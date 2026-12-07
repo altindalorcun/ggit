@@ -19,13 +19,13 @@ import styles from "./RepoDialogs.module.css";
  * Create Repository Here runs `git init` in it, through the Command Preview, and opens it
  * as a Repository Tab. A folder that already is a repository is offered to open instead.
  */
-export function InitDialog({ open, fromNewTab, onClose }: RepoDialogProps) {
+export function InitDialog({ open, fromNewTab, initialDir, onClose }: RepoDialogProps) {
   const { t } = useTranslation();
   const openRepository = useOpenRepository();
   // Subscribed, so git's readiness is known by the time Clone or Create is pressed.
   useGitReady();
   const formId = useId();
-  const [dir, setDir] = useState<string | null>(null);
+  const [dir, setDir] = useState<string | null>(initialDir ?? null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<IpcError | null>(null);
 

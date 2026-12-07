@@ -13,15 +13,17 @@ import { useUrlCheck } from "./useUrlCheck";
 /**
  * Add Remote: a name and a URL. The name must be new here; the URL is checked as you type
  * (no leading dash, no `ext::` transport, no control characters). The backend checks both
- * again when planning. Enter adds it, through the Command Preview.
+ * again when planning. Enter adds it, through the Command Preview. The Tutorial opens it
+ * prefilled (`dialog.initial`); the fields stay editable.
  */
-export function AddRemoteDialog({ tab, open, onClose }: ActionDialogProps<"addRemote">) {
+export function AddRemoteDialog({ dialog, tab, open, onClose }: ActionDialogProps<"addRemote">) {
   const { t } = useTranslation();
   const refs = useRefs(tab.repoId).data;
   const { run, disabled } = useGitAction(tab.repoId);
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
-  const [urlTyped, setUrlTyped] = useState(false);
+  const [name, setName] = useState(dialog.initial?.name ?? "");
+  const [url, setUrl] = useState(dialog.initial?.url ?? "");
+  // A prefilled URL is checked at once, as if typed.
+  const [urlTyped, setUrlTyped] = useState(dialog.initial !== undefined);
   const { latest, ok: urlOk } = useUrlCheck(url, urlTyped);
 
   const taken = (refs?.remotes ?? []).some((g) => g.remote === name);

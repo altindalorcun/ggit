@@ -15,6 +15,7 @@ import { useRepoActions } from "../actions/useRepoActions";
 import { useStatus } from "../changes/useStatus";
 import { graphGridId } from "../graph/GraphView";
 import { useRefs } from "../repo/useRefs";
+import { tutorialTarget, TUTORIAL_TARGETS } from "../tutorial/targets";
 import styles from "./MergeBanner.module.css";
 
 /**
@@ -261,6 +262,7 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
             key="banner"
             ref={setEl}
             className={styles.fold}
+            {...tutorialTarget(TUTORIAL_TARGETS.mergeBanner)}
             variants={variants}
             initial="closed"
             animate="open"

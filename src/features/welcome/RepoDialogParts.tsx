@@ -12,6 +12,8 @@ export interface RepoDialogProps {
   open: boolean;
   /** Opened from the New Tab: the new repository takes its place. */
   fromNewTab: boolean;
+  /** New Repository: the folder it starts in, until another is chosen. */
+  initialDir?: string;
   onClose(): void;
 }
 

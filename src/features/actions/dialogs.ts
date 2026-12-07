@@ -13,7 +13,8 @@ export type ActionDialog =
   | { kind: "pullDiverged"; upstream: string }
   /** Push (or force push) of a branch without an upstream: pick the remote. */
   | { kind: "push"; force: boolean }
-  | { kind: "addRemote" }
+  /** `initial` prefills the fields (the Tutorial's practice remote); both stay editable. */
+  | { kind: "addRemote"; initial?: { name: string; url: string } }
   /** Mark Resolved of conflicted files that still have markers (or weren't all checked). */
   | { kind: "markResolved"; paths: string[]; left: MarkersLeft; returnFocus?: ReturnFocus };
 

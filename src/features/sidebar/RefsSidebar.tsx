@@ -19,6 +19,8 @@ import { useRemoteActions, useTargetActionsResolver } from "../actions/useRepoAc
 import { useSelectedCommit, useSelection } from "../graph/selection";
 import { useDivergence, useRefs } from "../repo/useRefs";
 import { parseStashMessage } from "./stash";
+import { tutorialTarget, TUTORIAL_TARGETS } from "../tutorial/targets";
+import type { TutorialTarget } from "../tutorial/targets";
 import { useSidebar } from "./store";
 import styles from "./RefsSidebar.module.css";
 
@@ -126,6 +128,8 @@ interface SectionProps {
   forceOpen: boolean;
   /** The header's Actions: its context menu and a More menu shown on hover or focus. */
   menu?: { label: string; items: ReactNode };
+  /** Where a Tutorial Mission's "Show me" can point. */
+  target?: TutorialTarget;
   children: ReactNode;
 }
 
@@ -137,6 +141,7 @@ function Section({
   nested,
   forceOpen,
   menu,
+  target,
   children,
 }: SectionProps) {
   const collapsed = useSidebar((s) => s.collapsed[id] === true) && !forceOpen;
@@ -167,6 +172,7 @@ function Section({
       role="group"
       aria-labelledby={titleId}
       className={clsx(styles.section, nested && styles.nested)}
+      {...(target ? tutorialTarget(target) : {})}
     >
       {menu ? (
         <div className={styles.headerRow} data-menu-row="">
@@ -462,6 +468,7 @@ export function RefsSidebar({ tab }: RefsSidebarProps) {
         {show(sections.local.length) && (
           <Section
             id="local"
+            target={TUTORIAL_TARGETS.localBranches}
             title={t("sidebar.local")}
             count={sections.local.length}
             forceOpen={filtering}

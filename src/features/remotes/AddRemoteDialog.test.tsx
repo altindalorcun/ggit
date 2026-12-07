@@ -148,4 +148,29 @@ describe("Remotes in the sidebar", () => {
     );
     await waitFor(() => expect(runPlan).toHaveBeenCalledWith("/r/a", "add"));
   });
+  it("opens prefilled from the Tutorial, and the fields stay editable", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getRefs).mockResolvedValue({ ...refs(), remotes: [] });
+    renderSidebar();
+    await screen.findByRole("group", { name: /Local/ });
+    act(() =>
+      useActionDialogs
+        .getState()
+        .open({ kind: "addRemote", initial: { name: "origin", url: "/p/remote.git" } }, TAB.id),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Add Remote" });
+    const name = within(dialog).getByLabelText("Name");
+    const url = within(dialog).getByLabelText("URL");
+    expect(name).toHaveValue("origin");
+    expect(url).toHaveValue("/p/remote.git");
+    const submit = within(dialog).getByRole("button", { name: "Add Remote" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.clear(name);
+    await user.type(name, "backup");
+    expect(name).toHaveValue("backup");
+    await user.click(submit);
+    await waitFor(() =>
+      expect(planAddRemote).toHaveBeenCalledWith("/r/a", "backup", "/p/remote.git"),
+    );
+  });
 });

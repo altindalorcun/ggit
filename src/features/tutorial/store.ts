@@ -155,3 +155,30 @@ export function nextMission(): void {
   useTutorial.setState({ mission: s.mission + 1, explaining: false });
   applyFacts(latestFacts);
 }
+
+/** Collapses the panel to its pill, or expands it. */
+export function setCollapsed(collapsed: boolean): void {
+  useTutorial.setState({ collapsed });
+}
+
+/** The first-launch offer on the Welcome Screen was answered (started or declined). */
+export function markFirstLaunchSeen(): void {
+  useTutorial.setState({ firstLaunchSeen: true });
+}
+
+/** From the last Mission's explanation to the Finished summary. */
+export function showSummary(): void {
+  const s = useTutorial.getState();
+  if (s.status !== "finished" || !s.explaining) return;
+  useTutorial.setState({ explaining: false });
+}
+
+/**
+ * "Keep it" on the Finished summary: the Practice Repository stays (still recorded, so
+ * the next start cleans it up) and the panel goes away.
+ */
+export function keepPractice(): void {
+  const s = useTutorial.getState();
+  if (s.status !== "finished") return;
+  useTutorial.setState({ collapsed: true, explaining: false });
+}

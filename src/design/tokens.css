@@ -134,6 +134,13 @@
   --ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
   --press-scale: 0.97;
   --popover-scale: 0.96;
+
+  /*
+   * Layers. The app's own (toolbar 10, banners < 10) sit below these; dialogs and the
+   * palette (40), menus and tooltips (50) and toasts (60) above them.
+   */
+  --z-tutorial: 30;
+  --z-spotlight: 31;
 }
 
 /* Critically damped spring (bounce 0) sampled as a CSS easing curve */

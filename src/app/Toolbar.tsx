@@ -17,6 +17,8 @@ import { useRepoActions } from "../features/actions/useRepoActions";
 import { useCommandLog } from "../features/command-log/store";
 import { NetworkToolbarAction } from "../features/remotes/NetworkProgress";
 import { useRunningOp } from "../features/remotes/useNetworkOps";
+import { tutorialTarget, TUTORIAL_TARGETS } from "../features/tutorial/targets";
+import type { TutorialTarget } from "../features/tutorial/targets";
 import type { NetworkKind } from "../features/remotes/useNetworkOps";
 import { HelpMenu } from "./HelpMenu";
 import { useNativeMenu } from "./nativeMenuState";
@@ -37,15 +39,32 @@ export interface ToolbarProps {
  * The toolbar's Actions, in order (SPEC §3), with their compact label key and icon; a
  * network Action names the operation whose progress it shows.
  */
-const TOOLBAR_ACTIONS: { id: ActionId; label: string; icon: LucideIcon; network?: NetworkKind }[] =
-  [
-    { id: "pull", label: "toolbar.pull", icon: ArrowDownToLine, network: "pull" },
-    { id: "push", label: "toolbar.push", icon: ArrowUpFromLine, network: "push" },
-    { id: "fetch", label: "toolbar.fetch", icon: CloudDownload, network: "fetch" },
-    { id: "newBranch", label: "toolbar.branch", icon: GitBranchPlus },
-    { id: "stash", label: "toolbar.stash", icon: Archive },
-    { id: "popStash", label: "toolbar.pop", icon: ArchiveRestore },
-  ];
+const TOOLBAR_ACTIONS: {
+  id: ActionId;
+  label: string;
+  icon: LucideIcon;
+  network?: NetworkKind;
+  /** Where a Tutorial Mission's "Show me" can point. */
+  target?: TutorialTarget;
+}[] = [
+  { id: "pull", label: "toolbar.pull", icon: ArrowDownToLine, network: "pull" },
+  {
+    id: "push",
+    label: "toolbar.push",
+    icon: ArrowUpFromLine,
+    network: "push",
+    target: TUTORIAL_TARGETS.toolbarPush,
+  },
+  { id: "fetch", label: "toolbar.fetch", icon: CloudDownload, network: "fetch" },
+  {
+    id: "newBranch",
+    label: "toolbar.branch",
+    icon: GitBranchPlus,
+    target: TUTORIAL_TARGETS.toolbarBranch,
+  },
+  { id: "stash", label: "toolbar.stash", icon: Archive },
+  { id: "popStash", label: "toolbar.pop", icon: ArchiveRestore },
+];
 
 const NETWORK_CLASSES = { button: styles.action, label: styles.actionLabel, reason: styles.reason };
 
@@ -75,10 +94,12 @@ function ToolbarAction({
   action,
   label,
   icon: Icon,
+  target,
 }: {
   action: RepoAction;
   label: string;
   icon: LucideIcon;
+  target?: TutorialTarget;
 }) {
   return (
     <Tooltip
@@ -96,6 +117,7 @@ function ToolbarAction({
         className={styles.action}
         aria-disabled={action.disabled || undefined}
         onClick={() => action.perform()}
+        {...(target ? tutorialTarget(target) : {})}
       >
         <Icon aria-hidden="true" size={16} strokeWidth={1.75} />
         <span className={styles.actionLabel}>{label}</span>
@@ -111,14 +133,16 @@ function RepoToolbarActions({ tab }: { tab: RepoTab }) {
   const forcePush = actions.find((a) => a.id === "forcePush");
   return (
     <div role="group" aria-label={t("toolbar.actions")} className={styles.actions}>
-      {TOOLBAR_ACTIONS.map(({ id, label, icon, network }) => {
+      {TOOLBAR_ACTIONS.map(({ id, label, icon, network, target }) => {
         const action = actions.find((a) => a.id === id);
         if (!action) return null;
         if (network === undefined) {
-          return <ToolbarAction key={id} action={action} label={t(label)} icon={icon} />;
+          return (
+            <ToolbarAction key={id} action={action} label={t(label)} icon={icon} target={target} />
+          );
         }
         return (
-          <div key={id} className={styles.pair}>
+          <div key={id} className={styles.pair} {...(target ? tutorialTarget(target) : {})}>
             <NetworkToolbarAction
               action={action}
               label={t(label)}
