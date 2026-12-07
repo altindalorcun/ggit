@@ -15,12 +15,10 @@ import { useSettings } from "../settings/store";
 import { useRepoDialogs } from "../welcome/repoDialogs";
 import { launchTutorial } from "./launch";
 import { missionKey, stepKeys } from "./missionCopy";
+import { SEED_FILE } from "./missions";
 import type { MissionHint, MissionId } from "./missions";
-import { MISSION_TARGETS } from "./targets";
+import { MISSION_TARGETS, tutorialTarget, TUTORIAL_TARGETS } from "./targets";
 import styles from "./TutorialPanel.module.css";
-
-/** The seed file every practice Mission works on. */
-export const SEED_FILE = "hello.txt";
 
 /** Names that Mission copy interpolates, display-safe (`escapeHidden`) already. */
 // A type alias, not an interface: i18next's options need an index signature.
@@ -39,6 +37,7 @@ export function MissionView({
   id,
   values,
   hint,
+  note,
   practice,
   practiceTab,
   onShowMe,
@@ -46,6 +45,8 @@ export function MissionView({
   id: MissionId;
   values: CopyValues;
   hint: MissionHint | undefined;
+  /** A panel-level remark that is no Mission hint (e.g. a repository made elsewhere). */
+  note?: string;
   practice: PracticeRepository;
   /** The practice repository's tab, if open. */
   practiceTab: RepoTab | null;
@@ -64,6 +65,7 @@ export function MissionView({
         variant="primary"
         size="sm"
         onClick={() => useRepoDialogs.getState().open("init", { initialDir: practice.projectDir })}
+        {...tutorialTarget(TUTORIAL_TARGETS.newRepository)}
       >
         {t("tutorial.actions.newRepository")}
       </Button>
@@ -132,6 +134,12 @@ export function MissionView({
           <span>{t(`tutorial.hints.${hint}`, values)}</span>
         </p>
       )}
+      {note && (
+        <p className={styles.hint}>
+          <Info aria-hidden="true" size={14} strokeWidth={2} className={styles.hintIcon} />
+          <span>{note}</span>
+        </p>
+      )}
       <div className={styles.buttons}>
         {reopen ? (
           <Button variant="primary" size="sm" onClick={() => void launchTutorial()}>
@@ -191,24 +199,27 @@ export function ExplainView({
         {t("tutorial.whatHappened")}
       </h3>
       <p className={styles.goal}>{t(missionKey(id, "explain"), values)}</p>
-      <div className={styles.terminalHeader}>
-        <h4 id={terminalId} className={styles.subtitle}>
-          {t("tutorial.inTerminal")}
-        </h4>
-        <IconButton
-          icon={Copy}
-          size="sm"
-          label={t("tutorial.copyCommands")}
-          onClick={() => void copy()}
-        />
+      <div role="group" aria-labelledby={terminalId}>
+        <div className={styles.terminalHeader}>
+          <h4 id={terminalId} className={styles.subtitle}>
+            {t("tutorial.inTerminal")}
+          </h4>
+          <IconButton
+            icon={Copy}
+            size="sm"
+            label={t("tutorial.copyCommands")}
+            onClick={() => void copy()}
+          />
+        </div>
+        <pre className={styles.terminal}>
+          {commands.map((line, i) => (
+            // Lines may repeat (`git add` twice); their order is their identity.
+            <code key={i} className={styles.line}>
+              {line}
+            </code>
+          ))}
+        </pre>
       </div>
-      <pre className={styles.terminal} aria-labelledby={terminalId}>
-        {commands.map((line) => (
-          <code key={line} className={styles.line}>
-            {line}
-          </code>
-        ))}
-      </pre>
       <button type="button" className={styles.link} onClick={openCommandLog}>
         {t("tutorial.seeCommandLog")}
       </button>

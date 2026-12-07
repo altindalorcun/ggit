@@ -5,7 +5,10 @@ import type { MissionId } from "./missions";
  * `data-tutorial-target`. The single list of them: add one here before using it.
  */
 export const TUTORIAL_TARGETS = {
-  /** The Welcome Screen's New Repository action. */
+  /**
+   * The Tutorial panel's own New Repository… button: it starts in the practice folder,
+   * which the Welcome Screen's action only does while Mission 1 runs.
+   */
   newRepository: "newRepository",
   /** The Changes panel's Stage All button. */
   stage: "stage",

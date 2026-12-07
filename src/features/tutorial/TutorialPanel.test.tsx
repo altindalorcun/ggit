@@ -29,7 +29,9 @@ const launch = vi.hoisted(() => ({
 }));
 vi.mock("./launch", () => launch);
 
+import { summaryFor } from "../../test/summary";
 import { applyFacts, useTutorial } from "./store";
+import { findTarget, MISSION_TARGETS } from "./targets";
 import { TutorialPanel } from "./TutorialPanel";
 
 const PRACTICE = {
@@ -286,5 +288,39 @@ describe("TutorialPanel", () => {
     await user.click(screen.getByRole("button", { name: "Show Me" }));
     expect(screen.getByTestId("spotlight-ring")).toBeInTheDocument();
     target.remove();
+  });
+  it("Mission 1's Show Me rings the panel's own New Repository…, which starts in the practice folder", async () => {
+    const user = userEvent.setup();
+    start(0);
+    renderPanel();
+    await user.click(screen.getByRole("button", { name: "Show Me" }));
+    expect(screen.getByTestId("spotlight-ring")).toBeInTheDocument();
+    const target = findTarget(MISSION_TARGETS.createRepository ?? "newRepository");
+    expect(target).not.toBeNull();
+    await user.click(target as HTMLElement);
+    expect(useRepoDialogs.getState().current?.initialDir).toBe(PRACTICE.projectDir);
+  });
+
+  it("a repository opened elsewhere during Mission 1 points back to the panel's button", async () => {
+    start(0);
+    renderPanel();
+    expect(screen.queryByText(/isn't the practice folder/)).toBeNull();
+    act(() => {
+      useTabs.getState().openTab(summaryFor("/work/elsewhere"));
+    });
+    expect(await screen.findByText(/isn't the practice folder/)).toBeInTheDocument();
+  });
+
+  it("labels the terminal block and keeps repeated lines", async () => {
+    useTabs.setState({ tabs: [PRACTICE_TAB], activeId: PRACTICE_TAB.id });
+    current = facts({ head: { branch: "feature", oid: A, parents: [], subject: "x" } });
+    start(5, { explaining: true });
+    renderPanel();
+    const block = screen.getByRole("group", { name: "In a terminal" });
+    expect(within(block).getByText("git add hello.txt")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Collapse Tutorial" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
   });
 });

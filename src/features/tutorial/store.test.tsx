@@ -251,6 +251,18 @@ describe("tutorial store", () => {
     expect(useTutorial.getState().status).toBe("active");
   });
 
+  it("the enclosing-repository guard leaves a session that a tab of its own uses", async () => {
+    useTabs.getState().openTab(summaryFor("/home/me"));
+    await launchTutorial();
+    useTutorial.setState({ mission: 1 });
+    open.mockResolvedValueOnce(summaryFor("/home/me"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await launchTutorial();
+    spy.mockRestore();
+    expect(closeRepo).not.toHaveBeenCalled();
+    expect(useTabs.getState().tabs.map((t) => t.path)).toEqual(["/home/me"]);
+  });
+
   it("a failed launch says so in a toast", async () => {
     render(<Toaster dismissLabel="Dismiss" />);
     create.mockRejectedValueOnce({ kind: "io", message: "disk full" });
@@ -356,13 +368,16 @@ describe("tutorial store", () => {
     expect(useTutorial.getState().practice).toBeNull();
   });
 
-  it("a failed remove still ends the tutorial", async () => {
+  it("a failed remove still ends the tutorial, and says so in a toast", async () => {
+    render(<Toaster dismissLabel="Dismiss" />);
     await launchTutorial();
     remove.mockRejectedValueOnce(new Error("boom"));
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    await endTutorial();
+    await act(() => endTutorial());
     spy.mockRestore();
     expect(useTutorial.getState().status).toBe("ended");
+    expect(await screen.findByText("Couldn't delete the Practice Repository.")).toBeInTheDocument();
+    act(() => toast.dismiss());
   });
 
   it("restart ends and launches a new practice repository", async () => {

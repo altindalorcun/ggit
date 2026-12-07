@@ -24,8 +24,7 @@ import { useRecentRepos } from "../repo/recent";
 import { useOpenRepository } from "../repo/useOpenRepository";
 import { launchTutorial } from "../tutorial/launch";
 import { MISSIONS } from "../tutorial/missions";
-import { markFirstLaunchSeen, useTutorial } from "../tutorial/store";
-import { tutorialTarget, TUTORIAL_TARGETS } from "../tutorial/targets";
+import { markFirstLaunchSeen, practiceInitDir, useTutorial } from "../tutorial/store";
 import { WELCOME_FIRST_ACTION_ID } from "./ids";
 import { useRepoDialogs } from "./repoDialogs";
 import styles from "./WelcomeScreen.module.css";
@@ -41,8 +40,6 @@ interface EntryAction {
   label: string;
   hint: string;
   onClick: () => void;
-  /** Where a Tutorial Mission's "Show me" can point. */
-  target?: typeof TUTORIAL_TARGETS.newRepository;
 }
 
 /**
@@ -129,8 +126,11 @@ export function WelcomeScreen() {
       icon: FolderPlus,
       label: t("welcome.newRepository"),
       hint: t("welcome.newRepositoryHint"),
-      onClick: () => openDialog("init"),
-      target: TUTORIAL_TARGETS.newRepository,
+      // During the Tutorial's Mission 1 it starts in the practice folder, as the panel's does.
+      onClick: () => {
+        const initialDir = practiceInitDir();
+        openDialog("init", initialDir === undefined ? undefined : { initialDir });
+      },
     },
   ];
 
@@ -155,14 +155,13 @@ export function WelcomeScreen() {
       <SetupStep />
 
       <ul className={styles.actions} aria-label={t("welcome.actions")}>
-        {actions.map(({ icon: Icon, label, hint, onClick, target }, index) => (
+        {actions.map(({ icon: Icon, label, hint, onClick }, index) => (
           <li key={label}>
             <button
               type="button"
               id={index === 0 ? WELCOME_FIRST_ACTION_ID : undefined}
               className={styles.action}
               onClick={onClick}
-              {...(target ? tutorialTarget(target) : {})}
             >
               <span className={styles.actionIcon} aria-hidden="true">
                 <Icon size={18} strokeWidth={1.75} />

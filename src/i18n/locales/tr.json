@@ -1043,6 +1043,8 @@
     "seeCommandLog": "Çalışan komutların tam hâlini Komut Günlüğü'nde görün",
     "completed": "Görev tamamlandı: {{title}}",
     "launchFailed": "Eğitim başlatılamadı.",
+    "removeFailed": "Alıştırma Reposu silinemedi.",
+    "wrongFolder": "Bu repo alıştırma klasörü değil. Paneldeki Yeni Repo… düğmesini kullanın: doğru klasörde başlar.",
     "confirm": {
       "end": {
         "title": "Eğitim bitirilsin mi?",
@@ -1090,7 +1092,7 @@
           "1": "Düzenleyicinizde açmak için hello.txt Dosyasını Aç'a tıklayın.",
           "2": "Bir satırı değiştirin ya da yeni bir satır ekleyin, sonra dosyayı kaydedin."
         },
-        "explain": "Git, hello.txt dosyasını bildiği sürümle karşılaştırdı ve bir fark buldu. Dosya artık Değişiklikler panelinde Stage edilmemiş altında görünüyor: değişti, ama henüz bir commit'in parçası değil."
+        "explain": "hello.txt Git için yeni: izlenmiyor, yani henüz hiçbir commit onu içermiyor ve Git onu yalnızca klasördeki bir dosya olarak görüyor. Stage edene kadar Değişiklikler panelinde Stage edilmemiş altında, İzlenmiyor olarak listelenir."
       },
       "stageFile": {
         "title": "Değişikliği stage edin",

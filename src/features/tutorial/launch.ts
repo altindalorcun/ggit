@@ -36,17 +36,25 @@ async function showPracticeTab(practice: PracticeRepository): Promise<void> {
   }
   const summary = await openRepository(practice.projectDir);
   if (summary.path !== practice.projectDir) {
-    await closeRepository(summary.id);
+    // Close the session again, unless a tab of its own already uses it.
+    if (!useTabs.getState().tabs.some((t) => t.repoId === summary.id)) {
+      await closeRepository(summary.id);
+    }
     throw new Error("the practice folder is not a repository of its own");
   }
   useTabs.getState().openTab(summary);
 }
 
-/** A launch that failed: logged, and told in a toast with the reason under Details. */
+/** A launch that failed: logged, and told in a toast. */
 function reportLaunchFailure(error: unknown): void {
   console.error("ggit: could not start the tutorial", error);
+  toastFailure("tutorial.launchFailed", error);
+}
+
+/** An error toast saying `key`, with the reason under Details. */
+function toastFailure(key: string, error: unknown): void {
   const { message } = toIpcError(error);
-  toast(i18next.t("tutorial.launchFailed"), {
+  toast(i18next.t(key), {
     kind: "error",
     details:
       message.trim() === ""
@@ -121,6 +129,7 @@ export async function endTutorial(): Promise<void> {
     await removePracticeRepository(practice.id);
   } catch (error) {
     console.error("ggit: could not remove the practice repository", error);
+    toastFailure("tutorial.removeFailed", error);
   }
 }
 

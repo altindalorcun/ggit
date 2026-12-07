@@ -1043,6 +1043,8 @@
     "seeCommandLog": "See the exact commands in the Command Log",
     "completed": "Mission complete: {{title}}",
     "launchFailed": "Couldn't start the Tutorial.",
+    "removeFailed": "Couldn't delete the Practice Repository.",
+    "wrongFolder": "That repository isn't the practice folder. Use New Repository… here in the panel: it starts in the right folder.",
     "confirm": {
       "end": {
         "title": "End the Tutorial?",
@@ -1090,7 +1092,7 @@
           "1": "Click Open hello.txt to open it in your editor.",
           "2": "Change a line or add one, then save the file."
         },
-        "explain": "Git compared hello.txt with the version it knows and found a difference. The file now shows under Unstaged in the Changes panel: changed, but not yet part of a commit."
+        "explain": "hello.txt is new to Git: it's untracked, so no commit holds it yet and Git only sees a file in the folder. The Changes panel lists it under Unstaged, marked Untracked, until you stage it."
       },
       "stageFile": {
         "title": "Stage the change",

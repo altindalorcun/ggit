@@ -156,6 +156,14 @@ export function nextMission(): void {
   applyFacts(latestFacts);
 }
 
+/** The practice folder while Mission 1 (make it a repository) is still to do, else `undefined`. */
+export function practiceInitDir(): string | undefined {
+  const s = useTutorial.getState();
+  return s.status === "active" && s.mission === 0 && !s.explaining && s.practice !== null
+    ? s.practice.projectDir
+    : undefined;
+}
+
 /** Collapses the panel to its pill, or expands it. */
 export function setCollapsed(collapsed: boolean): void {
   useTutorial.setState({ collapsed });
