@@ -1,0 +1,169 @@
+import type { PracticeFacts } from "../../ipc/bindings/PracticeFacts";
+import type { PracticeRepository } from "../../ipc/bindings/PracticeRepository";
+import { formatCommand } from "../actions/commandText";
+
+export const MISSIONS = [
+  "createRepository",
+  "editFile",
+  "stageFile",
+  "commit",
+  "createBranch",
+  "commitOnBranch",
+  "merge",
+  "makeConflict",
+  "resolveConflict",
+  "addRemote",
+  "push",
+] as const;
+export type MissionId = (typeof MISSIONS)[number];
+
+/** What earlier Missions learned about the Practice Repository, kept for later ones. */
+export interface TutorialContext {
+  baseBranch?: string;
+  featureBranch?: string;
+  conflictBaseOid?: string;
+  /** The base branch's tip when the feature branch got its commit: a real merge moves it. */
+  baseTipBeforeMerge?: string;
+}
+export type MissionHint = "mergeAborted" | "featureMissing" | "wrongBranch";
+export interface MissionCheck {
+  done: boolean;
+  hint?: MissionHint;
+  record?: Partial<TutorialContext>;
+}
+
+const SEED_FILE = "hello.txt";
+const NOT_DONE: MissionCheck = { done: false };
+
+function tip(facts: PracticeFacts, branch: string | undefined): string | undefined {
+  if (branch === undefined) return undefined;
+  return facts.branches.find((b) => b.name === branch)?.oid;
+}
+
+function hasBranch(facts: PracticeFacts, branch: string | undefined): boolean {
+  return tip(facts, branch) !== undefined;
+}
+
+/** The feature branch was named earlier but no longer exists. */
+function featureGone(facts: PracticeFacts, ctx: TutorialContext): boolean {
+  return ctx.featureBranch !== undefined && !hasBranch(facts, ctx.featureBranch);
+}
+
+/**
+ * Whether the user has finished `id`, judged from the Practice Repository's facts alone.
+ * Never throws; a missing folder or repository is never done.
+ */
+export function checkMission(
+  id: MissionId,
+  facts: PracticeFacts,
+  ctx: TutorialContext,
+): MissionCheck {
+  if (!facts.exists || !facts.isRepository) return NOT_DONE;
+  const base = ctx.baseBranch;
+  const { head } = facts;
+  switch (id) {
+    case "createRepository":
+      return { done: true };
+    case "editFile":
+      return { done: facts.seedChanged };
+    case "stageFile":
+      return { done: facts.seedStaged };
+    case "commit":
+      return head.oid !== null && head.branch !== null
+        ? { done: true, record: { baseBranch: head.branch } }
+        : NOT_DONE;
+    case "createBranch":
+      return head.branch !== null &&
+        base !== undefined &&
+        head.branch !== base &&
+        hasBranch(facts, head.branch)
+        ? { done: true, record: { featureBranch: head.branch } }
+        : NOT_DONE;
+    case "commitOnBranch": {
+      if (featureGone(facts, ctx)) return { done: false, hint: "featureMissing" };
+      const baseTip = tip(facts, base);
+      if (facts.featureVsBase !== null && facts.featureVsBase.ahead >= 1 && baseTip !== undefined) {
+        return { done: true, record: { baseTipBeforeMerge: baseTip } };
+      }
+      return NOT_DONE;
+    }
+    case "merge": {
+      if (featureGone(facts, ctx)) return { done: false, hint: "featureMissing" };
+      if (base === undefined) return NOT_DONE;
+      if (head.branch !== base) return { done: false, hint: "wrongBranch" };
+      const moved = tip(facts, base) !== ctx.baseTipBeforeMerge;
+      return { done: facts.featureVsBase?.baseContainsFeature === true && moved };
+    }
+    case "makeConflict": {
+      if (featureGone(facts, ctx)) return { done: false, hint: "featureMissing" };
+      return facts.operation === "merging" &&
+        facts.conflicted.includes(SEED_FILE) &&
+        head.oid !== null
+        ? { done: true, record: { conflictBaseOid: head.oid } }
+        : NOT_DONE;
+    }
+    case "resolveConflict": {
+      const done =
+        facts.operation === "none" &&
+        base !== undefined &&
+        head.branch === base &&
+        head.parents.length === 2 &&
+        ctx.conflictBaseOid !== undefined &&
+        head.parents[0] === ctx.conflictBaseOid &&
+        facts.conflicted.length === 0;
+      if (done) return { done: true };
+      if (
+        facts.operation === "none" &&
+        ctx.conflictBaseOid !== undefined &&
+        head.oid === ctx.conflictBaseOid
+      ) {
+        return { done: false, hint: "mergeAborted" };
+      }
+      return NOT_DONE;
+    }
+    case "addRemote":
+      return { done: facts.remoteConfigured !== null };
+    case "push": {
+      const baseTip = tip(facts, base);
+      return { done: facts.remoteBaseOid !== null && facts.remoteBaseOid === baseTip };
+    }
+  }
+}
+
+/** The plain git commands that do what `id` does in the app, as `git …` lines. */
+export function terminalEquivalent(
+  id: MissionId,
+  facts: PracticeFacts,
+  ctx: TutorialContext,
+  practice: PracticeRepository,
+): string[] {
+  const base = ctx.baseBranch ?? facts.head.branch ?? "main";
+  const onOther = facts.head.branch !== null && facts.head.branch !== base;
+  const feature = ctx.featureBranch ?? (onOther ? facts.head.branch : null) ?? "feature";
+  const remote = facts.remoteConfigured ?? "origin";
+  const message = "message";
+  switch (id) {
+    case "createRepository":
+      return [formatCommand(["init"])];
+    case "editFile":
+      return [formatCommand(["status"])];
+    case "stageFile":
+      return [formatCommand(["add", SEED_FILE])];
+    case "commit":
+      return [formatCommand(["commit", "-m", message])];
+    case "createBranch":
+      return [formatCommand(["switch", "-c", (onOther ? facts.head.branch : null) ?? feature])];
+    case "commitOnBranch":
+      return [formatCommand(["add", SEED_FILE]), formatCommand(["commit", "-m", message])];
+    case "merge":
+      return [formatCommand(["switch", base]), formatCommand(["merge", feature])];
+    case "makeConflict":
+      return [formatCommand(["merge", feature])];
+    case "resolveConflict":
+      return [formatCommand(["add", SEED_FILE]), formatCommand(["commit"])];
+    case "addRemote":
+      return [formatCommand(["remote", "add", remote, practice.remoteDir])];
+    case "push":
+      return [formatCommand(["push", "-u", remote, base])];
+  }
+}
