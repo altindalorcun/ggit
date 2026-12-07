@@ -25,6 +25,7 @@ export function RepoDialogHost() {
       key={openings}
       open={current === shown}
       fromNewTab={shown.fromNewTab}
+      initialDir={shown.initialDir}
       onClose={close}
     />
   );

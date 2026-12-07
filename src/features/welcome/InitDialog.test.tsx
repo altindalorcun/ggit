@@ -25,10 +25,10 @@ vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }))
 
 const onClose = vi.fn();
 
-function renderDialog() {
+function renderDialog(initialDir?: string) {
   render(
     <TooltipProvider>
-      <InitDialog open fromNewTab={false} onClose={onClose} />
+      <InitDialog open fromNewTab={false} initialDir={initialDir} onClose={onClose} />
       <GitActionHost />
       <Toaster dismissLabel="Dismiss" />
     </TooltipProvider>,
@@ -104,5 +104,17 @@ describe("InitDialog", () => {
     await waitFor(() => expect(openRepository).toHaveBeenCalledWith("/work/new project"));
     expect(useTabs.getState().tabs.map((t) => t.path)).toEqual(["/work/new project"]);
     expect(onClose).toHaveBeenCalled();
+  });
+  it("starts in a prefilled folder, which can still be changed", async () => {
+    vi.mocked(planInit).mockResolvedValue({ planId: "i2", commands: [], risky: null });
+    vi.mocked(runDetachedPlan).mockResolvedValue({ repoPath: "/work/new project" });
+    const user = userEvent.setup();
+    const { dialog, create } = renderDialog("/practice/project");
+    expect(within(dialog).getByText("/practice/project")).toBeInTheDocument();
+    expect(create).toBeEnabled();
+    await pick(user, dialog);
+    expect(within(dialog).queryByText("/practice/project")).toBeNull();
+    await user.click(create);
+    await waitFor(() => expect(planInit).toHaveBeenCalledWith("/work/new project"));
   });
 });

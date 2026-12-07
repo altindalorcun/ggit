@@ -7,8 +7,12 @@ import { TooltipProvider } from "../../design/primitives";
 import { initI18n } from "../../i18n";
 import { summaryFor } from "../../test/summary";
 import { useRecentRepos } from "../repo/recent";
+import { useTutorial } from "../tutorial/store";
 import { useRepoDialogs } from "./repoDialogs";
 import { WelcomeScreen } from "./WelcomeScreen";
+
+const launch = vi.hoisted(() => ({ launchTutorial: vi.fn(async () => undefined) }));
+vi.mock("../tutorial/launch", () => launch);
 
 const repo = vi.hoisted(() => ({
   openRepository: vi.fn(),
@@ -46,6 +50,13 @@ describe("WelcomeScreen", () => {
     localStorage.clear();
     useRecentRepos.setState({ items: [] });
     useRepoDialogs.setState({ current: null });
+    useTutorial.setState({
+      status: "notStarted",
+      practice: null,
+      mission: 0,
+      explaining: false,
+      firstLaunchSeen: false,
+    });
   });
 
   it("Open Repository asks for a folder and opens it", async () => {
@@ -98,5 +109,46 @@ describe("WelcomeScreen", () => {
     await userEvent.click(screen.getByRole("button", { name: "Remove a from recent" }));
     expect(useRecentRepos.getState().items.map((i) => i.path)).toEqual(["/r/b"]);
     expect(screen.queryByRole("button", { name: "Remove a from recent" })).toBeNull();
+  });
+  describe("Tutorial card", () => {
+    const PRACTICE = { id: "p", projectDir: "/p/project", remoteDir: "/p/remote.git" };
+
+    it("on first launch is prominent with Not now; Not now makes it the normal card", async () => {
+      const user = userEvent.setup();
+      renderWelcome();
+      const card = screen.getByRole("region", { name: "New to Git?" });
+      expect(card).toHaveAttribute("data-prominent");
+      await user.click(screen.getByRole("button", { name: "Not Now" }));
+      expect(useTutorial.getState().firstLaunchSeen).toBe(true);
+      expect(launch.launchTutorial).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Not Now" })).toBeNull();
+      expect(screen.getByRole("region", { name: "New to Git?" })).not.toHaveAttribute(
+        "data-prominent",
+      );
+    });
+
+    it("Start Tutorial launches it and counts as the first-launch choice", async () => {
+      const user = userEvent.setup();
+      renderWelcome();
+      await user.click(screen.getByRole("button", { name: "Start Tutorial" }));
+      expect(launch.launchTutorial).toHaveBeenCalledTimes(1);
+      expect(useTutorial.getState().firstLaunchSeen).toBe(true);
+    });
+
+    it("offers Resume Tutorial while one is active", async () => {
+      const user = userEvent.setup();
+      useTutorial.setState({ status: "active", practice: PRACTICE, firstLaunchSeen: true });
+      renderWelcome();
+      expect(screen.queryByRole("button", { name: "Not Now" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Resume Tutorial" }));
+      expect(launch.launchTutorial).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers Start Again once finished or ended", () => {
+      useTutorial.setState({ status: "ended", firstLaunchSeen: false });
+      renderWelcome();
+      expect(screen.getByRole("button", { name: "Start Again" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Not Now" })).toBeNull();
+    });
   });
 });

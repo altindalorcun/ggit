@@ -6,6 +6,7 @@ import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
 import { initI18n } from "../i18n";
 import { summaryFor } from "../test/summary";
 import { useDiffView } from "../features/commit-detail/diffStore";
+import { useTutorial } from "../features/tutorial/store";
 import { createQueryClient } from "./queryClient";
 import { NEW_TAB_ID, tabIdFor, useTabs } from "./store/tabs";
 import { TabBar } from "./TabBar";
@@ -185,5 +186,18 @@ describe("TabBar", () => {
         await initI18n("en-US");
       }
     });
+  });
+  it("marks the Practice Repository's tab with a Practice badge", () => {
+    openThree();
+    useTutorial.setState({
+      status: "active",
+      practice: { id: "p", projectDir: "/r/b", remoteDir: "/r/remote.git" },
+    });
+    render(<TabBar />);
+    const practice = screen.getByRole("tab", { name: /^b/ });
+    expect(practice).toHaveTextContent("Practice");
+    expect(screen.getAllByText("Practice")).toHaveLength(1);
+    act(() => useTutorial.setState({ status: "ended", practice: null }));
+    expect(screen.queryByText("Practice")).toBeNull();
   });
 });

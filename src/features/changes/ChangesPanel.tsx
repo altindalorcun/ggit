@@ -27,6 +27,7 @@ import { WIP } from "../graph/selection";
 import { invalidateRepo } from "../repo/invalidateRepo";
 import { CommitComposer } from "./CommitComposer";
 import { unstagePaths, useStatus } from "./useStatus";
+import { tutorialTarget, TUTORIAL_TARGETS } from "../tutorial/targets";
 import styles from "./ChangesPanel.module.css";
 
 type SectionId = "conflicted" | "unstaged" | "staged";
@@ -452,6 +453,7 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
               variant="ghost"
               disabled={disabled || sections.unstaged.length === 0}
               onClick={() => void stage(sections.unstaged)}
+              {...tutorialTarget(TUTORIAL_TARGETS.stage)}
             >
               {t("changes.stageAll")}
             </Button>

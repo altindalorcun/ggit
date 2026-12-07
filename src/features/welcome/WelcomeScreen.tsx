@@ -22,6 +22,10 @@ import { useSettingsDialog } from "../settings/useSettingsDialog";
 import { SetupStep } from "../first-run/SetupStep";
 import { useRecentRepos } from "../repo/recent";
 import { useOpenRepository } from "../repo/useOpenRepository";
+import { launchTutorial } from "../tutorial/launch";
+import { MISSIONS } from "../tutorial/missions";
+import { markFirstLaunchSeen, useTutorial } from "../tutorial/store";
+import { tutorialTarget, TUTORIAL_TARGETS } from "../tutorial/targets";
 import { WELCOME_FIRST_ACTION_ID } from "./ids";
 import { useRepoDialogs } from "./repoDialogs";
 import styles from "./WelcomeScreen.module.css";
@@ -37,6 +41,60 @@ interface EntryAction {
   label: string;
   hint: string;
   onClick: () => void;
+  /** Where a Tutorial Mission's "Show me" can point. */
+  target?: typeof TUTORIAL_TARGETS.newRepository;
+}
+
+/**
+ * The Tutorial's entry point. On first launch, before any choice, it stands out (accent
+ * edge, larger title) and offers Not now; then Start, Resume while one runs, or Start
+ * Again once one finished or ended. Any choice counts as the first-launch answer.
+ */
+function TutorialCard() {
+  const { t } = useTranslation();
+  const titleId = useId();
+  const status = useTutorial((s) => s.status);
+  const mission = useTutorial((s) => s.mission);
+  const firstLaunchSeen = useTutorial((s) => s.firstLaunchSeen);
+  const prominent = status === "notStarted" && !firstLaunchSeen;
+
+  const start = () => {
+    markFirstLaunchSeen();
+    void launchTutorial();
+  };
+  let label = t("welcome.startTutorial");
+  if (status === "active") label = t("welcome.resumeTutorial");
+  else if (status === "finished" || status === "ended") label = t("welcome.startTutorialAgain");
+
+  return (
+    <section
+      className={styles.tutorial}
+      aria-labelledby={titleId}
+      data-prominent={prominent || undefined}
+    >
+      <span className={styles.tutorialIcon} aria-hidden="true">
+        <GraduationCap size={prominent ? 24 : 20} strokeWidth={1.75} />
+      </span>
+      <h2 id={titleId} className={styles.tutorialTitle}>
+        {t("welcome.tutorialTitle")}
+      </h2>
+      <p className={styles.tutorialBody}>
+        {status === "active"
+          ? t("welcome.tutorialResumeBody", { n: mission + 1, total: MISSIONS.length })
+          : t("welcome.tutorialBody")}
+      </p>
+      <div className={styles.tutorialButtons}>
+        <Button variant="primary" onClick={start}>
+          {label}
+        </Button>
+        {prominent && (
+          <Button variant="ghost" onClick={markFirstLaunchSeen}>
+            {t("welcome.notNow")}
+          </Button>
+        )}
+      </div>
+    </section>
+  );
 }
 
 /**
@@ -48,7 +106,6 @@ export function WelcomeScreen() {
   const variants = useReducedMotionSafe(enter);
   const titleId = useId();
   const recentId = useId();
-  const tutorialId = useId();
   const openRepository = useOpenRepository();
   const recent = useRecentRepos((s) => s.items);
   const removeRecent = useRecentRepos((s) => s.remove);
@@ -73,6 +130,7 @@ export function WelcomeScreen() {
       label: t("welcome.newRepository"),
       hint: t("welcome.newRepositoryHint"),
       onClick: () => openDialog("init"),
+      target: TUTORIAL_TARGETS.newRepository,
     },
   ];
 
@@ -97,13 +155,14 @@ export function WelcomeScreen() {
       <SetupStep />
 
       <ul className={styles.actions} aria-label={t("welcome.actions")}>
-        {actions.map(({ icon: Icon, label, hint, onClick }, index) => (
+        {actions.map(({ icon: Icon, label, hint, onClick, target }, index) => (
           <li key={label}>
             <button
               type="button"
               id={index === 0 ? WELCOME_FIRST_ACTION_ID : undefined}
               className={styles.action}
               onClick={onClick}
+              {...(target ? tutorialTarget(target) : {})}
             >
               <span className={styles.actionIcon} aria-hidden="true">
                 <Icon size={18} strokeWidth={1.75} />
@@ -150,18 +209,7 @@ export function WelcomeScreen() {
           )}
         </section>
 
-        <section className={styles.tutorial} aria-labelledby={tutorialId}>
-          <span className={styles.tutorialIcon} aria-hidden="true">
-            <GraduationCap size={20} strokeWidth={1.75} />
-          </span>
-          <h2 id={tutorialId} className={styles.tutorialTitle}>
-            {t("welcome.tutorialTitle")}
-          </h2>
-          <p className={styles.tutorialBody}>{t("welcome.tutorialBody")}</p>
-          <Button variant="primary" className={styles.tutorialButton}>
-            {t("welcome.startTutorial")}
-          </Button>
-        </section>
+        <TutorialCard />
       </div>
     </motion.div>
   );

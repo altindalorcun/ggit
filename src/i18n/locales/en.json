@@ -11,6 +11,10 @@
     "tutorialTitle": "New to Git?",
     "tutorialBody": "Take a short interactive tutorial and learn the basics by doing.",
     "startTutorial": "Start Tutorial",
+    "resumeTutorial": "Resume Tutorial",
+    "startTutorialAgain": "Start Again",
+    "notNow": "Not Now",
+    "tutorialResumeBody": "Pick up where you left off: Mission {{n}} of {{total}}.",
     "recent": "Recent",
     "noRecent": "No recent repositories yet.",
     "actions": "Get started",
@@ -1018,5 +1022,159 @@
       "pickFailed": "The folder picker could not be shown."
     },
     "open": "Settings"
+  },
+  "tutorial": {
+    "label": "Tutorial",
+    "practiceBadge": "Practice",
+    "counter": "Tutorial · {{n}}/{{total}}",
+    "missionOf": "Mission {{n}} of {{total}}",
+    "options": "Tutorial options",
+    "collapse": "Collapse Tutorial",
+    "expand": "Expand Tutorial",
+    "end": "End Tutorial",
+    "startOver": "Start Over",
+    "returnToPractice": "Return to Practice",
+    "showMe": "Show Me",
+    "next": "Next",
+    "whatHappened": "What happened",
+    "inTerminal": "In a terminal",
+    "copyCommands": "Copy Commands",
+    "copyFailed": "Couldn't copy the commands.",
+    "seeCommandLog": "See the exact commands in the Command Log",
+    "completed": "Mission complete: {{title}}",
+    "launchFailed": "Couldn't start the Tutorial.",
+    "confirm": {
+      "end": {
+        "title": "End the Tutorial?",
+        "consequence": "Your Practice Repository will be deleted."
+      },
+      "restart": {
+        "title": "Start over?",
+        "consequence": "Your Practice Repository will be deleted and a new one made, back at Mission 1."
+      }
+    },
+    "actions": {
+      "newRepository": "New Repository…",
+      "openFile": "Open {{file}}",
+      "addRemote": "Add Remote…"
+    },
+    "finished": {
+      "title": "Tutorial complete",
+      "body": "You made a repository, committed, branched, merged, resolved a conflict and pushed: the everyday Git loop. Delete the Practice Repository now, or keep it to look around.",
+      "delete": "Delete Practice Repository",
+      "keep": "Keep It"
+    },
+    "missing": {
+      "title": "The practice folder is gone",
+      "body": "It was moved or deleted outside ggit. Start over with a fresh Practice Repository."
+    },
+    "hints": {
+      "mergeAborted": "The merge was aborted. Merge {{feature}} into {{base}} again to bring the conflict back.",
+      "featureMissing": "The branch {{feature}} is gone. Create it again with the same name, or start over from the Tutorial options.",
+      "wrongBranch": "You're not on {{base}}. Check out {{base}} first: a merge brings the other branch into the one you're on."
+    },
+    "missions": {
+      "createRepository": {
+        "title": "Create a repository",
+        "goal": "Turn the practice folder into a Git repository, so Git can start keeping its history.",
+        "steps": {
+          "1": "Click New Repository… below. The practice folder is already chosen.",
+          "2": "Click Create Repository Here."
+        },
+        "explain": "git init added a hidden .git folder. That folder is the repository: it holds every commit, branch and setting. Your files sit next to it, in the working tree."
+      },
+      "editFile": {
+        "title": "Edit a file",
+        "goal": "Change hello.txt, so Git has something new to notice.",
+        "steps": {
+          "1": "Click Open hello.txt to open it in your editor.",
+          "2": "Change a line or add one, then save the file."
+        },
+        "explain": "Git compared hello.txt with the version it knows and found a difference. The file now shows under Unstaged in the Changes panel: changed, but not yet part of a commit."
+      },
+      "stageFile": {
+        "title": "Stage the change",
+        "goal": "Choose what goes into the next commit by staging it.",
+        "steps": {
+          "1": "Select Uncommitted changes at the top of the graph.",
+          "2": "In the Changes panel, click Stage All."
+        },
+        "explain": "Staging copied the file's new content into the index, the draft of your next commit. You can stage some changes and leave others for later."
+      },
+      "commit": {
+        "title": "Make a commit",
+        "goal": "Save the staged change as a commit: a snapshot with a message.",
+        "steps": {
+          "1": "Under the Changes panel, write a short summary, such as “Say hello”.",
+          "2": "Click Commit."
+        },
+        "explain": "A commit is a permanent snapshot of the staged files, with your message, your name and the time. It is the first dot in the graph, on the {{base}} branch."
+      },
+      "createBranch": {
+        "title": "Create a branch",
+        "goal": "Start a branch: a separate line of work that leaves {{base}} as it is.",
+        "steps": {
+          "1": "Click Branch in the toolbar.",
+          "2": "Name it, for example feature, and click Create Branch."
+        },
+        "explain": "A branch is a movable name for a commit. {{feature}} starts where {{base}} is, and you're on it now: new commits move {{feature}} forward and leave {{base}} where it was."
+      },
+      "commitOnBranch": {
+        "title": "Commit on the branch",
+        "goal": "Make a commit on {{feature}}.",
+        "steps": {
+          "1": "Change hello.txt again and save it.",
+          "2": "Stage the change and commit it."
+        },
+        "explain": "{{feature}} is now ahead of {{base}}: the graph shows your new commit on {{feature}}'s line, above {{base}}'s tip."
+      },
+      "merge": {
+        "title": "Merge the branch",
+        "goal": "Bring {{feature}}'s work into {{base}}.",
+        "steps": {
+          "1": "Switch to {{base}}: right-click it under Local in the sidebar and choose Check Out {{base}}.",
+          "2": "Right-click {{feature}} and choose Merge {{feature}} into {{base}}."
+        },
+        "explain": "{{base}} now contains {{feature}}'s commits. With nothing new on {{base}}, Git simply moved it forward (a fast-forward); otherwise it records a merge commit with two parents."
+      },
+      "makeConflict": {
+        "title": "Make a conflict",
+        "goal": "Change the same line on both branches, then merge, so Git can't choose for you.",
+        "steps": {
+          "1": "On {{base}}, change the first line of hello.txt and commit.",
+          "2": "Switch to {{feature}}, change the same line differently and commit.",
+          "3": "Switch back to {{base}} and merge {{feature}}."
+        },
+        "explain": "Both branches changed the same line, so Git stopped the merge and marked hello.txt as conflicted. The merge now waits for you to decide what the line says."
+      },
+      "resolveConflict": {
+        "title": "Resolve the conflict",
+        "goal": "Decide what hello.txt says, then finish the merge.",
+        "steps": {
+          "1": "In the Changes panel, select hello.txt under Conflicts.",
+          "2": "Pick a side or edit the result, then click Save and Mark Resolved.",
+          "3": "Click Commit Merge."
+        },
+        "explain": "The merge commit joins both lines of work: its parents are the last commits of {{base}} and {{feature}}. hello.txt holds the version you chose."
+      },
+      "addRemote": {
+        "title": "Connect a remote",
+        "goal": "Add a remote: another copy of this repository that you can push to.",
+        "steps": {
+          "1": "Click Add Remote… below. The name and URL are already filled in.",
+          "2": "Click Add Remote."
+        },
+        "explain": "{{remote}} now points to a second repository: here a folder on this computer, usually a server such as GitHub. Nothing has been sent yet."
+      },
+      "push": {
+        "title": "Push",
+        "goal": "Send {{base}} and its commits to {{remote}}.",
+        "steps": {
+          "1": "Click Push in the toolbar.",
+          "2": "If ggit asks, choose {{remote}}, then click Push."
+        },
+        "explain": "{{remote}} now has {{base}} with all your commits. -u made it the upstream of {{base}}, so later pushes and pulls know where to go."
+      }
+    }
   }
 }

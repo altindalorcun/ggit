@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import en from "./locales/en.json";
 import tr from "./locales/tr.json";
 import { initI18n, resolveLanguage } from "./index";
+import { missionCopyKeys, TUTORIAL_HINTS } from "../features/tutorial/missionCopy";
+import { MISSIONS } from "../features/tutorial/missions";
 
 function keys(obj: Record<string, unknown>, prefix = ""): string[] {
   return Object.entries(obj).flatMap(([k, v]) =>
@@ -32,6 +34,37 @@ describe("locales", () => {
     expect(keys(tr).sort()).toEqual(keys(en).sort());
   });
 });
+
+describe("Tutorial copy", () => {
+  it("has every Mission's title, goal, steps and explanation, and every hint, in both locales", () => {
+    const wanted = [
+      ...MISSIONS.flatMap((id) => missionCopyKeys(id)),
+      ...TUTORIAL_HINTS.map((hint) => `tutorial.hints.${hint}`),
+    ];
+    for (const locale of [en, tr]) {
+      const missing = wanted.filter((k) => {
+        const value: unknown = key(locale, k);
+        return typeof value !== "string" || value.trim() === "";
+      });
+      expect(missing).toEqual([]);
+    }
+    // No stray steps beyond the counted ones.
+    const stepKeys = keys(en).filter((k) => /^tutorial\.missions\.[^.]+\.steps\./.test(k));
+    expect(stepKeys.sort()).toEqual(wanted.filter((k) => k.includes(".steps.")).sort());
+  });
+});
+
+function key(obj: Record<string, unknown>, path: string): unknown {
+  return path
+    .split(".")
+    .reduce<unknown>(
+      (node, part) =>
+        typeof node === "object" && node !== null
+          ? (node as Record<string, unknown>)[part]
+          : undefined,
+      obj,
+    );
+}
 
 /** Looks a key up by its dotted path. */
 function valueAt(obj: Record<string, unknown>, key: string): unknown {

@@ -26,6 +26,7 @@ import {
   useCommitDraft,
 } from "./commitDraft";
 import { useComposerFocus } from "./composerFocus";
+import { tutorialTarget, TUTORIAL_TARGETS } from "../tutorial/targets";
 import styles from "./CommitComposer.module.css";
 
 const SHORT_SHA = 7;
@@ -261,6 +262,7 @@ export function CommitComposer({
   return (
     <div
       className={styles.composer}
+      {...tutorialTarget(TUTORIAL_TARGETS.commitComposer)}
       role="group"
       aria-label={t("composer.label")}
       onKeyDown={onKeyDown}

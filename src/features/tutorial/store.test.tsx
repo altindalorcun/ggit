@@ -1,22 +1,35 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { useTabs } from "../../app/store/tabs";
 import { useDiffView, type LeaveGuard } from "../commit-detail/diffStore";
 import type { PracticeFacts } from "../../ipc/bindings/PracticeFacts";
 import { summaryFor } from "../../test/summary";
+import { toast, Toaster } from "../../design/primitives";
+import { initI18n } from "../../i18n";
 
 const calls: string[] = [];
 const create = vi.fn();
 const remove = vi.fn();
 const open = vi.fn();
+const closeRepo = vi.fn<(id: string) => Promise<void>>(async () => undefined);
 vi.mock("../../ipc/repo", () => ({
   createPracticeRepository: (...a: unknown[]) => create(...a),
   removePracticeRepository: (...a: unknown[]) => remove(...a),
   openRepository: (...a: unknown[]) => open(...a),
-  closeRepository: vi.fn(async () => undefined),
+  closeRepository: (id: string) => closeRepo(id),
 }));
 
 import { endTutorial, launchTutorial, restartTutorial } from "./launch";
-import { applyFacts, nextMission, TUTORIAL_STORAGE_KEY, useTutorial } from "./store";
+import {
+  applyFacts,
+  keepPractice,
+  markFirstLaunchSeen,
+  nextMission,
+  setCollapsed,
+  showSummary,
+  TUTORIAL_STORAGE_KEY,
+  useTutorial,
+} from "./store";
 
 const PRACTICE = { id: "id1", projectDir: "/p/project", remoteDir: "/p/remote.git" };
 const A = "a".repeat(40);
@@ -54,8 +67,18 @@ async function rehydrateWith(state: unknown) {
   return useTutorial.getState();
 }
 
+/** The practice tab, as Mission 1's New Repository opens it. */
+function openPracticeTab(dir = PRACTICE.projectDir) {
+  useTabs.getState().openTab(summaryFor(dir));
+}
+
+beforeAll(async () => {
+  await initI18n("en-US");
+});
+
 beforeEach(() => {
   calls.length = 0;
+  closeRepo.mockClear();
   create.mockReset().mockResolvedValue(PRACTICE);
   remove.mockReset().mockImplementation(async () => {
     calls.push("remove");
@@ -130,6 +153,7 @@ describe("tutorial store", () => {
 
   it("launch from finished removes the old practice before creating a new one", async () => {
     await launchTutorial();
+    openPracticeTab();
     useTutorial.setState({ status: "finished" });
     create.mockImplementationOnce(async () => {
       calls.push("create");
@@ -139,11 +163,13 @@ describe("tutorial store", () => {
     expect(calls).toEqual(["remove", "create"]);
     expect(remove).toHaveBeenCalledWith("id1");
     expect(useTutorial.getState().practice?.id).toBe("id2");
-    expect(useTabs.getState().tabs.map((t) => t.path)).toEqual(["/p2/project"]);
+    // The old practice tab closed; the new folder is not a repository yet (Mission 1).
+    expect(useTabs.getState().tabs).toEqual([]);
   });
 
   it("a tab that defers its close keeps the folder and the state (end and restart)", async () => {
     await launchTutorial();
+    openPracticeTab();
     const tab = useTabs.getState().tabs[0];
     const guard: LeaveGuard = () => false;
     useDiffView.setState({
@@ -174,7 +200,7 @@ describe("tutorial store", () => {
     expect(s.collapsed).toBe(true);
   });
 
-  it("launch from ended creates one practice repository and opens its tab", async () => {
+  it("launch from ended creates one practice repository, opening no tab before Mission 1", async () => {
     useTutorial.setState({ status: "ended" });
     await launchTutorial();
     expect(create).toHaveBeenCalledTimes(1);
@@ -182,18 +208,81 @@ describe("tutorial store", () => {
     expect(s.status).toBe("active");
     expect(s.mission).toBe(0);
     expect(s.practice).toEqual(PRACTICE);
-    expect(useTabs.getState().tabs.map((t) => t.path)).toEqual([PRACTICE.projectDir]);
+    // Not a repository yet: opening it would fail, or find an enclosing one.
+    expect(open).not.toHaveBeenCalled();
+    expect(useTabs.getState().tabs).toEqual([]);
   });
 
   it("launch while active expands and activates the practice tab, creating nothing", async () => {
     await launchTutorial();
+    openPracticeTab();
     const id = useTabs.getState().tabs[0]?.id ?? "";
     useTabs.setState({ activeId: null });
-    useTutorial.setState({ collapsed: true });
+    useTutorial.setState({ collapsed: true, mission: 1 });
     await launchTutorial();
     expect(create).toHaveBeenCalledTimes(1);
     expect(useTutorial.getState().collapsed).toBe(false);
     expect(useTabs.getState().activeId).toBe(id);
+  });
+
+  it("resuming before Mission 1 is done opens nothing", async () => {
+    await launchTutorial();
+    await launchTutorial();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("launch while active reopens a closed practice tab", async () => {
+    await launchTutorial();
+    useTutorial.setState({ mission: 1 });
+    await launchTutorial();
+    expect(open).toHaveBeenCalledWith(PRACTICE.projectDir);
+    expect(useTabs.getState().tabs.map((t) => t.path)).toEqual([PRACTICE.projectDir]);
+  });
+
+  it("launch while active never opens a repository that merely encloses the practice folder", async () => {
+    await launchTutorial();
+    useTutorial.setState({ mission: 1 });
+    open.mockResolvedValueOnce(summaryFor("/home/me"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await launchTutorial();
+    spy.mockRestore();
+    expect(useTabs.getState().tabs).toEqual([]);
+    expect(closeRepo).toHaveBeenCalledWith("/home/me");
+    expect(useTutorial.getState().status).toBe("active");
+  });
+
+  it("a failed launch says so in a toast", async () => {
+    render(<Toaster dismissLabel="Dismiss" />);
+    create.mockRejectedValueOnce({ kind: "io", message: "disk full" });
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await act(() => launchTutorial());
+    spy.mockRestore();
+    expect(await screen.findByText("Couldn't start the Tutorial.")).toBeInTheDocument();
+    expect(useTutorial.getState().status).toBe("notStarted");
+    act(() => toast.dismiss());
+  });
+
+  it("setters: collapse, first launch, summary and keep", () => {
+    setCollapsed(true);
+    expect(useTutorial.getState().collapsed).toBe(true);
+    setCollapsed(false);
+    expect(useTutorial.getState().collapsed).toBe(false);
+    markFirstLaunchSeen();
+    expect(useTutorial.getState().firstLaunchSeen).toBe(true);
+
+    // The summary only follows the last Mission's explanation.
+    useTutorial.setState({ status: "active", practice: PRACTICE, mission: 3, explaining: true });
+    showSummary();
+    expect(useTutorial.getState().explaining).toBe(true);
+    useTutorial.setState({ status: "finished", mission: 10, explaining: true });
+    showSummary();
+    expect(useTutorial.getState().explaining).toBe(false);
+
+    keepPractice();
+    const s = useTutorial.getState();
+    expect(s.status).toBe("finished");
+    expect(s.collapsed).toBe(true);
+    expect(s.practice).toEqual(PRACTICE);
   });
 
   it("completing the current mission records context and explains", () => {
@@ -251,6 +340,7 @@ describe("tutorial store", () => {
 
   it("endTutorial closes the tab before removing the practice repository", async () => {
     await launchTutorial();
+    openPracticeTab();
     const closeTab = useTabs.getState().closeTab;
     useTabs.setState({
       closeTab: (id: string) => {

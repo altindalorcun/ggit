@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { IconButton } from "../design/primitives";
 import { leaveTabDiff } from "../features/commit-detail/diffStore";
 import { closeRepositoryTab } from "../features/repo/useOpenRepository";
+import { useTutorial } from "../features/tutorial/store";
 import { WELCOME_FIRST_ACTION_ID } from "../features/welcome/ids";
 import { showNewTab } from "../features/welcome/newTab";
 import { SHORTCUTS } from "./shortcuts";
@@ -23,6 +24,8 @@ interface TabItem {
   name: string;
   /** Hover text: the repository's path. */
   title?: string;
+  /** The Tutorial's Practice Repository. */
+  practice?: boolean;
   closeLabel: string;
   /** Closes the tab; returns whether one was closed. */
   close(): boolean;
@@ -40,6 +43,7 @@ export function TabBar() {
   const activate = useTabs((s) => s.activate);
   const closeNewTab = useTabs((s) => s.closeNewTab);
   const restoring = useTabs((s) => s.restoring);
+  const practiceDir = useTutorial((s) => s.practice?.projectDir ?? null);
   const focusAfterClose = useRef(false);
   const [hoverId, setHoverId] = useState<string | null>(null);
 
@@ -72,6 +76,7 @@ export function TabBar() {
     id: tab.id,
     name: tab.name,
     title: tab.path,
+    practice: tab.path === practiceDir,
     closeLabel: t("tabs.close", { name: tab.name }),
     close: () => closeRepositoryTab(tab.id),
   }));
@@ -134,6 +139,7 @@ export function TabBar() {
                 title={tab.title}
                 className={styles.tab}
                 data-active={active || undefined}
+                data-practice={tab.practice || undefined}
                 data-hover={hoverId === tab.id || undefined}
                 data-restoring={restoring || undefined}
                 onClick={() => goTo(tab.id)}
@@ -141,6 +147,9 @@ export function TabBar() {
                 onPointerLeave={() => setHoverId(null)}
               >
                 <span className={styles.name}>{tab.name}</span>
+                {tab.practice && (
+                  <span className={styles.badge}>{t("tutorial.practiceBadge")}</span>
+                )}
               </button>
             );
           })}

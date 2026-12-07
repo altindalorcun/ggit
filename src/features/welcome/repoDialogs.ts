@@ -11,18 +11,31 @@ export interface OpenRepoDialog {
    * opens, since a clone can run long while the user moves between tabs.
    */
   fromNewTab: boolean;
+  /** New Repository starts in this folder (the Tutorial's practice folder); still editable. */
+  initialDir?: string;
+}
+
+export interface RepoDialogOptions {
+  /** New Repository only: the folder it starts in. */
+  initialDir?: string;
 }
 
 interface RepoDialogsState {
   current: OpenRepoDialog | null;
-  open(kind: RepoDialogKind): void;
+  open(kind: RepoDialogKind, options?: RepoDialogOptions): void;
   close(): void;
 }
 
 /** Which of Clone and New Repository is open; `RepoDialogHost` shows it. */
 export const useRepoDialogs = create<RepoDialogsState>((set) => ({
   current: null,
-  open: (kind) =>
-    set({ current: { kind, fromNewTab: useTabs.getState().activeId === NEW_TAB_ID } }),
+  open: (kind, options) =>
+    set({
+      current: {
+        kind,
+        fromNewTab: useTabs.getState().activeId === NEW_TAB_ID,
+        ...(options?.initialDir !== undefined ? { initialDir: options.initialDir } : {}),
+      },
+    }),
   close: () => set({ current: null }),
 }));

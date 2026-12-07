@@ -11,6 +11,10 @@
     "tutorialTitle": "Git'te yeni misiniz?",
     "tutorialBody": "Kısa ve etkileşimli bir eğitimle temelleri yaparak öğrenin.",
     "startTutorial": "Eğitimi Başlat",
+    "resumeTutorial": "Eğitime Devam Et",
+    "startTutorialAgain": "Yeniden Başla",
+    "notNow": "Şimdi Değil",
+    "tutorialResumeBody": "Kaldığınız yerden devam edin: Görev {{n}} / {{total}}.",
     "recent": "Son Kullanılanlar",
     "noRecent": "Henüz son kullanılan repo yok.",
     "actions": "Başla",
@@ -1018,5 +1022,159 @@
       "pickFailed": "Klasör seçici gösterilemedi."
     },
     "open": "Ayarlar"
+  },
+  "tutorial": {
+    "label": "Eğitim",
+    "practiceBadge": "Alıştırma",
+    "counter": "Eğitim · {{n}}/{{total}}",
+    "missionOf": "Görev {{n}} / {{total}}",
+    "options": "Eğitim seçenekleri",
+    "collapse": "Eğitimi Daralt",
+    "expand": "Eğitimi Genişlet",
+    "end": "Eğitimi Bitir",
+    "startOver": "Baştan Başla",
+    "returnToPractice": "Alıştırmaya Dön",
+    "showMe": "Göster",
+    "next": "İleri",
+    "whatHappened": "Ne oldu?",
+    "inTerminal": "Terminalde",
+    "copyCommands": "Komutları Kopyala",
+    "copyFailed": "Komutlar kopyalanamadı.",
+    "seeCommandLog": "Çalışan komutların tam hâlini Komut Günlüğü'nde görün",
+    "completed": "Görev tamamlandı: {{title}}",
+    "launchFailed": "Eğitim başlatılamadı.",
+    "confirm": {
+      "end": {
+        "title": "Eğitim bitirilsin mi?",
+        "consequence": "Alıştırma Reponuz silinecek."
+      },
+      "restart": {
+        "title": "Baştan başlansın mı?",
+        "consequence": "Alıştırma Reponuz silinecek ve Görev 1'den başlayan yeni bir repo oluşturulacak."
+      }
+    },
+    "actions": {
+      "newRepository": "Yeni Repo…",
+      "openFile": "{{file}} Dosyasını Aç",
+      "addRemote": "Remote Ekle…"
+    },
+    "finished": {
+      "title": "Eğitim tamamlandı",
+      "body": "Bir repo oluşturdunuz; commit ettiniz, branch açtınız, merge ettiniz, bir çakışmayı çözdünüz ve push ettiniz: Git'in gündelik döngüsü bu. Alıştırma Reposunu şimdi silebilir ya da incelemek için saklayabilirsiniz.",
+      "delete": "Alıştırma Reposunu Sil",
+      "keep": "Sakla"
+    },
+    "missing": {
+      "title": "Alıştırma klasörü bulunamıyor",
+      "body": "Klasör ggit dışında taşınmış ya da silinmiş. Yeni bir Alıştırma Reposuyla baştan başlayabilirsiniz."
+    },
+    "hints": {
+      "mergeAborted": "Merge iptal edildi. Çakışmayı geri getirmek için {{feature}} branch'ini {{base}} branch'ine yeniden merge edin.",
+      "featureMissing": "{{feature}} branch'i artık yok. Aynı adla yeniden oluşturun ya da Eğitim seçeneklerinden baştan başlayın.",
+      "wrongBranch": "Şu an {{base}} branch'inde değilsiniz. Önce {{base}} branch'ine checkout yapın: merge, diğer branch'i üzerinde bulunduğunuz branch'e getirir."
+    },
+    "missions": {
+      "createRepository": {
+        "title": "Bir repo oluşturun",
+        "goal": "Alıştırma klasörünü bir Git reposuna dönüştürün; böylece Git onun geçmişini tutmaya başlar.",
+        "steps": {
+          "1": "Aşağıdaki Yeni Repo… düğmesine tıklayın. Alıştırma klasörü zaten seçili.",
+          "2": "Burada Repo Oluştur'a tıklayın."
+        },
+        "explain": "git init gizli bir .git klasörü ekledi. Repo bu klasördür: her commit'i, branch'i ve ayarı o tutar. Dosyalarınız onun yanında, çalışma ağacında durur."
+      },
+      "editFile": {
+        "title": "Bir dosyayı düzenleyin",
+        "goal": "Git'in fark edeceği yeni bir şey olsun diye hello.txt dosyasını değiştirin.",
+        "steps": {
+          "1": "Düzenleyicinizde açmak için hello.txt Dosyasını Aç'a tıklayın.",
+          "2": "Bir satırı değiştirin ya da yeni bir satır ekleyin, sonra dosyayı kaydedin."
+        },
+        "explain": "Git, hello.txt dosyasını bildiği sürümle karşılaştırdı ve bir fark buldu. Dosya artık Değişiklikler panelinde Stage edilmemiş altında görünüyor: değişti, ama henüz bir commit'in parçası değil."
+      },
+      "stageFile": {
+        "title": "Değişikliği stage edin",
+        "goal": "Bir sonraki commit'e neyin gireceğini, onu stage ederek seçin.",
+        "steps": {
+          "1": "Grafiğin en üstündeki Commit'lenmemiş değişiklikler satırını seçin.",
+          "2": "Değişiklikler panelinde Tümünü stage et'e tıklayın."
+        },
+        "explain": "Stage etmek, dosyanın yeni içeriğini index'e, yani bir sonraki commit'inizin taslağına kopyaladı. Bazı değişiklikleri stage edip diğerlerini sonraya bırakabilirsiniz."
+      },
+      "commit": {
+        "title": "Commit edin",
+        "goal": "Stage edilmiş değişikliği bir commit olarak kaydedin: mesajı olan bir anlık görüntü.",
+        "steps": {
+          "1": "Değişiklikler panelinin altına “Merhaba de” gibi kısa bir özet yazın.",
+          "2": "Commit et'e tıklayın."
+        },
+        "explain": "Commit, stage edilmiş dosyaların kalıcı bir anlık görüntüsüdür; mesajınızı, adınızı ve zamanı da taşır. Grafikte {{base}} branch'indeki ilk nokta odur."
+      },
+      "createBranch": {
+        "title": "Bir branch oluşturun",
+        "goal": "Bir branch açın: {{base}} branch'ini olduğu gibi bırakan ayrı bir çalışma hattı.",
+        "steps": {
+          "1": "Araç çubuğunda Branch'e tıklayın.",
+          "2": "Branch'e örneğin feature adını verin ve Branch Oluştur'a tıklayın."
+        },
+        "explain": "Branch, bir commit'i gösteren taşınabilir bir addır. {{feature}}, {{base}} ile aynı yerden başlar ve artık onun üzerindesiniz: yeni commit'ler {{feature}} branch'ini ilerletir, {{base}} branch'i yerinde kalır."
+      },
+      "commitOnBranch": {
+        "title": "Branch üzerinde commit edin",
+        "goal": "{{feature}} branch'inde bir commit yapın.",
+        "steps": {
+          "1": "hello.txt dosyasını yeniden değiştirip kaydedin.",
+          "2": "Değişikliği stage edin ve commit edin."
+        },
+        "explain": "{{feature}} artık {{base}} branch'inin önünde: grafik yeni commit'inizi {{feature}} hattında, {{base}} branch'inin ucunun üstünde gösteriyor."
+      },
+      "merge": {
+        "title": "Branch'i merge edin",
+        "goal": "{{feature}} branch'indeki çalışmayı {{base}} branch'ine getirin.",
+        "steps": {
+          "1": "{{base}} branch'ine geçin: kenar çubuğunda Yerel altında ona sağ tıklayın ve Checkout: {{base}} seçeneğini seçin.",
+          "2": "{{feature}} branch'ine sağ tıklayın ve Merge Et: {{feature}} → {{base}} seçeneğini seçin."
+        },
+        "explain": "{{base}} artık {{feature}} branch'inin commit'lerini içeriyor. {{base}} üzerinde yeni bir şey olmadığı için Git onu yalnızca ileri taşıdı (fast-forward); aksi hâlde iki ebeveynli bir merge commit'i kaydederdi."
+      },
+      "makeConflict": {
+        "title": "Bir çakışma yaratın",
+        "goal": "Aynı satırı iki branch'te de değiştirip merge edin; böylece Git sizin yerinize seçim yapamaz.",
+        "steps": {
+          "1": "{{base}} branch'inde hello.txt dosyasının ilk satırını değiştirin ve commit edin.",
+          "2": "{{feature}} branch'ine geçin, aynı satırı farklı biçimde değiştirin ve commit edin.",
+          "3": "{{base}} branch'ine geri dönün ve {{feature}} branch'ini merge edin."
+        },
+        "explain": "İki branch de aynı satırı değiştirdiği için Git merge'ü durdurdu ve hello.txt dosyasını çakışmalı olarak işaretledi. Merge, satırın ne diyeceğine sizin karar vermenizi bekliyor."
+      },
+      "resolveConflict": {
+        "title": "Çakışmayı çözün",
+        "goal": "hello.txt dosyasının ne diyeceğine karar verin, sonra merge'ü tamamlayın.",
+        "steps": {
+          "1": "Değişiklikler panelinde, Çakışmalar altındaki hello.txt dosyasını seçin.",
+          "2": "Bir tarafı seçin ya da sonucu düzenleyin, sonra Kaydet ve çözüldü olarak işaretle'ye tıklayın.",
+          "3": "Merge'ü Commit Et'e tıklayın."
+        },
+        "explain": "Merge commit'i iki çalışma hattını birleştirir: ebeveynleri, {{base}} ve {{feature}} branch'lerinin son commit'leridir. hello.txt, seçtiğiniz sürümü içeriyor."
+      },
+      "addRemote": {
+        "title": "Bir remote bağlayın",
+        "goal": "Bir remote ekleyin: bu reponun push edebileceğiniz başka bir kopyası.",
+        "steps": {
+          "1": "Aşağıdaki Remote Ekle… düğmesine tıklayın. Ad ve URL zaten dolu.",
+          "2": "Remote Ekle'ye tıklayın."
+        },
+        "explain": "{{remote}} artık ikinci bir repoyu gösteriyor: burada bu bilgisayardaki bir klasör, genellikle GitHub gibi bir sunucu. Henüz hiçbir şey gönderilmedi."
+      },
+      "push": {
+        "title": "Push edin",
+        "goal": "{{base}} branch'ini ve commit'lerini {{remote}} remote'una gönderin.",
+        "steps": {
+          "1": "Araç çubuğunda Push'a tıklayın.",
+          "2": "ggit sorarsa {{remote}} remote'unu seçin, sonra Push Et'e tıklayın."
+        },
+        "explain": "{{remote}} artık tüm commit'lerinizle birlikte {{base}} branch'ine sahip. -u onu {{base}} branch'inin upstream'i yaptı; böylece sonraki push ve pull işlemleri nereye gideceğini bilir."
+      }
+    }
   }
 }
