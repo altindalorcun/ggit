@@ -194,21 +194,21 @@ describe("AppShell", () => {
     expect(useCommandLog.getState().open).toBe(true);
   });
 
-  it("toggles the Command Log with Cmd+J on macOS", async () => {
+  it("leaves Cmd+J and Cmd+K to the native menu on macOS, so they do not fire twice", async () => {
     vi.mocked(isMac).mockReturnValue(true);
     const user = userEvent.setup();
     renderShell();
     await user.keyboard("{Meta>}j{/Meta}");
-    expect(useCommandLog.getState().open).toBe(true);
-    await user.keyboard("{Meta>}j{/Meta}");
+    await user.keyboard("{Meta>}k{/Meta}");
     expect(useCommandLog.getState().open).toBe(false);
+    expect(usePalette.getState().step).toBeNull();
   });
 
-  it("opens the command palette with Cmd+K on the Welcome Screen", async () => {
+  it("lists the app Actions in the palette on the Welcome Screen", async () => {
     vi.mocked(isMac).mockReturnValue(true);
     const user = userEvent.setup();
     renderShell();
-    await user.keyboard("{Meta>}k{/Meta}");
+    act(() => usePalette.getState().show());
     const palette = await screen.findByRole("dialog", { name: "Command Palette" });
     expect(within(palette).getByRole("combobox")).toHaveFocus();
     expect(
@@ -222,6 +222,7 @@ describe("AppShell", () => {
       "Show or Hide Command Log⌘J",
       "Show Command Preview Before Running",
       "Settings…⌘,",
+      "ggit Tutorial",
     ]);
     await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{Enter}");
     expect(useCommandLog.getState().open).toBe(true);

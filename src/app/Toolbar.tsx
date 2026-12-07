@@ -18,6 +18,7 @@ import { useCommandLog } from "../features/command-log/store";
 import { NetworkToolbarAction } from "../features/remotes/NetworkProgress";
 import { useRunningOp } from "../features/remotes/useNetworkOps";
 import type { NetworkKind } from "../features/remotes/useNetworkOps";
+import { HelpMenu } from "./HelpMenu";
 import { SHORTCUTS } from "./shortcuts";
 import { useTabs } from "./store/tabs";
 import type { RepoTab } from "./store/tabs";
@@ -164,6 +165,8 @@ export function Toolbar({ scrolled = false }: ToolbarProps) {
         className={styles.toggle}
         onClick={toggle}
       />
+      {/* macOS has the native Help menu */}
+      {!isMac() && <HelpMenu />}
     </header>
   );
 }

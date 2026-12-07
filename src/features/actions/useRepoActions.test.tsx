@@ -323,6 +323,7 @@ describe("useRepoActions", () => {
       "toggleCommandLog",
       "toggleCommandPreview",
       "openSettings",
+      "startTutorial",
       "refresh",
       "openRepository",
       "cloneRepository",

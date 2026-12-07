@@ -76,11 +76,18 @@ describe("matchesShortcut", () => {
 });
 
 describe("useGlobalShortcuts", () => {
-  let handlers: { commandPalette: () => void; toggleCommandLog: () => void };
+  let handlers: Required<
+    Pick<ShortcutHandlers, "commandPalette" | "toggleCommandLog" | "openRepository" | "settings">
+  >;
 
   beforeEach(() => {
     vi.mocked(isMac).mockReturnValue(false);
-    handlers = { commandPalette: vi.fn(), toggleCommandLog: vi.fn() };
+    handlers = {
+      commandPalette: vi.fn(),
+      toggleCommandLog: vi.fn(),
+      openRepository: vi.fn(),
+      settings: vi.fn(),
+    };
   });
 
   afterEach(() => {
@@ -159,16 +166,21 @@ describe("useGlobalShortcuts", () => {
   it("reads Cmd as Mod on macOS", () => {
     vi.mocked(isMac).mockReturnValue(true);
     mount();
-    fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
-    expect(handlers.toggleCommandLog).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "o", ctrlKey: true });
+    expect(handlers.openRepository).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "o", metaKey: true });
+    expect(handlers.openRepository).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves Cmd+K, Cmd+J and Cmd+, to the native menu on macOS, so each fires once", () => {
+    vi.mocked(isMac).mockReturnValue(true);
+    mount();
+    fireEvent.keyDown(document.body, { key: "k", metaKey: true });
     fireEvent.keyDown(document.body, { key: "j", metaKey: true });
-    expect(handlers.toggleCommandLog).toHaveBeenCalledTimes(1);
-    const field = Object.assign(document.createElement("input"), { type: "search" });
-    document.body.append(field);
-    fireEvent.keyDown(field, { key: "j", metaKey: true });
-    fireEvent.keyDown(field, { key: "k", metaKey: true });
-    expect(handlers.toggleCommandLog).toHaveBeenCalledTimes(1);
-    expect(handlers.commandPalette).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(document.body, { key: ",", metaKey: true });
+    expect(handlers.commandPalette).not.toHaveBeenCalled();
+    expect(handlers.toggleCommandLog).not.toHaveBeenCalled();
+    expect(handlers.settings).not.toHaveBeenCalled();
   });
 
   it("ignores key repeat and IME composition", () => {

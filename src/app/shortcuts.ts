@@ -37,6 +37,16 @@ export type ShortcutHandlers = Partial<Record<ShortcutId, () => void>>;
  */
 const IN_TEXT_FIELDS: ReadonlySet<ShortcutId> = new Set<ShortcutId>(["commandPalette"]);
 
+/**
+ * On macOS the native menu owns these through accelerators (⌘K, ⌘J, ⌘,): the menu action
+ * runs, so binding the key here too would fire it twice.
+ */
+const NATIVE_MENU_IDS: ReadonlySet<ShortcutId> = new Set<ShortcutId>([
+  "commandPalette",
+  "toggleCommandLog",
+  "settings",
+]);
+
 const IDS = Object.keys(SHORTCUTS) as ShortcutId[];
 
 /**
@@ -108,7 +118,7 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers): void {
   const handle = useEffectEvent((e: KeyboardEvent) => {
     if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229) return;
     const id = shortcutOf(e);
-    if (id === null) return;
+    if (id === null || (isMac() && NATIVE_MENU_IDS.has(id))) return;
     const run = handlers[id];
     if (run === undefined) return;
     if (isDialogOpen() || (!IN_TEXT_FIELDS.has(id) && isTextField(e.target))) return;

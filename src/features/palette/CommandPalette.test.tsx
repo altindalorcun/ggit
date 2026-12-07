@@ -662,6 +662,7 @@ describe("CommandPalette", () => {
       "Show or Hide Command Log",
       "Show Command Preview Before Running",
       "Settings…",
+      "ggit Tutorial",
     ]);
     await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{Enter}");
     expect(useCommandLog.getState().open).toBe(true);
@@ -710,6 +711,7 @@ describe("CommandPalette", () => {
       "Show or Hide Command Log",
       "Show Command Preview Before Running",
       "Settings…",
+      "ggit Tutorial",
     ]);
   });
 });
