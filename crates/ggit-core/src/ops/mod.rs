@@ -22,7 +22,10 @@ pub use branch::{
 };
 pub use clone::{check_url, plan_clone, plan_init, CloneDest};
 pub use merge::{plan_merge, plan_merge_abort};
-pub use mergetool::{mergetool_config, plan_mergetool, MergetoolConfig, MERGETOOL_INACTIVITY};
+pub use mergetool::{
+    mergetool_config, plan_mergetool, GuiMergetool, MergetoolConfig, GUI_MERGETOOLS,
+    MERGETOOL_INACTIVITY,
+};
 pub use remote::{
     plan_add_remote, plan_fetch_all, plan_pull, plan_push, plan_rebase_abort, plan_remember_pull,
     plan_remove_remote, PullMode,

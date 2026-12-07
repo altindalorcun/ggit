@@ -22,6 +22,7 @@ import {
   getOperationState,
   getRefs,
   getStatus,
+  openInEditor,
   planMergetool,
   planMarkResolved,
   planResolveHunks,
@@ -46,6 +47,7 @@ vi.mock("../../ipc/repo", () => ({
   getOperationState: vi.fn(),
   getRefs: vi.fn(),
   getStatus: vi.fn(),
+  openInEditor: vi.fn(),
   planMergetool: vi.fn(),
   planTakeSide: vi.fn(),
   planMarkResolved: vi.fn(),
@@ -215,6 +217,8 @@ describe("ConflictView", () => {
       commands: [{ args: ["mergetool", "--no-prompt", "--", PATH], stdinPreview: null }],
       risky: null,
     });
+    vi.mocked(openInEditor).mockReset();
+    vi.mocked(openInEditor).mockResolvedValue(undefined);
     vi.mocked(cancelPlan).mockReset();
     vi.mocked(cancelPlan).mockResolvedValue(undefined);
     useNetworkOps.setState({ ops: {} });
@@ -861,6 +865,34 @@ describe("ConflictView", () => {
       expect(planMergetool).not.toHaveBeenCalled();
     });
 
+    it("is enabled by a tool picked in Settings, with no git config, and runs that tool", async () => {
+      vi.mocked(getMergetoolConfig).mockResolvedValue({ tool: null, gui: false });
+      useSettings.setState({ mergetool: "meld" });
+      try {
+        const user = userEvent.setup();
+        renderView();
+        await loaded();
+        await waitFor(() => expect(mergetoolButton()).not.toHaveAttribute("aria-disabled"));
+        await user.click(mergetoolButton());
+        await waitFor(() => expect(planMergetool).toHaveBeenCalledWith(REPO, PATH, "meld"));
+      } finally {
+        useSettings.setState({ mergetool: "gitConfig" });
+      }
+    });
+
+    it("Open in Editor opens the file with the editor setting", async () => {
+      useSettings.setState({ editorCommand: "code --wait" });
+      try {
+        const user = userEvent.setup();
+        renderView();
+        await loaded();
+        await user.click(screen.getByRole("button", { name: "Open in Editor" }));
+        expect(openInEditor).toHaveBeenCalledWith(REPO, PATH, "code --wait");
+      } finally {
+        useSettings.setState({ editorCommand: "" });
+      }
+    });
+
     it("is disabled on Windows, where Cancel couldn't stop it yet, saying so", async () => {
       vi.mocked(isWindows).mockReturnValue(true);
       try {
@@ -893,7 +925,7 @@ describe("ConflictView", () => {
       await loaded();
       await waitFor(() => expect(mergetoolButton()).not.toHaveAttribute("aria-disabled"));
       await user.click(mergetoolButton());
-      await waitFor(() => expect(planMergetool).toHaveBeenCalledWith(REPO, PATH));
+      await waitFor(() => expect(planMergetool).toHaveBeenCalledWith(REPO, PATH, null));
       await waitFor(() => expect(runPlan).toHaveBeenCalledWith(REPO, "mt"));
 
       const waiting = await screen.findByText("Waiting for me\\u202eld…");

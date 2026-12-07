@@ -1021,7 +1021,10 @@ exec sleep 30"#;
         n.s.invalidate(&n.id, crate::session::InvalidateScope::ALL)
             .await
             .unwrap();
-        let plan = n.s.plan_mergetool(&n.id, "a.txt".into()).await.unwrap();
+        let plan =
+            n.s.plan_mergetool(&n.id, "a.txt".into(), None)
+                .await
+                .unwrap();
         let fake = FakeGit::new("echo 'No files need merging'; exit 0");
         let before = n.rec.changed().len();
         assert_eq!(kind(n.run_with(&plan, &fake.cli).await), K::NotConflicted);

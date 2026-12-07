@@ -88,6 +88,12 @@ pub enum RepoError {
     /// Why no external mergetool can be started.
     #[error("{0}")]
     MergetoolUnavailable(String),
+    /// A stable problem code (`unclosedQuote`, ...) the UI translates.
+    #[error("invalid editor command: {0}")]
+    InvalidEditorCommand(String),
+    /// The editor program and why it could not be started.
+    #[error("{0}")]
+    EditorFailed(String),
 }
 
 impl RepoError {
@@ -122,6 +128,8 @@ impl RepoError {
             RepoError::ConflictChanged(_) => ErrorKind::ConflictChanged,
             RepoError::ConflictUnsupported(_) => ErrorKind::ConflictUnsupported,
             RepoError::MergetoolUnavailable(_) => ErrorKind::MergetoolUnavailable,
+            RepoError::InvalidEditorCommand(_) => ErrorKind::InvalidEditorCommand,
+            RepoError::EditorFailed(_) => ErrorKind::EditorFailed,
         }
     }
 }

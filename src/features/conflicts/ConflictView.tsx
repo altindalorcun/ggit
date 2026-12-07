@@ -18,6 +18,7 @@ import { toIpcError } from "../../ipc/errors";
 import type { IpcError } from "../../ipc/errors";
 import {
   planMarkResolved,
+  openInEditor,
   planMergetool,
   planResolveHunks,
   planResolveText,
@@ -26,7 +27,7 @@ import {
 import type { ExecResult } from "../../ipc/bindings/ExecResult";
 import { ActionButton } from "../actions/ActionButton";
 import { describeCommand, escapeHidden } from "../actions/commandText";
-import { isExecuted, useGitAction } from "../actions/useGitAction";
+import { isExecuted, toastGitError, useGitAction } from "../actions/useGitAction";
 import type { GitActionOutcome } from "../actions/useGitAction";
 import { useConflictActions } from "../actions/useRepoActions";
 import { useStatus } from "../changes/useStatus";
@@ -37,12 +38,13 @@ import { useDiffFocus } from "../commit-detail/useDiffFocus";
 import { useNetworkAction } from "../remotes/useNetworkAction";
 import { cancelRunningOp, useRunningMergetool } from "../remotes/useNetworkOps";
 import { whenRepoRefreshed } from "../repo/generation";
+import { useSettings } from "../settings/store";
 import { composeResult, countMarkers } from "./compose";
 import { ConflictRegionCard, linesOf } from "./ConflictRegionCard";
 import type { ConflictRegion } from "./ConflictRegionCard";
 import { canOpenInMergetool, useMergetoolRequest } from "./mergetool";
 import { conflictKey, useConflict } from "./useConflict";
-import { useMergetoolConfig } from "./useMergetoolConfig";
+import { useEffectiveMergetool } from "./useMergetoolConfig";
 import { useOperationState } from "./useOperationState";
 import styles from "./ConflictView.module.css";
 
@@ -210,7 +212,9 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
   const { run, disabled } = useGitAction(repoId);
   const { run: runStreamed } = useNetworkAction(repoId);
   const mergetoolAction = useConflictActions(tab).mergetool(path);
-  const tool = useMergetoolConfig(repoId).data?.tool ?? null;
+  const effective = useEffectiveMergetool(repoId);
+  const tool = effective.data?.tool ?? null;
+  const editorCommand = useSettings((s) => s.editorCommand);
   const runningTool = useRunningMergetool(repoId);
   const waiting = runningTool?.path === path ? runningTool : undefined;
   const requested = useMergetoolRequest(
@@ -406,7 +410,7 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
    */
   function launchMergetool() {
     void resolveWith(() =>
-      runStreamed("mergetool", () => planMergetool(id, path), {
+      runStreamed("mergetool", () => planMergetool(id, path, effective.picked), {
         path,
         returnFocus: () => waitCancelRef.current,
       }),
@@ -646,6 +650,14 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
                 <ActionButton action={mergetoolAction} />
               </span>
             )}
+            <Button
+              size="sm"
+              onClick={() =>
+                void openInEditor(id, path, editorCommand).catch((e) => toastGitError(e, t))
+              }
+            >
+              {t("files.openInEditor")}
+            </Button>
             <Tooltip
               content={t("conflicts.markResolvedHint")}
               command={describeCommand("markResolved")}

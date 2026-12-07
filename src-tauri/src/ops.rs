@@ -202,6 +202,8 @@ pub(crate) enum Fingerprint {
     /// re-checked) and must be the same.
     Mergetool {
         path: String,
+        /// The tool the user picked in Settings; `None` follows git's configuration.
+        tool: Option<String>,
     },
 }
 
@@ -827,13 +829,15 @@ fn verify(repo: &Repo, fingerprint: &Fingerprint, stored: &OpPlan) -> Result<(),
                 Err(e) => Err(rebuild_refusal(e)),
             }
         }
-        Fingerprint::Mergetool { path } => match ops::plan_mergetool(repo, path) {
-            Ok(r) if r.invocations == stored.invocations => Ok(()),
-            Ok(_) => Err(AppError::PlanExpired(
-                "the mergetool configuration changed since the preview; review it again".into(),
-            )),
-            Err(e) => Err(rebuild_refusal(e)),
-        },
+        Fingerprint::Mergetool { path, tool } => {
+            match ops::plan_mergetool(repo, path, tool.as_deref()) {
+                Ok(r) if r.invocations == stored.invocations => Ok(()),
+                Ok(_) => Err(AppError::PlanExpired(
+                    "the mergetool configuration changed since the preview; review it again".into(),
+                )),
+                Err(e) => Err(rebuild_refusal(e)),
+            }
+        }
     }
 }
 
@@ -1385,10 +1389,15 @@ impl Sessions {
 
     /// Plans opening the conflicted `path` in the external mergetool. `run_plan` runs it
     /// streamed and cancellable, holding the write lock until the tool exits.
-    pub async fn plan_mergetool(&self, id: &str, path: String) -> Result<OpPlanView, AppError> {
+    pub async fn plan_mergetool(
+        &self,
+        id: &str,
+        path: String,
+        tool: Option<String>,
+    ) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
-            let plan = ops::plan_mergetool(repo, &path)?;
-            Ok((plan, Fingerprint::Mergetool { path }))
+            let plan = ops::plan_mergetool(repo, &path, tool.as_deref())?;
+            Ok((plan, Fingerprint::Mergetool { path, tool }))
         })
         .await
     }
@@ -3291,12 +3300,15 @@ mod tests {
         if cfg!(windows) {
             // Cancel can't stop the tool there yet: every mergetool plan is refused.
             assert_eq!(
-                kind(f.s.plan_mergetool(&f.id, "a.txt".into()).await),
+                kind(f.s.plan_mergetool(&f.id, "a.txt".into(), None).await),
                 K::MergetoolUnavailable
             );
             return;
         }
-        let plan = f.s.plan_mergetool(&f.id, "a.txt".into()).await.unwrap();
+        let plan =
+            f.s.plan_mergetool(&f.id, "a.txt".into(), None)
+                .await
+                .unwrap();
         assert_eq!(
             plan.commands[0].args,
             [
@@ -3312,13 +3324,39 @@ mod tests {
         );
         assert!(f.log.with("mergetool").is_empty(), "previewing ran nothing");
         assert_eq!(
-            kind(f.s.plan_mergetool(&f.id, "../x".into()).await),
+            kind(f.s.plan_mergetool(&f.id, "../x".into(), None).await),
             K::InvalidPath
         );
         f.t.git(&["config", "merge.guitool", "vimdiff"]);
         f.config_changed().await;
         assert_eq!(
-            kind(f.s.plan_mergetool(&f.id, "a.txt".into()).await),
+            kind(f.s.plan_mergetool(&f.id, "a.txt".into(), None).await),
+            K::MergetoolUnavailable
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_picked_mergetool_needs_no_config_and_is_checked_at_run() {
+        let f = fixture().await;
+        f.mergetool_conflict("true").await;
+        f.t.git(&["config", "--unset", "merge.guitool"]);
+        f.t.git(&["config", "--unset", "merge.tool"]);
+        f.config_changed().await;
+        assert_eq!(
+            kind(f.s.plan_mergetool(&f.id, "a.txt".into(), None).await),
+            K::MergetoolUnavailable
+        );
+        let plan =
+            f.s.plan_mergetool(&f.id, "a.txt".into(), Some("meld".into()))
+                .await
+                .unwrap();
+        assert!(plan.commands[0].args.contains(&"--tool=meld".to_string()));
+        assert_eq!(
+            kind(
+                f.s.plan_mergetool(&f.id, "a.txt".into(), Some("vimdiff".into()))
+                    .await
+            ),
             K::MergetoolUnavailable
         );
     }
@@ -3330,7 +3368,10 @@ mod tests {
         let f = fixture().await;
         f.mergetool_conflict(r#"printf 'merged\n' > "$MERGED""#)
             .await;
-        let plan = f.s.plan_mergetool(&f.id, "a.txt".into()).await.unwrap();
+        let plan =
+            f.s.plan_mergetool(&f.id, "a.txt".into(), None)
+                .await
+                .unwrap();
         f.run(&plan).await.unwrap();
         let text = std::fs::read_to_string(f.t.path().join("a.txt")).unwrap();
         assert_eq!(text, "merged\n");
@@ -3347,7 +3388,10 @@ mod tests {
     async fn a_failed_mergetool_is_classified_and_still_invalidates() {
         let f = fixture().await;
         f.mergetool_conflict("false").await;
-        let plan = f.s.plan_mergetool(&f.id, "a.txt".into()).await.unwrap();
+        let plan =
+            f.s.plan_mergetool(&f.id, "a.txt".into(), None)
+                .await
+                .unwrap();
         let before = f.rec.changed().len();
         assert_eq!(kind(f.run(&plan).await), K::MergetoolFailed);
         assert!(!f.unmerged().is_empty());
@@ -3362,7 +3406,10 @@ mod tests {
     async fn mergetool_is_refused_once_the_file_was_resolved_after_the_preview() {
         let f = fixture().await;
         f.mergetool_conflict("true").await;
-        let plan = f.s.plan_mergetool(&f.id, "a.txt".into()).await.unwrap();
+        let plan =
+            f.s.plan_mergetool(&f.id, "a.txt".into(), None)
+                .await
+                .unwrap();
         f.write("a.txt", "by hand\n");
         f.t.git(&["add", "a.txt"]);
         assert_eq!(kind(f.run(&plan).await), K::NotConflicted);
@@ -3376,7 +3423,10 @@ mod tests {
         let f = fixture().await;
         let dir = tempfile::tempdir().unwrap();
         f.mergetool_conflict(&hanging_tool(dir.path())).await;
-        let plan = f.s.plan_mergetool(&f.id, "a.txt".into()).await.unwrap();
+        let plan =
+            f.s.plan_mergetool(&f.id, "a.txt".into(), None)
+                .await
+                .unwrap();
         let running = f.spawn_run(&plan);
         let started = dir.path().join("started");
         eventually("the mergetool to start", || started.exists()).await;
@@ -3423,7 +3473,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         f.mergetool_conflict(&hanging_tool(dir.path())).await;
         f.write("b.txt", "new\n");
-        let plan = f.s.plan_mergetool(&f.id, "a.txt".into()).await.unwrap();
+        let plan =
+            f.s.plan_mergetool(&f.id, "a.txt".into(), None)
+                .await
+                .unwrap();
         let running = f.spawn_run(&plan);
         let started = dir.path().join("started");
         eventually("the mergetool to start", || started.exists()).await;

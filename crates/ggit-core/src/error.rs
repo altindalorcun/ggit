@@ -107,6 +107,12 @@ pub enum ErrorKind {
     /// A name or email for the global identity was refused before git ran; the message
     /// carries `name:<problem>` or `email:<problem>`.
     InvalidIdentity,
+    // External editor (Phase 6)
+    /// The editor command line could not be split into a program and arguments (the
+    /// message carries the problem code).
+    InvalidEditorCommand,
+    /// The editor program could not be found or started.
+    EditorFailed,
     // GitError
     /// The git executable is missing (not on PATH).
     GitNotFound,

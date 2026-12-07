@@ -132,6 +132,11 @@
     "staged": "{{count}} staged",
     "conflicted": "{{count}} conflicted"
   },
+  "files": {
+    "openInEditor": "Open in Editor",
+    "showInFinder": "Show in Finder",
+    "showInFiles": "Show in Files"
+  },
   "changes": {
     "title": "Changes",
     "refresh": "Refresh",
@@ -456,6 +461,8 @@
       "conflictUnsupported": "This conflict cannot be resolved this way here.",
       "mergetoolUnavailable": "ggit can't open this mergetool. Set merge.tool or merge.guitool in your Git configuration to a graphical mergetool.",
       "mergetoolFailed": "The mergetool exited without resolving this file.",
+      "invalidEditorCommand": "The editor command is incomplete, for example an unclosed quote. Check it in Settings.",
+      "editorFailed": "ggit couldn't start your editor. Check the editor command in Settings.",
       "busy": "Another network operation is still running in this repository. Wait for it to finish or cancel it.",
       "unknown": "Something went wrong."
     }

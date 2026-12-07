@@ -132,6 +132,11 @@
     "staged": "{{count}} stage edilmiş",
     "conflicted": "{{count}} çakışmalı"
   },
+  "files": {
+    "openInEditor": "Düzenleyicide Aç",
+    "showInFinder": "Finder'da Göster",
+    "showInFiles": "Dosyalar'da Göster"
+  },
   "changes": {
     "title": "Değişiklikler",
     "refresh": "Yenile",
@@ -456,6 +461,8 @@
       "conflictUnsupported": "Bu çakışma burada bu şekilde çözülemez.",
       "mergetoolUnavailable": "ggit bu mergetool'u açamıyor. Git yapılandırmanızda merge.tool veya merge.guitool ayarını grafik arayüzlü bir mergetool olarak belirleyin.",
       "mergetoolFailed": "Mergetool bu dosyayı çözmeden kapandı.",
+      "invalidEditorCommand": "Düzenleyici komutu eksik, örneğin kapatılmamış bir tırnak var. Ayarlar'dan denetleyin.",
+      "editorFailed": "ggit düzenleyicinizi başlatamadı. Ayarlar'daki düzenleyici komutunu denetleyin.",
       "busy": "Bu repoda başka bir ağ işlemi hâlâ sürüyor. Bitmesini bekleyin veya iptal edin.",
       "unknown": "Bir şeyler ters gitti."
     }
