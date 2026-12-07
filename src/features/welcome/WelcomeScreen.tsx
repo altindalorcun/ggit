@@ -1,4 +1,12 @@
-import { Clock, CloudDownload, FolderOpen, FolderPlus, GraduationCap, X } from "lucide-react";
+import {
+  Clock,
+  CloudDownload,
+  FolderOpen,
+  FolderPlus,
+  GraduationCap,
+  Settings,
+  X,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { motion } from "motion/react";
 import type { Variants } from "motion/react";
@@ -6,8 +14,11 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import markDark from "../../assets/brand/logo-mark-dark.svg";
 import markLight from "../../assets/brand/logo-mark.svg";
+import { SHORTCUTS } from "../../app/shortcuts";
+import { isMac } from "../../design/platform";
 import { Button, IconButton } from "../../design/primitives";
 import { spring, useReducedMotionSafe } from "../../design/motion";
+import { useSettingsDialog } from "../settings/useSettingsDialog";
 import { SetupStep } from "../first-run/SetupStep";
 import { useRecentRepos } from "../repo/recent";
 import { useOpenRepository } from "../repo/useOpenRepository";
@@ -42,6 +53,7 @@ export function WelcomeScreen() {
   const recent = useRecentRepos((s) => s.items);
   const removeRecent = useRecentRepos((s) => s.remove);
   const openDialog = useRepoDialogs((s) => s.open);
+  const showSettings = useSettingsDialog((s) => s.show);
 
   const actions: EntryAction[] = [
     {
@@ -66,6 +78,13 @@ export function WelcomeScreen() {
 
   return (
     <motion.div className={styles.welcome} variants={variants} initial="hidden" animate="shown">
+      <IconButton
+        icon={Settings}
+        className={styles.settings}
+        label={t("settings.open")}
+        shortcut={isMac() ? undefined : SHORTCUTS.settings}
+        onClick={showSettings}
+      />
       <div className={styles.hero}>
         <img className={styles.markLight} src={markLight} alt="" width={56} height={56} />
         <img className={styles.markDark} src={markDark} alt="" width={56} height={56} />

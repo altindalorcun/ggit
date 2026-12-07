@@ -37,6 +37,7 @@ import { useRunningOp } from "../remotes/useNetworkOps";
 import { headUpstream, useRemoteWrites } from "../remotes/useRemoteWrites";
 import { useOpenRepository } from "../repo/useOpenRepository";
 import { useRefs } from "../repo/useRefs";
+import { useSettingsDialog } from "../settings/useSettingsDialog";
 import { useSettings } from "../settings/store";
 import { showNewTab } from "../welcome/newTab";
 import { useRepoDialogs } from "../welcome/repoDialogs";
@@ -206,6 +207,7 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
   const commandPreview = useCommandPreviewAction();
   const toggleCommandLog = useCommandLog((s) => s.toggle);
   const showPalette = usePalette((s) => s.show);
+  const showSettings = useSettingsDialog((s) => s.show);
   const status = useStatus(repoId).data;
   // Unknown (still loading, or unreadable) is not "clean": git has the last word then.
   const clean = status?.isClean === true;
@@ -272,6 +274,7 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
     build("commandPalette", { perform: () => showPalette() }),
     build("toggleCommandLog", { perform: toggleCommandLog }),
     commandPreview,
+    build("openSettings", { perform: () => showSettings() }),
     build("refresh", {
       perform: () => {
         if (repoId === null) return;
@@ -460,11 +463,13 @@ export function useAppActions(): RepoAction[] {
   const commandPreview = useCommandPreviewAction();
   const toggleCommandLog = useCommandLog((s) => s.toggle);
   const showPalette = usePalette((s) => s.show);
+  const showSettings = useSettingsDialog((s) => s.show);
   return [
     ...windowActions,
     app("commandPalette", () => showPalette()),
     app("toggleCommandLog", toggleCommandLog),
     commandPreview,
+    app("openSettings", () => showSettings()),
   ];
 }
 

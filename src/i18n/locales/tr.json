@@ -540,6 +540,10 @@
       "on": "Komut önizlemesi açıldı.",
       "off": "Komut önizlemesi kapatıldı."
     },
+    "openSettings": {
+      "title": "Ayarlar…",
+      "description": "Dil, tema, düzenleyici, mergetool ve daha fazlası."
+    },
     "refresh": {
       "title": "Yenile",
       "description": "Repoyu diskten yeniden okuyun."
@@ -941,5 +945,51 @@
         "whitespace": "{{field}} boşluk içeremez."
       }
     }
+  },
+  "settings": {
+    "title": "Ayarlar",
+    "done": "Bitti",
+    "system": "Sistem",
+    "general": {
+      "title": "Genel"
+    },
+    "language": {
+      "label": "Dil"
+    },
+    "theme": {
+      "label": "Tema",
+      "light": "Açık",
+      "dark": "Koyu"
+    },
+    "git": {
+      "title": "Git"
+    },
+    "identity": {
+      "label": "Kimlik",
+      "notSet": "Ayarlanmadı",
+      "edit": "Düzenle…"
+    },
+    "commandPreview": {
+      "label": "Komut önizlemesi",
+      "toggle": "Çalıştırmadan önce komut önizlemesini göster"
+    },
+    "mergetool": {
+      "label": "Mergetool",
+      "gitConfig": "git yapılandırmasından",
+      "gitConfigCurrent": "git yapılandırmasından (şu an: {{tool}})"
+    },
+    "folders": {
+      "title": "Klasörler ve uygulamalar"
+    },
+    "editor": {
+      "label": "Harici düzenleyici",
+      "hint": "Sistemin varsayılan uygulamasını kullanmak için boş bırakın"
+    },
+    "cloneFolder": {
+      "label": "Varsayılan klonlama klasörü",
+      "clear": "Temizle",
+      "pickFailed": "Klasör seçici gösterilemedi."
+    },
+    "open": "Ayarlar"
   }
 }

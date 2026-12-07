@@ -221,6 +221,7 @@ describe("AppShell", () => {
       "New Repository…",
       "Show or Hide Command Log⌘J",
       "Show Command Preview Before Running",
+      "Settings…⌘,",
     ]);
     await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{Enter}");
     expect(useCommandLog.getState().open).toBe(true);

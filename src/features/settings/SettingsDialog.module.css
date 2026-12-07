@@ -1,0 +1,157 @@
+/* One sheet, grouped like macOS preferences: a quiet heading, then label / control rows. */
+
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.heading {
+  margin: 0 0 var(--space-1);
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+  text-transform: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: 32px;
+  padding: var(--space-1) 0;
+  border-top: 1px solid var(--separator);
+}
+
+.row:first-of-type {
+  border-top: none;
+}
+
+.stack {
+  align-items: stretch;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.label {
+  flex: none;
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  line-height: var(--leading-md);
+}
+
+.control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.value {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.value[data-empty] {
+  color: var(--text-tertiary);
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-sm);
+  line-height: var(--leading-sm);
+}
+
+/* Segmented control: a radiogroup of buttons */
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--bg-hover);
+}
+
+.segment {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--space-3);
+  border-radius: calc(var(--radius-md) - 2px);
+  color: var(--text-primary);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-md);
+  cursor: default;
+  transition:
+    background var(--duration-fade) ease,
+    box-shadow var(--duration-fade) ease;
+}
+
+.segment input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: default;
+}
+
+.segment:has(input:checked) {
+  background: var(--bg-control);
+  box-shadow:
+    0 0 0 0.5px var(--border-control),
+    0 1px 2px rgb(0 0 0 / 0.12);
+}
+
+.segment:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.select {
+  height: 28px;
+  max-width: 280px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--bg-control);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-md);
+}
+
+.select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-primary);
+  font-size: var(--text-md);
+}
+
+.check input {
+  accent-color: var(--accent);
+}

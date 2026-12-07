@@ -22,6 +22,8 @@ export const SHORTCUTS = {
   pull: "Mod+Shift+L",
   /** Pushes HEAD's branch. */
   push: "Mod+Shift+U",
+  /** Settings; on macOS the native menu owns ⌘, so it is bound only elsewhere. */
+  settings: "Mod+,",
 } as const satisfies Record<string, string>;
 
 export type ShortcutId = keyof typeof SHORTCUTS;

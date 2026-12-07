@@ -29,4 +29,21 @@ describe("bootstrap", () => {
     expect(render).toHaveBeenCalledOnce();
     error.mockRestore();
   });
+
+  it("passes the saved language override to init and applies the theme before rendering", async () => {
+    const order: string[] = [];
+    const init = vi.fn().mockResolvedValue(undefined);
+    const render = vi.fn(() => void order.push("render"));
+    const applyTheme = vi.fn(() => void order.push("theme"));
+    await bootstrap({
+      getLocale: async () => "en-US",
+      init,
+      render,
+      getSettings: () => ({ language: "tr", theme: "dark" }),
+      applyTheme,
+    });
+    expect(init).toHaveBeenCalledWith("en-US", "tr");
+    expect(applyTheme).toHaveBeenCalledWith("dark");
+    expect(order).toEqual(["theme", "render"]);
+  });
 });

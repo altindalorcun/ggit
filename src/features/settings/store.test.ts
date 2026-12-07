@@ -1,10 +1,25 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { SETTINGS_STORAGE_KEY, useSettings } from "./store";
 
+const DEFAULTS_FOR_TEST = {
+  language: "system",
+  theme: "system",
+  showCommandPreview: true,
+  editorCommand: "",
+  mergetool: "gitConfig",
+  cloneDirectory: null,
+} as const;
+
+async function rehydrateWith(state: unknown) {
+  localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ state, version: 1 }));
+  await useSettings.persist.rehydrate();
+  return useSettings.getState();
+}
+
 describe("settings store", () => {
   beforeEach(() => {
     localStorage.clear();
-    useSettings.setState({ showCommandPreview: true });
+    useSettings.setState({ ...DEFAULTS_FOR_TEST });
   });
 
   it("shows the Command Preview by default", () => {
@@ -15,7 +30,7 @@ describe("settings store", () => {
   it("persists the Command Preview setting", () => {
     useSettings.getState().setShowCommandPreview(false);
     const saved = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? "null");
-    expect(saved.state).toEqual({ showCommandPreview: false });
+    expect(saved.state).toEqual({ ...DEFAULTS_FOR_TEST, showCommandPreview: false });
   });
 
   it("rehydrates a saved setting", async () => {
@@ -42,5 +57,48 @@ describe("settings store", () => {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ state: null, version: 1 }));
     await useSettings.persist.rehydrate();
     expect(useSettings.getState().showCommandPreview).toBe(true);
+  });
+
+  it("falls back to the default for each malformed field", async () => {
+    expect((await rehydrateWith({ language: "de" })).language).toBe("system");
+    expect((await rehydrateWith({ theme: 3 })).theme).toBe("system");
+    expect((await rehydrateWith({ mergetool: "vimdiff" })).mergetool).toBe("gitConfig");
+    expect((await rehydrateWith({ cloneDirectory: "relative/x" })).cloneDirectory).toBeNull();
+    expect((await rehydrateWith({ editorCommand: 7 })).editorCommand).toBe("");
+  });
+
+  it("keeps valid values", async () => {
+    const s = await rehydrateWith({
+      language: "tr",
+      theme: "dark",
+      editorCommand: "code --wait",
+      cloneDirectory: "/Users/a/code",
+    });
+    expect(s.language).toBe("tr");
+    expect(s.theme).toBe("dark");
+    expect(s.editorCommand).toBe("code --wait");
+    expect(s.cloneDirectory).toBe("/Users/a/code");
+    expect((await rehydrateWith({ cloneDirectory: "C:\\work" })).cloneDirectory).toBe("C:\\work");
+  });
+
+  it("reads the old v1 shape and fills the rest from the defaults", async () => {
+    const s = await rehydrateWith({ showCommandPreview: false });
+    expect(s).toMatchObject({ ...DEFAULTS_FOR_TEST, showCommandPreview: false });
+  });
+
+  it("has a setter for every field", () => {
+    const s = useSettings.getState();
+    s.setLanguage("tr");
+    s.setTheme("light");
+    s.setEditorCommand("code");
+    s.setMergetool("gitConfig");
+    s.setCloneDirectory("/x");
+    expect(useSettings.getState()).toMatchObject({
+      language: "tr",
+      theme: "light",
+      editorCommand: "code",
+      mergetool: "gitConfig",
+      cloneDirectory: "/x",
+    });
   });
 });

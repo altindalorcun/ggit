@@ -15,6 +15,14 @@ function syncDocumentLang(lng: string) {
   document.documentElement.lang = lng;
 }
 
+/** Switches the UI language to what `setting` says (`system` follows `osLocale`). */
+export async function applyLanguage(
+  setting: "system" | Language,
+  osLocale: string | null,
+): Promise<void> {
+  await i18next.changeLanguage(resolveLanguage(osLocale, setting === "system" ? null : setting));
+}
+
 export async function initI18n(osLocale: string | null, override?: Language | null): Promise<i18n> {
   await i18next.use(initReactI18next).init({
     lng: resolveLanguage(osLocale, override),
