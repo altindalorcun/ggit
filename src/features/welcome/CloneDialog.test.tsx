@@ -112,6 +112,13 @@ describe("CloneDialog", () => {
     vi.mocked(openRepository).mockImplementation(async (path) => summaryFor(path));
   });
 
+  it("starts with the saved default clone folder as the location", () => {
+    useSettings.setState({ cloneDirectory: "/saved/code" });
+    const { dialog } = renderDialog();
+    expect(within(dialog).getByText("/saved/code")).toBeInTheDocument();
+    useSettings.setState({ cloneDirectory: null });
+  });
+
   it("shows why an invalid URL can't be cloned, and keeps Clone disabled", async () => {
     const user = userEvent.setup();
     const { dialog, clone } = renderDialog();

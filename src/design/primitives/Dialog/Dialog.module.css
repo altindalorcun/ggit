@@ -30,6 +30,10 @@
   will-change: transform, opacity;
 }
 
+.panel[data-size="wide"] {
+  width: min(560px, 100%);
+}
+
 /* While exiting, never swallow input meant for what is underneath */
 .scrim[data-state="closed"],
 .panel[data-state="closed"] {

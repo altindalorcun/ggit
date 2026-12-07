@@ -9,6 +9,7 @@ import { cancelPlan, pickDirectory, planClone, runDetachedPlan } from "../../ipc
 import { describeCommand, escapeHidden } from "../actions/commandText";
 import { presentPlan, useGitActionStore } from "../actions/useGitAction";
 import { isGitReady, useGitReady } from "../git/useGitReady";
+import { useSettings } from "../settings/store";
 import { ProgressBar, progressText } from "../remotes/NetworkProgress";
 import { useNetworkOps } from "../remotes/useNetworkOps";
 import { useUrlCheck } from "../remotes/useUrlCheck";
@@ -43,7 +44,7 @@ export function CloneDialog({ open, fromNewTab, onClose }: RepoDialogProps) {
 
   const [url, setUrl] = useState("");
   const [urlTyped, setUrlTyped] = useState(false);
-  const [parent, setParent] = useState<string | null>(null);
+  const [parent, setParent] = useState<string | null>(() => useSettings.getState().cloneDirectory);
   /** The name the user typed; `null` while it follows the URL. */
   const [typedName, setTypedName] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");

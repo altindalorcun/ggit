@@ -78,6 +78,8 @@ export interface DialogProps {
    * focus as the dialog opened, which stays the fallback (then the main region).
    */
   returnFocus?: ReturnFocus;
+  /** `wide` for a sheet with rows of controls (Settings). */
+  size?: "default" | "wide";
 }
 
 /**
@@ -99,6 +101,7 @@ export function Dialog({
   role = "dialog",
   initialFocusRef,
   returnFocus: resolveReturnFocus,
+  size = "default",
 }: DialogProps) {
   const panel = useReducedMotionSafe(panelVariants);
   const scrim = useReducedMotionSafe(scrimVariants);
@@ -162,6 +165,7 @@ export function Dialog({
               >
                 <motion.div
                   className={styles.panel}
+                  data-size={size === "wide" ? "wide" : undefined}
                   variants={panel}
                   initial="hidden"
                   animate="visible"

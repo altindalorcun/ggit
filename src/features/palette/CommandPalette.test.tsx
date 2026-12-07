@@ -29,6 +29,7 @@ import { useGitActionStore } from "../actions/useGitAction";
 import { useCommandLog } from "../command-log/store";
 import { resetGitReadiness } from "../git/useGitReady";
 import { useSettings } from "../settings/store";
+import { useSettingsDialog } from "../settings/useSettingsDialog";
 import { useRepoDialogs } from "../welcome/repoDialogs";
 import { PaletteHost } from "./CommandPalette";
 import { usePalette } from "./store";
@@ -637,6 +638,17 @@ describe("CommandPalette", () => {
     expect(toggle()).toHaveAttribute("aria-checked", "false");
   });
 
+  it("lists Settings… and opens the Settings dialog", async () => {
+    const user = userEvent.setup();
+    renderPalette();
+    await openPalette(user);
+    const row = options().find((o) => o.textContent?.includes("Settings…"));
+    expect(row).toBeDefined();
+    await user.click(row as HTMLElement);
+    expect(useSettingsDialog.getState().open).toBe(true);
+    useSettingsDialog.getState().hide();
+  });
+
   it("offers only app Actions with no repository open", async () => {
     useTabs.setState({ tabs: [], activeId: null, restoring: false, newTab: null });
     const user = userEvent.setup();
@@ -649,6 +661,7 @@ describe("CommandPalette", () => {
       "New Repository…",
       "Show or Hide Command Log",
       "Show Command Preview Before Running",
+      "Settings…",
     ]);
     await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{Enter}");
     expect(useCommandLog.getState().open).toBe(true);
@@ -696,6 +709,7 @@ describe("CommandPalette", () => {
       "New Tab",
       "Show or Hide Command Log",
       "Show Command Preview Before Running",
+      "Settings…",
     ]);
   });
 });

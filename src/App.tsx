@@ -6,6 +6,8 @@ import { queryClient } from "./app/queryClient";
 import { ErrorBoundary } from "./app/ErrorBoundary";
 import { Toaster, TooltipProvider } from "./design/primitives";
 import { GitActionHost } from "./features/actions/GitActionHost";
+import { SettingsDialogHost } from "./features/settings/SettingsDialog";
+import { useApplyAppearance } from "./features/settings/appearance";
 import { IdentityDialogHost } from "./features/first-run/IdentityDialog";
 import { useCommandLog } from "./features/command-log/store";
 import { AskpassDialog } from "./features/remotes/AskpassDialog";
@@ -47,6 +49,7 @@ function App() {
   useCommandLogEvents();
   useRepoEvents();
   useNetworkOpEvents();
+  useApplyAppearance();
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
@@ -54,6 +57,7 @@ function App() {
           <AppShell />
           <GitActionHost />
           <AskpassDialog />
+          <SettingsDialogHost />
           <IdentityDialogHost />
           <Toaster dismissLabel={t("common.dismiss")} />
         </TooltipProvider>

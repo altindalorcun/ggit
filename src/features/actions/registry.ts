@@ -63,6 +63,8 @@ export type ActionId =
   | "toggleCommandLog"
   /** Turns the Command Preview setting on or off (a checked row in the palette). */
   | "toggleCommandPreview"
+  /** Opens the Settings dialog. */
+  | "openSettings"
   | "refresh"
   // The app (any state, also with no repository open)
   /** Native folder picker, then a Repository Tab. */
@@ -126,6 +128,7 @@ export const ACTION_SPECS: Record<ActionId, ActionSpec> = {
   commandPalette: { git: false, command: null, shortcut: "commandPalette" },
   toggleCommandLog: { git: false, command: null, shortcut: "toggleCommandLog" },
   toggleCommandPreview: { git: false, command: null },
+  openSettings: { git: false, command: null, shortcut: "settings" },
   refresh: { git: false, command: null },
   openRepository: { git: false, command: null, shortcut: "openRepository" },
   cloneRepository: { git: false, command: null },

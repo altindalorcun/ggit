@@ -540,6 +540,10 @@
       "on": "Command Preview is on.",
       "off": "Command Preview is off."
     },
+    "openSettings": {
+      "title": "Settings…",
+      "description": "Language, theme, editor, mergetool and more."
+    },
     "refresh": {
       "title": "Refresh",
       "description": "Read the repository from disk again."
@@ -941,5 +945,51 @@
         "whitespace": "{{field}} can't contain spaces."
       }
     }
+  },
+  "settings": {
+    "title": "Settings",
+    "done": "Done",
+    "system": "System",
+    "general": {
+      "title": "General"
+    },
+    "language": {
+      "label": "Language"
+    },
+    "theme": {
+      "label": "Theme",
+      "light": "Light",
+      "dark": "Dark"
+    },
+    "git": {
+      "title": "Git"
+    },
+    "identity": {
+      "label": "Identity",
+      "notSet": "Not set",
+      "edit": "Edit…"
+    },
+    "commandPreview": {
+      "label": "Command Preview",
+      "toggle": "Show Command Preview before running"
+    },
+    "mergetool": {
+      "label": "Mergetool",
+      "gitConfig": "From git config",
+      "gitConfigCurrent": "From git config (current: {{tool}})"
+    },
+    "folders": {
+      "title": "Folders & apps"
+    },
+    "editor": {
+      "label": "External editor",
+      "hint": "Leave empty to use the system default app"
+    },
+    "cloneFolder": {
+      "label": "Default clone folder",
+      "clear": "Clear",
+      "pickFailed": "The folder picker could not be shown."
+    },
+    "open": "Settings"
   }
 }

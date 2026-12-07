@@ -42,6 +42,7 @@ describe("SHORTCUTS", () => {
       fetch: "Mod+Shift+F",
       pull: "Mod+Shift+L",
       push: "Mod+Shift+U",
+      settings: "Mod+,",
     });
   });
 });
