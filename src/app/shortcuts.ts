@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent } from "react";
 import { isMac } from "../design/platform";
+import { useNativeMenu } from "./nativeMenuState";
 
 /**
  * The one table of keyboard shortcuts, in `Kbd` form (`+`-joined key names; `Mod` is ⌘ on
@@ -38,8 +39,9 @@ export type ShortcutHandlers = Partial<Record<ShortcutId, () => void>>;
 const IN_TEXT_FIELDS: ReadonlySet<ShortcutId> = new Set<ShortcutId>(["commandPalette"]);
 
 /**
- * On macOS the native menu owns these through accelerators (⌘K, ⌘J, ⌘,): the menu action
- * runs, so binding the key here too would fire it twice.
+ * On macOS, once the native menu is installed, it owns these through accelerators (⌘K, ⌘J,
+ * ⌘,): the menu action runs, so binding the key here too would fire it twice. If the menu
+ * failed to install, the keys stay bound here.
  */
 const NATIVE_MENU_IDS: ReadonlySet<ShortcutId> = new Set<ShortcutId>([
   "commandPalette",
@@ -83,7 +85,7 @@ const NOT_TEXT_INPUTS = new Set([
  * True when `target` takes typed keys: a text input, a textarea, a select, editable content
  * or a custom `role="textbox"`.
  */
-function isTextField(target: EventTarget | null): boolean {
+export function isTextField(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
   if (target instanceof HTMLInputElement) return !NOT_TEXT_INPUTS.has(target.type);
@@ -93,7 +95,7 @@ function isTextField(target: EventTarget | null): boolean {
 }
 
 /** True while a dialog is open (one animating out no longer counts). */
-function isDialogOpen(): boolean {
+export function isDialogOpen(): boolean {
   return (
     document.querySelector(
       '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
@@ -118,7 +120,8 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers): void {
   const handle = useEffectEvent((e: KeyboardEvent) => {
     if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229) return;
     const id = shortcutOf(e);
-    if (id === null || (isMac() && NATIVE_MENU_IDS.has(id))) return;
+    if (id === null || (isMac() && useNativeMenu.getState().installed && NATIVE_MENU_IDS.has(id)))
+      return;
     const run = handlers[id];
     if (run === undefined) return;
     if (isDialogOpen() || (!IN_TEXT_FIELDS.has(id) && isTextField(e.target))) return;

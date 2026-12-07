@@ -1,6 +1,7 @@
 import { fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isMac } from "../design/platform";
+import { useNativeMenu } from "./nativeMenuState";
 import { matchesShortcut, SHORTCUTS, useGlobalShortcuts } from "./shortcuts";
 import type { ShortcutHandlers } from "./shortcuts";
 
@@ -82,6 +83,7 @@ describe("useGlobalShortcuts", () => {
 
   beforeEach(() => {
     vi.mocked(isMac).mockReturnValue(false);
+    useNativeMenu.setState({ installed: false });
     handlers = {
       commandPalette: vi.fn(),
       toggleCommandLog: vi.fn(),
@@ -172,8 +174,21 @@ describe("useGlobalShortcuts", () => {
     expect(handlers.openRepository).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps Cmd+K, Cmd+J and Cmd+, here on macOS when the native menu failed to install", () => {
+    vi.mocked(isMac).mockReturnValue(true);
+    useNativeMenu.setState({ installed: false });
+    mount();
+    fireEvent.keyDown(document.body, { key: "k", metaKey: true });
+    fireEvent.keyDown(document.body, { key: "j", metaKey: true });
+    fireEvent.keyDown(document.body, { key: ",", metaKey: true });
+    expect(handlers.commandPalette).toHaveBeenCalledTimes(1);
+    expect(handlers.toggleCommandLog).toHaveBeenCalledTimes(1);
+    expect(handlers.settings).toHaveBeenCalledTimes(1);
+  });
+
   it("leaves Cmd+K, Cmd+J and Cmd+, to the native menu on macOS, so each fires once", () => {
     vi.mocked(isMac).mockReturnValue(true);
+    useNativeMenu.setState({ installed: true });
     mount();
     fireEvent.keyDown(document.body, { key: "k", metaKey: true });
     fireEvent.keyDown(document.body, { key: "j", metaKey: true });

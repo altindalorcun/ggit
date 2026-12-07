@@ -19,6 +19,7 @@ import { NetworkToolbarAction } from "../features/remotes/NetworkProgress";
 import { useRunningOp } from "../features/remotes/useNetworkOps";
 import type { NetworkKind } from "../features/remotes/useNetworkOps";
 import { HelpMenu } from "./HelpMenu";
+import { useNativeMenu } from "./nativeMenuState";
 import { SHORTCUTS } from "./shortcuts";
 import { useTabs } from "./store/tabs";
 import type { RepoTab } from "./store/tabs";
@@ -142,6 +143,7 @@ export function Toolbar({ scrolled = false }: ToolbarProps) {
   const { t } = useTranslation();
   const open = useCommandLog((s) => s.open);
   const toggle = useCommandLog((s) => s.toggle);
+  const nativeMenuInstalled = useNativeMenu((s) => s.installed);
   const activeTab = useTabs((s) => s.tabs.find((tab) => tab.id === s.activeId) ?? null);
 
   return (
@@ -165,8 +167,8 @@ export function Toolbar({ scrolled = false }: ToolbarProps) {
         className={styles.toggle}
         onClick={toggle}
       />
-      {/* macOS has the native Help menu */}
-      {!isMac() && <HelpMenu />}
+      {/* macOS has the native Help menu, unless it failed to install */}
+      {(!isMac() || !nativeMenuInstalled) && <HelpMenu />}
     </header>
   );
 }

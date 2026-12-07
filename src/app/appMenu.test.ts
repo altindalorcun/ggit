@@ -7,6 +7,7 @@ import { usePalette } from "../features/palette/store";
 import { useSettingsDialog } from "../features/settings/useSettingsDialog";
 import { launchTutorial } from "../features/tutorial/launch";
 import { installAppMenu } from "./appMenu";
+import { useNativeMenu } from "./nativeMenuState";
 
 vi.mock("../design/platform", () => ({ isMac: vi.fn(() => true), isWindows: () => false }));
 vi.mock("../features/tutorial/launch", () => ({ launchTutorial: vi.fn() }));
@@ -74,6 +75,8 @@ describe("installAppMenu", () => {
     menu.menuNew.mockClear();
     menu.setAsAppMenu.mockClear();
     menu.failNext = false;
+    document.body.innerHTML = "";
+    useNativeMenu.setState({ installed: false });
     vi.mocked(launchTutorial).mockClear();
     useSettingsDialog.setState({ open: false });
     usePalette.setState({ step: null });
@@ -124,6 +127,49 @@ describe("installAppMenu", () => {
     expect(titles()).toEqual(["ggit", "Düzen", "Görünüm", "Pencere", "Yardım"]);
   });
 
+  it("marks the native menu installed only after it was set", async () => {
+    await installAppMenu(i18next.t);
+    expect(useNativeMenu.getState().installed).toBe(true);
+  });
+
+  it("does nothing from Settings, Command Palette and Command Log while a dialog is open", async () => {
+    await installAppMenu(i18next.t);
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("data-state", "open");
+    document.body.append(dialog);
+    find(sub("ggit"), "Settings…").opts.action?.();
+    find(sub("View"), "Command Palette…").opts.action?.();
+    const before = useCommandLog.getState().open;
+    find(sub("View"), "Command Log").opts.action?.();
+    expect(useSettingsDialog.getState().open).toBe(false);
+    expect(usePalette.getState().step).toBeNull();
+    expect(useCommandLog.getState().open).toBe(before);
+  });
+
+  it("skips Command Log and Settings while typing, but not the palette", async () => {
+    await installAppMenu(i18next.t);
+    const input = document.createElement("input");
+    document.body.append(input);
+    input.focus();
+    find(sub("ggit"), "Settings…").opts.action?.();
+    const before = useCommandLog.getState().open;
+    find(sub("View"), "Command Log").opts.action?.();
+    expect(useSettingsDialog.getState().open).toBe(false);
+    expect(useCommandLog.getState().open).toBe(before);
+    find(sub("View"), "Command Palette…").opts.action?.();
+    expect(usePalette.getState().step).not.toBeNull();
+  });
+
+  it("does not let an older install land after a newer one", async () => {
+    const first = installAppMenu(i18next.t);
+    await i18next.changeLanguage("tr");
+    await installAppMenu(i18next.t);
+    await first;
+    expect(menu.setAsAppMenu).toHaveBeenCalledTimes(1);
+    expect((menu.menuNew.mock.calls[0][0] as { items: Item[] }).items[1].opts.text).toBe("Düzen");
+  });
+
   it("does nothing off macOS", async () => {
     vi.mocked(isMac).mockReturnValue(false);
     await installAppMenu(i18next.t);
@@ -136,6 +182,7 @@ describe("installAppMenu", () => {
     menu.failNext = true;
     await expect(installAppMenu(i18next.t)).resolves.toBeUndefined();
     expect(error).toHaveBeenCalledTimes(1);
+    expect(useNativeMenu.getState().installed).toBe(false);
     error.mockRestore();
   });
 });
