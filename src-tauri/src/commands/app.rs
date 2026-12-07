@@ -1,5 +1,8 @@
+use crate::ops::OpPlanView;
+use crate::session::AppError;
 use crate::state::{command_sink, AppState, GitStatus};
 use ggit_core::cli::{CommandLogEntry, GitVersion};
+use ggit_core::identity::{global_identity, Identity};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use ts_rs::TS;
@@ -47,6 +50,22 @@ pub async fn reprobe_git(app: AppHandle) -> AppInfo {
     let state = app.state::<AppState>();
     state.probe_git(command_sink(app.clone())).await;
     build_app_info(state.git_status(), state.git_version().as_ref(), platform())
+}
+
+/// The global `user.name` / `user.email`, read from the config files (git is not run).
+#[tauri::command]
+pub async fn get_identity() -> Result<Identity, AppError> {
+    crate::session::blocking(|| Ok(global_identity())).await
+}
+
+/// Plans `git config --global user.name|user.email`; run it with `run_detached_plan`.
+#[tauri::command]
+pub async fn plan_set_identity(
+    state: State<'_, AppState>,
+    name: String,
+    email: String,
+) -> Result<OpPlanView, AppError> {
+    state.sessions.plan_set_identity(name, email).await
 }
 
 /// Answers an `askpass-prompt`: the typed text, or `None` to cancel. An answer for a

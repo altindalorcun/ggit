@@ -18,13 +18,19 @@ const capsule: Variants = {
   exit: { opacity: 0, y: -6, scale: 0.98, transition: spring.snappy },
 };
 
+/** `git version 2.24.1 (Apple Git-1)` → `2.24.1`. */
+function versionNumber(raw: string | null): string {
+  const rest = (raw ?? "").trim().replace(/^git version\s+/, "");
+  return rest.split(/\s+/)[0] ?? "";
+}
+
 /**
  * Git readiness in the repository view: "Git was not found" with Retry when git is
- * missing, a quiet "Checking Git…" while the probe runs, nothing once git is ready.
+ * missing, "Git X is too old" with Retry when it is older than 2.30, a quiet "Checking Git…" while the probe runs, nothing once git is ready.
  */
 export function GitStatusBanner() {
   const { t } = useTranslation();
-  const { status, retry } = useGitReady();
+  const { status, version, retry } = useGitReady();
   const variants = useReducedMotionSafe(capsule);
   const [checkingVisible, setCheckingVisible] = useState(false);
 
@@ -38,10 +44,10 @@ export function GitStatusBanner() {
   }, [status]);
 
   let content = null;
-  if (status === "missing") {
+  if (status === "missing" || status === "tooOld") {
     content = (
       <motion.div
-        key="missing"
+        key={status}
         role="alert"
         className={styles.banner}
         variants={variants}
@@ -50,7 +56,11 @@ export function GitStatusBanner() {
         exit="exit"
       >
         <TriangleAlert aria-hidden="true" size={16} strokeWidth={2} className={styles.icon} />
-        <span className={styles.message}>{t("git.missing")}</span>
+        <span className={styles.message}>
+          {status === "tooOld"
+            ? t("git.tooOld", { version: versionNumber(version) })
+            : t("git.missing")}
+        </span>
         <Button size="sm" onClick={retry}>
           {t("common.retry")}
         </Button>

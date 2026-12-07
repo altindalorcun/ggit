@@ -158,6 +158,11 @@ export function CloneDialog({ open, fromNewTab, onClose }: RepoDialogProps) {
       }
       // The dialog leaves as it is, without flashing the form back.
       onClose();
+      // A clone or init plan always makes a repository; null only comes from other plans.
+      if (result.repoPath === null) {
+        console.error("ggit: the plan returned no repository path");
+        return;
+      }
       await openRepository(result.repoPath, { replaceNewTab: fromNewTab });
     } finally {
       release();

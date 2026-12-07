@@ -1,7 +1,7 @@
 use crate::askpass::AskpassServer;
 use crate::events::COMMAND_LOG_EVENT;
 use crate::session::{AppError, Sessions};
-use ggit_core::cli::{env, CommandLogEntry, CommandSink, GitCli, GitVersion};
+use ggit_core::cli::{env, CommandLogEntry, CommandSink, GitCli, GitVersion, MIN_GIT};
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -69,6 +69,8 @@ pub enum GitStatusState {
     Probing,
     /// No usable git (not found, or e.g. the macOS xcode-select shim without developer tools).
     Missing,
+    /// Git answered `--version` but is older than [`MIN_GIT`]; no write runs with it.
+    TooOld(GitVersion),
     Ready(ReadyGit),
 }
 
@@ -79,6 +81,8 @@ pub enum GitStatusState {
 pub enum GitStatus {
     Probing,
     Missing,
+    /// Found, but older than the minimum (`MIN_GIT`).
+    TooOld,
     Ready,
 }
 
@@ -141,9 +145,13 @@ impl AppState {
         }
     }
 
-    /// Version of the ready git, if known.
+    /// Version of the git that answered the probe (ready or too old), if any.
     pub fn git_version(&self) -> Option<GitVersion> {
-        self.git().map(|g| g.version)
+        match &*self.git.borrow() {
+            GitStatusState::Ready(g) => Some(g.version.clone()),
+            GitStatusState::TooOld(v) => Some(v.clone()),
+            _ => None,
+        }
     }
 
     /// Whether the probe is running, found no usable git, or found one.
@@ -151,6 +159,7 @@ impl AppState {
         match &*self.git.borrow() {
             GitStatusState::Probing => GitStatus::Probing,
             GitStatusState::Missing => GitStatus::Missing,
+            GitStatusState::TooOld(_) => GitStatus::TooOld,
             GitStatusState::Ready(_) => GitStatus::Ready,
         }
     }
@@ -161,7 +170,7 @@ impl AppState {
         let state = self.git.borrow().clone();
         match state {
             GitStatusState::Ready(g) => Ok(g.cli),
-            GitStatusState::Missing => Err(AppError::GitUnavailable),
+            GitStatusState::Missing | GitStatusState::TooOld(_) => Err(AppError::GitUnavailable),
             GitStatusState::Probing => {
                 match tokio::time::timeout(wait, self.wait_git_ready()).await {
                     Ok(Some(g)) => Ok(g.cli),
@@ -195,15 +204,16 @@ impl AppState {
         let path = tokio::task::spawn_blocking(move || provider())
             .await
             .unwrap_or_default();
-        let ready = match GitCli::discover_in(&path, sink) {
-            Ok(cli) => cli.version().await.ok().map(|version| ReadyGit {
+        let found = match GitCli::discover_in(&path, sink) {
+            Ok(cli) => cli.version().await.ok().map(|version| (cli, version)),
+            Err(_) => None,
+        };
+        self.git.send_replace(match found {
+            Some((_, version)) if !version.at_least(MIN_GIT) => GitStatusState::TooOld(version),
+            Some((cli, version)) => GitStatusState::Ready(ReadyGit {
                 cli: Arc::new(cli),
                 version,
             }),
-            Err(_) => None,
-        };
-        self.git.send_replace(match ready {
-            Some(g) => GitStatusState::Ready(g),
             None => GitStatusState::Missing,
         });
     }
@@ -276,6 +286,25 @@ mod tests {
         assert_eq!(state.git_status(), GitStatus::Ready);
         assert_eq!(state.git_version().unwrap().raw, "git version 2.40.1");
         assert!(state.wait_git_ready().await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_git_older_than_the_floor_is_too_old_and_refuses_writes() {
+        let with_git = tempfile::tempdir().unwrap();
+        let fake = with_git.path().join("git");
+        ggit_core::testing::write_executable(&fake, "#!/bin/sh\necho 'git version 2.24.1'\n");
+        let path = Arc::new(Mutex::new(with_git.path().as_os_str().to_owned()));
+        let state = state_with_path(path);
+        state.probe_git(Arc::new(NullSink)).await;
+        assert_eq!(state.git_status(), GitStatus::TooOld);
+        assert_eq!(state.git_version().unwrap().raw, "git version 2.24.1");
+        assert!(state.git().is_none());
+        assert!(state.wait_git_ready().await.is_none());
+        let err = state.git_for_write(Duration::from_millis(50)).await.err();
+        assert_eq!(
+            err.map(|e| e.kind()),
+            Some(ggit_core::error::ErrorKind::GitUnavailable)
+        );
     }
 
     #[tokio::test]

@@ -35,6 +35,16 @@ pub struct GitVersion {
     pub raw: String,
 }
 
+/// The oldest git ggit supports.
+pub const MIN_GIT: (u32, u32, u32) = (2, 30, 0);
+
+impl GitVersion {
+    /// Whether this version is `min` (major, minor, patch) or newer.
+    pub fn at_least(&self, min: (u32, u32, u32)) -> bool {
+        (self.major, self.minor, self.patch) >= min
+    }
+}
+
 /// Parses output like `git version 2.54.0 (Apple Git-157)` or `git version 2.39.5`.
 pub fn parse_git_version(s: &str) -> Option<GitVersion> {
     let rest = s.trim().strip_prefix("git version ")?;

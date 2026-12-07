@@ -46,6 +46,7 @@ pub const ARGV_PATH_BUDGET: usize = 24 * 1024;
 
 use crate::cli::{CommandOutput, GitCli, GitInvocation};
 use crate::error::{ErrorKind, GitError};
+use crate::repo::RepoError;
 use serde::Serialize;
 use std::path::Path;
 use ts_rs::TS;
@@ -154,6 +155,8 @@ pub enum OpKind {
     /// `mergetool` on one conflicted path: streamed (it waits for the user's tool) and
     /// cancellable, but not network.
     Mergetool,
+    /// `config --global user.name|user.email` (not bound to an open repository).
+    Identity,
 }
 
 impl OpKind {
@@ -224,6 +227,27 @@ fn invocation(args: &[&str], stdin: Option<Vec<u8>>) -> GitInvocation {
         args: args.iter().map(|a| a.to_string()).collect(),
         stdin,
     }
+}
+
+/// Plans `git config --global user.name|user.email` from the trimmed, checked values
+/// ([`check_identity`](crate::identity::check_identity)). Each value follows its key,
+/// where git's option parsing has stopped, so a leading `-` is safe. The caller runs
+/// it from the home directory (the temp directory without one).
+pub fn plan_set_identity(name: &str, email: &str) -> Result<OpPlan, RepoError> {
+    let (name, email) =
+        crate::identity::check_identity(name, email).map_err(|(field, problem)| {
+            RepoError::InvalidIdentity {
+                reason: format!("{}:{}", field.code(), problem.code()),
+            }
+        })?;
+    Ok(OpPlan {
+        kind: OpKind::Identity,
+        invocations: vec![
+            invocation(&["config", "--global", "user.name", &name], None),
+            invocation(&["config", "--global", "user.email", &email], None),
+        ],
+        risky: None,
+    })
 }
 
 /// Runs the plan's invocations in order through `cli` (each recorded in the Command
@@ -507,6 +531,7 @@ pub fn classify_error(kind: OpKind, output: &str) -> Option<ErrorKind> {
         OpKind::Init => &[],
         OpKind::Resolve => RESOLVE,
         OpKind::Mergetool => MERGETOOL,
+        OpKind::Identity => &[],
     };
     table
         .iter()

@@ -382,7 +382,8 @@ export function checkUrl(url: string): Promise<UrlCheck> {
 
 /*
  * Clone and init belong to no open repository: their plans run with `runDetachedPlan`,
- * which resolves to the new repository's path (open it as a Repository Tab). A cancelled
+ * which resolves to the new repository's path (open it as a Repository Tab; `null` for
+ * a plan that makes none, such as `planSetIdentity`). A cancelled
  * or failed clone removes the folder only if the clone created it.
  */
 

@@ -67,6 +67,10 @@ pub enum RepoError {
     InvalidUrl { reason: String },
     #[error("{0}")]
     DestinationNotEmpty(String),
+    /// `reason` is `<field>:<problem>` (`name:empty`, `email:whitespace`, ...), stable
+    /// codes the UI translates.
+    #[error("invalid identity: {reason}")]
+    InvalidIdentity { reason: String },
     #[error("{0} is already a Git repository")]
     AlreadyRepository(String),
     #[error("{0} is not conflicted")]
@@ -110,6 +114,7 @@ impl RepoError {
             RepoError::NoRemote(_) => ErrorKind::NoRemote,
             RepoError::InvalidUrl { .. } => ErrorKind::InvalidUrl,
             RepoError::DestinationNotEmpty(_) => ErrorKind::DestinationNotEmpty,
+            RepoError::InvalidIdentity { .. } => ErrorKind::InvalidIdentity,
             RepoError::AlreadyRepository(_) => ErrorKind::AlreadyRepository,
             RepoError::NotConflicted(_) => ErrorKind::NotConflicted,
             RepoError::ConflictsRemain => ErrorKind::ConflictsRemain,

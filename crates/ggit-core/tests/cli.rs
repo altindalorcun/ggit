@@ -94,3 +94,14 @@ async fn non_utf8_output_is_lossy() {
     assert_eq!(out.exit_code, 0);
     assert_eq!(out.stdout.trim(), "a\u{FFFD}b");
 }
+
+#[test]
+fn at_least_compares_major_minor_patch() {
+    use ggit_core::cli::MIN_GIT;
+    let at = |s: &str| parse_git_version(s).unwrap().at_least(MIN_GIT);
+    assert!(at("git version 2.30.0"));
+    assert!(!at("git version 2.29.9"));
+    assert!(at("git version 2.39.5 (Apple Git-154)"));
+    assert!(at("git version 3.0.0"));
+    assert!(!at("git version 1.99.9"));
+}
