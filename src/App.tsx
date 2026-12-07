@@ -1,6 +1,8 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useEffect } from "react";
+import i18next from "i18next";
 import { useTranslation } from "react-i18next";
+import { installAppMenu } from "./app/appMenu";
 import { AppShell } from "./app/AppShell";
 import { queryClient } from "./app/queryClient";
 import { ErrorBoundary } from "./app/ErrorBoundary";
@@ -44,12 +46,23 @@ function useCommandLogEvents() {
   }, []);
 }
 
+/** Installs the macOS menu bar, and rebuilds it when the language changes. */
+function useAppMenu() {
+  useEffect(() => {
+    const install = () => void installAppMenu(i18next.t.bind(i18next));
+    install();
+    i18next.on("languageChanged", install);
+    return () => i18next.off("languageChanged", install);
+  }, []);
+}
+
 function App() {
   const { t } = useTranslation();
   useCommandLogEvents();
   useRepoEvents();
   useNetworkOpEvents();
   useApplyAppearance();
+  useAppMenu();
   return (
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>

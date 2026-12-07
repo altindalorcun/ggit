@@ -75,6 +75,7 @@ export type ActionId =
   | "newRepository"
   /** An empty tab showing the Welcome Screen. */
   | "newTab"
+  | "startTutorial"
   // One ref or commit (context and More menus)
   | "checkout"
   | "checkoutDetached"
@@ -129,6 +130,7 @@ export const ACTION_SPECS: Record<ActionId, ActionSpec> = {
   toggleCommandLog: { git: false, command: null, shortcut: "toggleCommandLog" },
   toggleCommandPreview: { git: false, command: null },
   openSettings: { git: false, command: null, shortcut: "settings" },
+  startTutorial: { git: false, command: null },
   refresh: { git: false, command: null },
   openRepository: { git: false, command: null, shortcut: "openRepository" },
   cloneRepository: { git: false, command: null },

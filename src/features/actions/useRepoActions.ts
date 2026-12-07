@@ -37,6 +37,7 @@ import { useRunningOp } from "../remotes/useNetworkOps";
 import { headUpstream, useRemoteWrites } from "../remotes/useRemoteWrites";
 import { useOpenRepository } from "../repo/useOpenRepository";
 import { useRefs } from "../repo/useRefs";
+import { launchTutorial } from "../tutorial/launch";
 import { useSettingsDialog } from "../settings/useSettingsDialog";
 import { useSettings } from "../settings/store";
 import { showNewTab } from "../welcome/newTab";
@@ -275,6 +276,7 @@ export function useRepoActions(tab: RepoTab): RepoAction[] {
     build("toggleCommandLog", { perform: toggleCommandLog }),
     commandPreview,
     build("openSettings", { perform: () => showSettings() }),
+    build("startTutorial", { perform: () => void launchTutorial() }),
     build("refresh", {
       perform: () => {
         if (repoId === null) return;
@@ -470,6 +472,7 @@ export function useAppActions(): RepoAction[] {
     app("toggleCommandLog", toggleCommandLog),
     commandPreview,
     app("openSettings", () => showSettings()),
+    app("startTutorial", () => void launchTutorial()),
   ];
 }
 

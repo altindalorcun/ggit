@@ -55,7 +55,23 @@
       "openInstead": "Mevcut Repoyu Aç"
     }
   },
+  "appMenu": {
+    "about": "ggit Hakkında",
+    "settings": "Ayarlar…",
+    "hide": "ggit'i Gizle",
+    "hideOthers": "Diğerlerini Gizle",
+    "showAll": "Tümünü Göster",
+    "quit": "ggit'ten Çık",
+    "edit": "Düzen",
+    "view": "Görünüm",
+    "commandPalette": "Komut Paleti…",
+    "commandLog": "Komut Günlüğü",
+    "window": "Pencere",
+    "help": "Yardım",
+    "tutorial": "ggit Eğitimi"
+  },
   "toolbar": {
+    "help": "Yardım",
     "commandLog": "Komut Günlüğü",
     "label": "Araç Çubuğu",
     "actions": "Repo eylemleri",
@@ -550,6 +566,10 @@
     "openSettings": {
       "title": "Ayarlar…",
       "description": "Dil, tema, düzenleyici, mergetool ve daha fazlası."
+    },
+    "startTutorial": {
+      "title": "ggit Eğitimi",
+      "description": "Kısa ve etkileşimli bir eğitimle Git'i yaparak öğrenin."
     },
     "refresh": {
       "title": "Yenile",

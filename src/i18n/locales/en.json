@@ -55,7 +55,23 @@
       "openInstead": "Open It Instead"
     }
   },
+  "appMenu": {
+    "about": "About ggit",
+    "settings": "Settings…",
+    "hide": "Hide ggit",
+    "hideOthers": "Hide Others",
+    "showAll": "Show All",
+    "quit": "Quit ggit",
+    "edit": "Edit",
+    "view": "View",
+    "commandPalette": "Command Palette…",
+    "commandLog": "Command Log",
+    "window": "Window",
+    "help": "Help",
+    "tutorial": "ggit Tutorial"
+  },
   "toolbar": {
+    "help": "Help",
     "commandLog": "Command Log",
     "label": "Toolbar",
     "actions": "Repository actions",
@@ -550,6 +566,10 @@
     "openSettings": {
       "title": "Settings…",
       "description": "Language, theme, editor, mergetool and more."
+    },
+    "startTutorial": {
+      "title": "ggit Tutorial",
+      "description": "Learn Git by doing, in a short interactive tutorial."
     },
     "refresh": {
       "title": "Refresh",
