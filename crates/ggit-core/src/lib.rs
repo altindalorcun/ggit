@@ -10,6 +10,7 @@ pub mod identity;
 pub mod ignore;
 pub mod ops;
 pub mod paths;
+pub mod practice;
 pub mod refs;
 pub mod repo;
 pub mod status;

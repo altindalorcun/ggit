@@ -16,6 +16,7 @@ gix = { version = "0.91", default-features = false, features = ["sha1", "paralle
 tempfile = { version = "3", optional = true }
 similar = { version = "2", features = ["bytes"] }
 tokio-util = "0.7"
+uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

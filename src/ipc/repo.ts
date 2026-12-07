@@ -13,6 +13,8 @@ import type { GraphPage } from "./bindings/GraphPage";
 import type { HunkChoice } from "./bindings/HunkChoice";
 import type { GuiMergetool } from "./bindings/GuiMergetool";
 import type { MergetoolConfig } from "./bindings/MergetoolConfig";
+import type { PracticeFacts } from "./bindings/PracticeFacts";
+import type { PracticeRepository } from "./bindings/PracticeRepository";
 import type { OperationState } from "./bindings/OperationState";
 import type { OpPlanView } from "./bindings/OpPlanView";
 import type { PullMode } from "./bindings/PullMode";
@@ -435,4 +437,27 @@ export function cancelPlan(planId: string): Promise<void> {
 export async function pickDirectory(): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false });
   return typeof picked === "string" ? picked : null;
+}
+
+/*
+ * The Tutorial's Practice Repository, kept under the app data folder. Create makes the
+ * folder, `hello.txt` and a bare remote; remove only ever deletes a practice folder
+ * (a missing one is fine). Facts never throw for a folder that is gone: `exists` is false.
+ */
+
+export function createPracticeRepository(): Promise<PracticeRepository> {
+  return invoke<PracticeRepository>("create_practice_repository");
+}
+
+export function removePracticeRepository(id: string): Promise<void> {
+  return invoke<void>("remove_practice_repository", { id });
+}
+
+/** `base` and `feature` are branch short names; invalid or missing ones read as absent. */
+export function getPracticeFacts(
+  id: string,
+  base: string | null,
+  feature: string | null,
+): Promise<PracticeFacts> {
+  return invoke<PracticeFacts>("get_practice_facts", { id, base, feature });
 }
