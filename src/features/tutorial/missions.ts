@@ -34,7 +34,8 @@ export interface MissionCheck {
   record?: Partial<TutorialContext>;
 }
 
-const SEED_FILE = "hello.txt";
+/** The seed file every practice Mission works on. */
+export const SEED_FILE = "hello.txt";
 const NOT_DONE: MissionCheck = { done: false };
 
 function tip(facts: PracticeFacts, branch: string | undefined): string | undefined {

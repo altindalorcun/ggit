@@ -71,6 +71,34 @@ describe("Spotlight", () => {
     expect(screen.getByTestId("spotlight-ring").style.top).toBe("106px");
   });
 
+  it("stops following the target once it has faded", () => {
+    vi.useFakeTimers();
+    const el = target("stage", { left: 10, top: 10, width: 20, height: 20 });
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(0);
+      return 0;
+    });
+    render(<Spotlight target="stage" />);
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    el.getBoundingClientRect = () =>
+      ({
+        left: 10,
+        top: 300,
+        width: 20,
+        height: 20,
+        x: 10,
+        y: 300,
+        right: 30,
+        bottom: 320,
+      }) as DOMRect;
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+    });
+    expect(screen.getByTestId("spotlight-ring").style.top).toBe("6px");
+  });
+
   it("goes away after 4 seconds", () => {
     vi.useFakeTimers();
     target("toolbarBranch", { left: 0, top: 0, width: 10, height: 10 });

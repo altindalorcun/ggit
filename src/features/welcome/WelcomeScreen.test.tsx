@@ -150,5 +150,21 @@ describe("WelcomeScreen", () => {
       expect(screen.getByRole("button", { name: "Start Again" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Not Now" })).toBeNull();
     });
+    it("New Repository starts in the practice folder while Mission 1 is to do", async () => {
+      const user = userEvent.setup();
+      useTutorial.setState({
+        status: "active",
+        practice: PRACTICE,
+        mission: 0,
+        firstLaunchSeen: true,
+      });
+      renderWelcome();
+      await user.click(screen.getByRole("button", { name: /New Repository/ }));
+      expect(useRepoDialogs.getState().current?.initialDir).toBe(PRACTICE.projectDir);
+      act(() => useRepoDialogs.getState().close());
+      act(() => useTutorial.setState({ mission: 1 }));
+      await user.click(screen.getByRole("button", { name: /New Repository/ }));
+      expect(useRepoDialogs.getState().current?.initialDir).toBeUndefined();
+    });
   });
 });

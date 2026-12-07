@@ -52,10 +52,11 @@ export function Spotlight({ target }: { target: TutorialTarget | null }) {
   const [shown, setShown] = useState(true);
   const box = placed.target === target ? placed.box : null;
 
+  // Tracks the target while the ring shows; once it has faded, nothing listens any more.
   useLayoutEffect(() => {
+    if (!shown) return;
     const el = target === null ? null : findTarget(target);
     if (el === null) return;
-    el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     let frame = 0;
     const update = () => {
       cancelAnimationFrame(frame);
@@ -74,6 +75,11 @@ export function Spotlight({ target }: { target: TutorialTarget | null }) {
       window.removeEventListener("scroll", update, true);
       window.removeEventListener("resize", update);
     };
+  }, [target, shown]);
+
+  useLayoutEffect(() => {
+    if (target !== null)
+      findTarget(target)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [target]);
 
   useEffect(() => {

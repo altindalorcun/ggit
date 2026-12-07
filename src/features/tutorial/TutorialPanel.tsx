@@ -92,6 +92,19 @@ export function TutorialPanel({ right = 0 }: { right?: number }) {
     practice !== null &&
     (status === "active" || (status === "finished" && (explaining || !collapsed)));
   const pill = visible && (away || collapsed);
+  // Mission 1 done in the wrong folder: a repository tab opened that isn't the practice.
+  const [wrongFolder, setWrongFolder] = useState<string | null>(null);
+  const awaitingInit = status === "active" && mission === 0 && !explaining;
+  const practiceId = practice?.id ?? null;
+  const practiceDir = practice?.projectDir ?? null;
+
+  useEffect(() => {
+    if (!awaitingInit || practiceId === null) return;
+    return useTabs.subscribe((s, prev) => {
+      const opened = s.tabs.filter((tab) => !prev.tabs.some((p) => p.id === tab.id));
+      if (opened.some((tab) => tab.path !== practiceDir)) setWrongFolder(practiceId);
+    });
+  }, [awaitingInit, practiceId, practiceDir]);
 
   useEffect(() => {
     if (focusNext.current === "panel" && !pill) panelRef.current?.focus();
@@ -171,6 +184,7 @@ export function TutorialPanel({ right = 0 }: { right?: number }) {
           icon={ChevronDown}
           size="sm"
           label={t("tutorial.collapse")}
+          aria-expanded={true}
           className={styles.headerButton}
           onClick={collapse}
         />
@@ -198,6 +212,7 @@ export function TutorialPanel({ right = 0 }: { right?: number }) {
         id={id}
         values={values}
         hint={hint}
+        note={awaitingInit && wrongFolder === practice.id ? t("tutorial.wrongFolder") : undefined}
         practice={practice}
         practiceTab={practiceTab}
         onShowMe={() =>
