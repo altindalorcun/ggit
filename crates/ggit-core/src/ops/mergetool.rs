@@ -62,7 +62,7 @@ pub fn mergetool_config(repo: &Repo) -> Result<MergetoolConfig, RepoError> {
 /// them). In `$TMPDIR` they are harmless.
 ///
 /// `-c mergetool.keepBackup=false` follows it only when `mergetool.keepBackup` is set in
-/// no config git reads: git's default `true` would leave an untracked `<file>.orig` (the
+/// no config git reads (a valueless key counts as set, and an invalid value is left to git): git's default `true` would leave an untracked `<file>.orig` (the
 /// conflict-marked copy) after every successful merge, which ggit has no use for. A user
 /// who set it (either way) gets what they asked for. The other `mergetool.*` settings apply.
 ///
@@ -111,12 +111,11 @@ pub fn plan_mergetool(repo: &Repo, path: &str) -> Result<OpPlan, RepoError> {
         )));
     }
     let mut args = vec!["--literal-pathspecs", "-c", "mergetool.writeToTemp=true"];
-    if repo
+    let keep_backup = repo
         .gix()
         .config_snapshot()
-        .string("mergetool.keepBackup")
-        .is_none()
-    {
+        .try_boolean("mergetool.keepBackup");
+    if matches!(keep_backup, Ok(None)) {
         args.extend(["-c", "mergetool.keepBackup=false"]);
     }
     args.extend(["mergetool", "--no-prompt"]);

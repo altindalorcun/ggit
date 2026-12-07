@@ -1036,6 +1036,26 @@ fn mergetool_does_not_override_an_explicit_keep_backup() {
     }
 }
 
+// A valueless `keepBackup` is git's implicit true: set, so no override.
+#[cfg(unix)]
+#[test]
+fn mergetool_counts_a_valueless_keep_backup_as_set() {
+    use std::io::Write;
+    let t = fake_tool_conflict("true");
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(t.path().join(".git/config"))
+        .unwrap();
+    f.write_all(b"[mergetool]\n\tkeepBackup\n").unwrap();
+    drop(f);
+    let plan = plan_mergetool(&open(t.path()).unwrap(), "f").unwrap();
+    assert!(
+        args(&plan)[0].iter().all(|a| !a.contains("keepBackup")),
+        "{:?}",
+        args(&plan)
+    );
+}
+
 // The fake tool is a shell command line.
 #[cfg(unix)]
 #[tokio::test]
