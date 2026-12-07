@@ -325,6 +325,75 @@ Expected: every label is Turkish in the formal register, with "merge", "rebase" 
 "commit" kept as git terms; Ours/Theirs read "Bizimkini al" / "Onlarınkini al"; nothing is
 cut off or overlaps at the window's minimum width; tooltips still show the git commands.
 
+## First run, Settings and Tutorial (Phase 6)
+
+### M32. Full Tutorial run on the release build (macOS)
+Setup: a release build, launched from Finder; no Tutorial progress yet.
+1. On the Welcome Screen, choose Start Tutorial. A Practice Repository opens in a tab with a
+   "Practice" badge.
+2. Complete all eleven Missions in order, using only the real UI. Watch the "Mission N of 11"
+   counter.
+3. During the commit Missions, check that the Tutorial panel never covers the commit composer,
+   and narrow the window to its minimum width and check the panel still leaves the composer
+   and the highlighted target reachable.
+4. Check the "Practice" badge is vertically aligned with the other tabs' labels and close
+   buttons.
+5. On the finished screen choose Keep It; then start the Tutorial again.
+6. Finish the run once more and choose End Tutorial / delete.
+
+Expected: each Mission completes only when its real Git state is reached; the spotlight points
+at the right control; the panel never hides the composer. Keep It hides the panel, closes the
+Practice tab's guidance and keeps the folder under
+`~/Library/Application Support/dev.goldenbranch.ggit/practice/`; starting again deletes the
+kept folder and creates a fresh one. Finishing with deletion leaves no practice folder behind.
+
+### M33. First launch with an empty global Git config
+1. `export GIT_CONFIG_GLOBAL=$(mktemp)` (empty file) and launch the app binary from that shell.
+2. The Welcome Screen shows the identity Setup card. Enter a name and email and save.
+3. Open any repository, stage a change and commit.
+
+Expected: the Setup card appears only while identity is missing and goes away after saving;
+the values are written with `git config --global` (visible in the Command Log); the commit
+succeeds with that identity.
+
+### M34. Settings: Turkish + Dark, relaunch, native menu (macOS)
+1. Open Settings with the app menu's Settings... item and with Cmd+, (each must open it exactly
+   once). Switch the language to Turkce and the theme to Dark.
+2. Quit and relaunch.
+3. With a text field focused (for example the commit Summary), use Edit > Copy and Edit > Paste.
+4. Press Cmd+K and Cmd+J once each from the graph and from a text field.
+
+Expected: after relaunch both settings persist and there is no light or English flash before
+the UI renders. The native menu is in Turkish immediately after the language change and after
+relaunch. Cmd+K, Cmd+J and Cmd+, each fire exactly once through the native menu (no double
+toggle, which would reflect WKWebView accelerator consumption). Edit menu copy and paste work
+in text fields.
+
+### M35. External editor and Show in Finder (macOS)
+1. Launch the app from Finder (not from a terminal). In Settings, set the external editor to
+   `code`.
+2. Open a file's menu in the Changes list and choose Open in Editor.
+3. Choose Show in Finder on a file, then on a file that was deleted from disk.
+
+Expected: the file opens in the editor even though Finder-launched apps have a minimal PATH. Show
+in Finder reveals the file. For the failure case, a clear error shows. Known minor, expected to
+be fixed: the Show in Finder failure copy currently mentions the editor setting, which is
+unrelated.
+
+### M36. Mergetool picker with no `merge.tool` (macOS)
+1. In a repository with no `merge.tool` in any config, create a merge conflict.
+2. Open Settings > Mergetool, pick `opendiff`, then Open in Mergetool on the conflicted file.
+
+Expected: the picker lists the available tools; choosing `opendiff` is applied through the
+shown Git command and FileMerge opens; Cancel stops the wait.
+
+### M37. Linux Help button and Ctrl+, (Debian 12)
+1. Run the release build (or `scripts/linux-check.sh` app under Xvfb/AT-SPI) on Debian 12.
+2. Press Ctrl+, and use the in-window Help button (Linux has no native menu).
+
+Expected: Ctrl+, opens Settings exactly once; the Help button offers ggit Tutorial and the
+shortcuts; both are keyboard reachable.
+
 ## Known behaviour
 
 - When a status read finds stat-only changes, ggit runs `git update-index -q --refresh`
@@ -368,3 +437,9 @@ cut off or overlaps at the window's minimum width; tooltips still show the git c
 | M29 | Pull --rebase conflict, resolve, Continue Rebase | macOS | 2026-12-07 / 54ac09c (debug); toast fix: 0f115a5 | **pass**, with a toast fixed afterwards. Automated via AX, Turkish locale. Bare remote + two clones; local commit in the work clone, conflicting commit pushed from the other; `pull.rebase=true`. Pull → `git -c protocol.ext.allow=never pull --progress` → banner "Rebase sürüyor", "Rebase'e Devam Et" disabled with "Önce tüm çakışmaları çözün."; with a tracked file edited after resolving, the reason became "Önce stage edilmemiş değişiklikleri stage edin veya atın."; composer disabled with the rebase hint. In the Conflict View, Bizimki is the upstream commit (`c047940`, `line2-UPSTREAM`), Onlarınki the local commit. Resolved with Use Theirs; Continue Rebase → `git rebase --continue` ran with no editor; the banner went and the graph shows `local change` (5ac0f7e) on top of `upstream change` (`origin/main`). Found: the toast said "Merge çakışmalar yüzünden durdu." for this rebase stop; fixed on this branch to the rebase wording with the conflicted count. The Turkish composer hint was reworded at the same time. |
 | M30 | Stash pop conflict resolved with Take Theirs | macOS | 2026-12-07 / 54ac09c (debug) | **pass**. Automated via AX + CGEvent clicks, Turkish locale. Stash of two files, then conflicting commit, then Pop → `git stash pop 'stash@{0}'` → info toast "Stash korundu. Değişiklikleri dosyalarınızla çakışıyor; çakışmalar çalışma dizininde işaretlendi.", `stash@{0}` still listed. Right-click on `a.txt` → Onlarınkini al → the preview listed `git --literal-pathspecs checkout --theirs -- a.txt` and `git --literal-pathspecs add -A -- a.txt` → Run: `a.txt` holds the stashed version (`TWO-stash`), left the Conflicts section, focus on the next conflicted row. After a reset and pop again, shift-click selected both rows → Take Theirs → one plan `checkout --theirs -- a.txt b.txt` + `add -A -- a.txt b.txt`; both resolved to the stashed side, the Conflicts section went away. |
 | M31 | Turkish locale pass over the Conflict View | macOS | 2026-12-06 / 6ff9f41 (debug); re-check: 2026-12-06 / 6b4539d (debug) | **fail**, then **pass on re-check**: automated via AX, Turkish system locale. Copy: Conflicts section, row menu (with the mergetool disabled reason), Conflict View, banner and composer are Turkish in the formal register, git terms kept, "Bizimkini al" / "Onlarınkini al"; tooltips show the git commands (`git checkout --ours`, `git apply -`, `git mergetool --no-prompt`, `git merge --abort`). Fail at 960×600 (358 px centre column): the whole-file row did not wrap, so the view grew to 521 px and "Çözüldü olarak işaretle" sat under the Details panel, unclickable (same in English, "Mark Resolved"); banner "Merge'ü Commit Et" vs composer "Merge'ü commit et". **Re-check after 6b4539d**: with branches `feature/login-form` / `bugfix/session-timeout`, the view is 358 px, the row wraps to three lines, the footer counter takes its own line, every control lies inside the column and Mark Resolved answers hover with its tooltip; wide window with short names unchanged (one row); banner and composer both "Merge'ü Commit Et"; Edit Result focuses the result editor and Back to Choices returns focus to Edit Result. |
+| M32 | Full Tutorial run, Keep It, badge alignment, panel vs composer | macOS | | |
+| M33 | First launch with empty GIT_CONFIG_GLOBAL, identity setup, commit | macOS | | |
+| M34 | Settings Turkish + Dark persist, native menu Turkish, Cmd+K/J/, once, Edit menu | macOS | | |
+| M35 | External editor `code` from Finder launch, Show in Finder | macOS | | |
+| M36 | Mergetool picker `opendiff` with no merge.tool | macOS | | |
+| M37 | Linux Help button and Ctrl+, under Debian 12 | Linux | | |
