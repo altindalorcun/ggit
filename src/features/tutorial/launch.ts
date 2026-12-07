@@ -22,17 +22,31 @@ async function showPracticeTab(practice: PracticeRepository): Promise<void> {
   useTabs.getState().openTab(summary);
 }
 
+let launching: Promise<void> | null = null;
+
 /**
  * Starts the ggit Tutorial: a fresh Practice Repository and Mission 1, or, with one
- * running, the panel expanded and its tab in front.
+ * running, the panel expanded and its tab in front. A launch already under way is reused.
  */
-export async function launchTutorial(): Promise<void> {
-  const state = useTutorial.getState();
+export function launchTutorial(): Promise<void> {
+  launching ??= launch().finally(() => {
+    launching = null;
+  });
+  return launching;
+}
+
+async function launch(): Promise<void> {
   try {
+    const state = useTutorial.getState();
     if (state.status === "active" && state.practice !== null) {
       useTutorial.setState({ collapsed: false });
       await showPracticeTab(state.practice);
       return;
+    }
+    // A finished (or otherwise left-over) practice is cleaned up before a new one starts.
+    if (state.practice !== null) {
+      await endTutorial();
+      if (useTutorial.getState().practice !== null) return;
     }
     const practice = await createPracticeRepository();
     applyFacts(undefined);
@@ -50,14 +64,20 @@ export async function launchTutorial(): Promise<void> {
   }
 }
 
-/** Ends the Tutorial: closes the practice tab and deletes the Practice Repository. */
+/**
+ * Ends the Tutorial: closes the practice tab and deletes the Practice Repository. A tab
+ * that asks the user first (unsaved Conflict View work) holds everything: nothing is
+ * removed and the state stays as it was.
+ */
 export async function endTutorial(): Promise<void> {
   const { practice } = useTutorial.getState();
+  if (practice !== null) {
+    const tabId = practiceTabId(practice);
+    if (tabId !== undefined && !closeRepositoryTab(tabId)) return;
+  }
   applyFacts(undefined);
   useTutorial.setState({ status: "ended", practice: null, explaining: false });
   if (practice === null) return;
-  const tabId = practiceTabId(practice);
-  if (tabId !== undefined) closeRepositoryTab(tabId);
   queryClient.removeQueries({ queryKey: ["practice", practice.id] });
   try {
     await removePracticeRepository(practice.id);
@@ -69,5 +89,6 @@ export async function endTutorial(): Promise<void> {
 /** Starts over with a new Practice Repository. */
 export async function restartTutorial(): Promise<void> {
   await endTutorial();
+  if (useTutorial.getState().practice !== null) return;
   await launchTutorial();
 }
