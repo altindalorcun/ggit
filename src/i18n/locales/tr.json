@@ -178,7 +178,7 @@
     "commitMerge": "Merge'ü Commit Et",
     "commitMergeHint": "Merge'ü stage edilmiş değişiklikler ve bu mesajla commit edin",
     "conflictsLeft": "Önce tüm çakışmaları çözün",
-    "rebasing": "Stage edilmiş değişikliklerinizi Rebase'e Devam Et commit eder"
+    "rebasing": "Stage edilmiş değişiklikleriniz Rebase'e Devam Et ile commit edilir"
   },
   "sidebar": {
     "label": "Branch'ler, tag'ler ve stash'ler",

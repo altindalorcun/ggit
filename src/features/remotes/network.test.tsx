@@ -36,6 +36,9 @@ vi.mock("../../ipc/repo", () => ({
   planPull: vi.fn(),
   planPush: vi.fn(),
   planRememberPull: vi.fn(),
+  planRebaseContinue: vi.fn(),
+  planMergeAbort: vi.fn(),
+  planRebaseAbort: vi.fn(),
   planStashPop: vi.fn(),
   runPlan: vi.fn(),
   cancelPlan: vi.fn(),
@@ -312,6 +315,31 @@ describe("Fetch, Pull and Push in the toolbar", () => {
     await user.click(within(dialog).getByRole("button", { name: "Rebase" }));
     await waitFor(() => expect(planPull).toHaveBeenCalledWith("/r/a", "rebase"));
     expect(planRememberPull).not.toHaveBeenCalled();
+  });
+
+  it("words a pull that stopped in a rebase as a rebase, with the conflicted count", async () => {
+    const user = userEvent.setup();
+    const button = renderApp();
+    await waitFor(() => expect(button("Pull")).not.toHaveAttribute("aria-disabled"));
+    vi.mocked(getRefs).mockResolvedValue(refs({ operation: "rebasing", conflictedCount: 2 }));
+    vi.mocked(runPlan).mockRejectedValueOnce({ kind: "mergeConflict", message: "CONFLICT" });
+
+    await user.click(button("Pull"));
+    expect(
+      await screen.findByText("Rebase stopped with conflicts in 2 files."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Merge stopped/)).not.toBeInTheDocument();
+  });
+
+  it("words a pull that stopped in a merge as a merge, with the conflicted count", async () => {
+    const user = userEvent.setup();
+    const button = renderApp();
+    await waitFor(() => expect(button("Pull")).not.toHaveAttribute("aria-disabled"));
+    vi.mocked(getRefs).mockResolvedValue(refs({ operation: "merging", conflictedCount: 1 }));
+    vi.mocked(runPlan).mockRejectedValueOnce({ kind: "mergeConflict", message: "CONFLICT" });
+
+    await user.click(button("Pull"));
+    expect(await screen.findByText("Merge stopped with conflicts in 1 file.")).toBeInTheDocument();
   });
 
   it("toasts a rejected push with a Pull action", async () => {

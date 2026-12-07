@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { RepoTab } from "../../app/store/tabs";
 import { toast } from "../../design/primitives";
@@ -8,9 +9,11 @@ import type { IpcError } from "../../ipc/errors";
 import { planFetchAll, planPull, planPush, planRememberPull } from "../../ipc/repo";
 import { displayOutput } from "../actions/commandText";
 import { useActionDialogs } from "../actions/dialogs";
+import { refsAfterWrite } from "../actions/useTabWrite";
 import { isExecuted, useGitAction } from "../actions/useGitAction";
 import type { GitActionOutcome } from "../actions/useGitAction";
 import { toastMergeConflict } from "../merge/outcome";
+import { refsChangedThrough } from "../repo/generation";
 import { useRefs } from "../repo/useRefs";
 import { useNetworkAction } from "./useNetworkAction";
 
@@ -31,6 +34,7 @@ export function headUpstream(refs: RefsSnapshot | undefined): string | null {
  */
 export function useRemoteWrites(tab: RepoTab) {
   const { t } = useTranslation();
+  const client = useQueryClient();
   const repoId = tab.repoId;
   const { run } = useNetworkAction(repoId);
   const { run: runWrite } = useGitAction(repoId);
@@ -48,7 +52,10 @@ export function useRemoteWrites(tab: RepoTab) {
   function pull(mode: PullMode = "configured", returnFocus?: ReturnFocus) {
     if (repoId === null) return Promise.resolve("unavailable");
     const upstream = headUpstream(refs) ?? "";
-    return run("pull", () => planPull(repoId, mode), {
+    // Refs events up to here may predate the pull; only a newer one is its result.
+    const baseline = refsChangedThrough(repoId);
+    let conflicted = false;
+    const outcome = run("pull", () => planPull(repoId, mode), {
       successMessage: t("remotes.done.pull"),
       returnFocus,
       onError: (e: IpcError) => {
@@ -57,11 +64,19 @@ export function useRemoteWrites(tab: RepoTab) {
           return true;
         }
         if (e.kind === "mergeConflict") {
-          toastMergeConflict(null, t);
+          conflicted = true;
           return true;
         }
         return false;
       },
+    });
+    return outcome.then(async (result) => {
+      if (conflicted) {
+        // Merge or rebase, as git left it: the wording follows the refs read after the pull.
+        const fresh = await refsAfterWrite(client, repoId, baseline + 1, null);
+        toastMergeConflict(fresh?.conflictedCount ?? null, t, fresh?.operation);
+      }
+      return result;
     });
   }
 

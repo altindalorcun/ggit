@@ -27,7 +27,7 @@ import { isExecuted, useGitAction } from "./useGitAction";
  * the write's `generation`, the event that follows leaves them as they are. `null` when
  * they can't be read.
  */
-async function refsAfterWrite(
+export async function refsAfterWrite(
   client: QueryClient,
   repoId: string,
   seen: number,
