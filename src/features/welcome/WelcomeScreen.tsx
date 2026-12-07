@@ -8,6 +8,7 @@ import markDark from "../../assets/brand/logo-mark-dark.svg";
 import markLight from "../../assets/brand/logo-mark.svg";
 import { Button, IconButton } from "../../design/primitives";
 import { spring, useReducedMotionSafe } from "../../design/motion";
+import { SetupStep } from "../first-run/SetupStep";
 import { useRecentRepos } from "../repo/recent";
 import { useOpenRepository } from "../repo/useOpenRepository";
 import { WELCOME_FIRST_ACTION_ID } from "./ids";
@@ -73,6 +74,8 @@ export function WelcomeScreen() {
         </h1>
         <p className={styles.subtitle}>{t("welcome.subtitle")}</p>
       </div>
+
+      <SetupStep />
 
       <ul className={styles.actions} aria-label={t("welcome.actions")}>
         {actions.map(({ icon: Icon, label, hint, onClick }, index) => (

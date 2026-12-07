@@ -4,6 +4,12 @@ import type { AppInfo } from "../../ipc/bindings/AppInfo";
 import type { GitStatus } from "../../ipc/bindings/GitStatus";
 import { appInfo, reprobeGit } from "../../ipc/commands";
 
+/** `git version 2.24.1 (Apple Git-1)` → `2.24.1`. */
+export function gitVersionNumber(raw: string | null): string {
+  const rest = (raw ?? "").trim().replace(/^git version\s+/, "");
+  return rest.split(/\s+/)[0] ?? "";
+}
+
 /** Re-check delays while the backend is still probing git; the last one repeats. */
 const PROBE_BACKOFF_MS = [250, 500, 1000, 2000] as const;
 

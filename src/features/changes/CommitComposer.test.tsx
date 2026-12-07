@@ -26,6 +26,7 @@ import { GitActionHost } from "../actions/GitActionHost";
 import { useGitActionStore } from "../actions/useGitAction";
 import { resetGitReadiness } from "../git/useGitReady";
 import { WIP, useSelection } from "../graph/selection";
+import { useIdentityDialog } from "../first-run/useIdentity";
 import { useSettings } from "../settings/store";
 import { useCommitDraft } from "./commitDraft";
 import { CommitComposer } from "./CommitComposer";
@@ -142,6 +143,7 @@ describe("CommitComposer", () => {
   });
 
   beforeEach(() => {
+    useIdentityDialog.setState({ open: false });
     resetGitReadiness();
     useGitActionStore.setState({ pending: null, busy: false });
     useSettings.setState({ showCommandPreview: false });
@@ -589,6 +591,21 @@ describe("CommitComposer", () => {
 
     await user.type(summary(), "!");
     expect(screen.queryByText('git config --global user.name "Your Name"')).not.toBeInTheDocument();
+  });
+
+  it("offers Set Up Identity… next to the commands, and clears the help once it is saved", async () => {
+    vi.mocked(runPlan).mockRejectedValue({ kind: "identityMissing", message: "who?" });
+    const { user } = renderComposer();
+    await settled();
+    await user.type(summary(), "Fix");
+    await user.click(commitButton());
+    const help = await screen.findByRole("alert");
+    await user.click(within(help).getByRole("button", { name: "Set Up Identity…" }));
+    expect(useIdentityDialog.getState().open).toBe(true);
+    act(() => useIdentityDialog.getState().saved());
+    await waitFor(() =>
+      expect(screen.queryByText(/Git doesn't know who you are yet/)).not.toBeInTheDocument(),
+    );
   });
 
   it("clears the identity help on the next successful commit", async () => {

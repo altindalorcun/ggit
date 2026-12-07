@@ -173,12 +173,13 @@
     "committed": "{{id}} commit edildi",
     "committedNoId": "Commit edildi",
     "identityTitle": "Git henüz kim olduğunuzu bilmiyor",
-    "identityHint": "Bu komutları kendi adınız ve e-postanızla bir terminalde çalıştırın, sonra yeniden commit edin.",
+    "identityHint": "Buradan ayarlayın veya bir terminalde bu komutları kendi adınız ve e-postanızla çalıştırın, sonra yeniden commit yapın.",
     "copyCommands": "Komutları kopyala",
     "commitMerge": "Merge'ü Commit Et",
     "commitMergeHint": "Merge'ü stage edilmiş değişiklikler ve bu mesajla commit edin",
     "conflictsLeft": "Önce tüm çakışmaları çözün",
-    "rebasing": "Stage edilmiş değişiklikleriniz Rebase'e Devam Et ile commit edilir"
+    "rebasing": "Stage edilmiş değişiklikleriniz Rebase'e Devam Et ile commit edilir",
+    "setUpIdentity": "Kimliği Ayarla…"
   },
   "sidebar": {
     "label": "Branch'ler, tag'ler ve stash'ler",
@@ -907,5 +908,38 @@
     "continue": "Devam Et",
     "accept": "Kabul Et",
     "reject": "Reddet"
+  },
+  "firstRun": {
+    "setup": {
+      "missingTitle": "Git bulunamadı",
+      "missingBody": "ggit için Git kurulu olmalı. Bir terminalde bunlardan birini çalıştırın, sonra yeniden deneyin.",
+      "tooOldTitle": "Git {{version}} çok eski",
+      "tooOldBody": "ggit için Git 2.30 veya daha yenisi gerekir. Bunlardan biriyle güncelleyin, sonra yeniden deneyin.",
+      "windowsHint": "git-scm.com adresinden Git for Windows'u indirip kurun, sonra yeniden deneyin.",
+      "commands": "Kurulum komutları",
+      "copy": "Kopyala",
+      "copyCommand": "{{command}} komutunu kopyala",
+      "identityTitle": "Git'e kim olduğunuzu söyleyin",
+      "identityBody": "Her commit bir ad ve e-posta kaydeder. Bir kez ayarlayın; ggit bunları tüm repolarınızda kullanır.",
+      "identityAction": "Kimliği Ayarla…"
+    },
+    "identity": {
+      "title": "Kimliği Ayarla",
+      "description": "Git bu ad ve e-postayı yaptığınız her commit'e yazar. Genel (global) Git yapılandırmanıza kaydedilir.",
+      "name": "Ad",
+      "email": "E-posta",
+      "namePlaceholder": "Ada Lovelace",
+      "emailPlaceholder": "ada@example.com",
+      "emailNote": "Bu bir e-posta adresine benzemiyor. Yine de kaydedebilirsiniz.",
+      "save": "Kaydet",
+      "saved": "Kimlik kaydedildi",
+      "problems": {
+        "empty": "{{field}} boş olamaz.",
+        "tooLong": "{{field}} çok uzun (en fazla 256 karakter).",
+        "controlChar": "{{field}} satır sonu veya denetim karakteri içeremez.",
+        "angleBracket": "{{field}} < veya > içeremez.",
+        "whitespace": "{{field}} boşluk içeremez."
+      }
+    }
   }
 }

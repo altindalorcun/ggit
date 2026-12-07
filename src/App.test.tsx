@@ -31,9 +31,22 @@ describe("App", () => {
 
   beforeEach(() => {
     backlog = [];
-    mockIPC((cmd) => (cmd === "command_log_backlog" ? backlog : undefined), {
-      shouldMockEvents: true,
-    });
+    mockIPC(
+      (cmd) => {
+        if (cmd === "command_log_backlog") return backlog;
+        if (cmd === "app_info") {
+          return {
+            appVersion: "0.1.0",
+            gitStatus: "ready",
+            gitVersion: "git version 2.47.0",
+            platform: "macos",
+          };
+        }
+        if (cmd === "get_identity") return { name: "Ada", email: "ada@example.com" };
+        return undefined;
+      },
+      { shouldMockEvents: true },
+    );
     useCommandLog.setState({ entries: [], open: false });
   });
 
