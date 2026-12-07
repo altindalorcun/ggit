@@ -51,6 +51,8 @@ pub fn run() {
             commands::app::reprobe_git,
             commands::app::command_log_backlog,
             commands::app::answer_askpass,
+            commands::app::get_identity,
+            commands::app::plan_set_identity,
             commands::repo::open_repository,
             commands::repo::close_repository,
             commands::repo::get_refs,

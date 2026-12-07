@@ -64,8 +64,9 @@ pub fn check_url(url: &str) -> UrlCheck {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct DetachedResult {
-    /// The new repository; the UI opens it as a Repository Tab.
-    pub repo_path: String,
+    /// The new repository; the UI opens it as a Repository Tab. `None` for a plan that
+    /// makes none (the global identity).
+    pub repo_path: Option<String>,
 }
 
 /// What a stored clone or init plan checks again right before it runs.
@@ -73,6 +74,11 @@ pub struct DetachedResult {
 pub(crate) enum Detached {
     Clone(CloneDest),
     Init(PathBuf),
+    /// The name and email of a `config --global` identity plan.
+    Identity {
+        name: String,
+        email: String,
+    },
 }
 
 /// A streamed operation (network or mergetool) running now: from `run_plan` taking its
@@ -338,7 +344,18 @@ impl Sessions {
         Ok(self.issue_detached(plan, Detached::Init(dir)))
     }
 
-    /// Runs a clone or init plan once (`planExpired` for an unknown, used or expired
+    /// Plans `git config --global user.name|user.email`.
+    pub async fn plan_set_identity(
+        &self,
+        name: String,
+        email: String,
+    ) -> Result<OpPlanView, AppError> {
+        let (n, e) = (name.clone(), email.clone());
+        let plan = blocking(move || ops::plan_set_identity(&n, &e)).await?;
+        Ok(self.issue_detached(plan, Detached::Identity { name, email }))
+    }
+
+    /// Runs a clone, init or identity plan once (`planExpired` for an unknown, used or expired
     /// id) and returns the new repository's path.
     ///
     /// A clone checks its destination again right before git starts (changed since the
@@ -373,7 +390,7 @@ impl Sessions {
                     }
                 }
                 result.map(|()| DetachedResult {
-                    repo_path: dest.path.to_string_lossy().into_owned(),
+                    repo_path: Some(dest.path.to_string_lossy().into_owned()),
                 })
             }
             Detached::Init(dir) => {
@@ -390,8 +407,24 @@ impl Sessions {
                     .await
                     .map_err(|e| exec_error(taken.plan.kind, e))?;
                 Ok(DetachedResult {
-                    repo_path: dir.to_string_lossy().into_owned(),
+                    repo_path: Some(dir.to_string_lossy().into_owned()),
                 })
+            }
+            Detached::Identity { name, email } => {
+                let rebuilt = blocking(move || ops::plan_set_identity(&name, &email)).await?;
+                if rebuilt != taken.plan {
+                    return Err(AppError::PlanExpired(
+                        "the identity changed since the preview; review it again".into(),
+                    ));
+                }
+                // Home when there is one; `git config --global` needs no repository.
+                let cwd = std::env::home_dir()
+                    .filter(|h| h.is_dir())
+                    .unwrap_or_else(std::env::temp_dir);
+                ops::execute(cli, &cwd, None, &taken.plan)
+                    .await
+                    .map_err(|e| exec_error(taken.plan.kind, e))?;
+                Ok(DetachedResult { repo_path: None })
             }
         }
     }
@@ -1030,6 +1063,35 @@ exec sleep 30"#;
         tokio::spawn(async move { s.run_detached_plan(&plan_id, &cli, None).await })
     }
 
+    // A fake `git` records its argv; the real one would write the user's ~/.gitconfig.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_identity_plan_runs_two_config_commands_and_returns_no_path() {
+        let n = net().await;
+        let fake = FakeGit::new(r#"printf '%s\n' "$*" >> "$DIR/argv""#);
+        let plan =
+            n.s.plan_set_identity("  -İlker Şahin ".into(), "i@e.com".into())
+                .await
+                .unwrap();
+        assert_eq!(plan.commands.len(), 2);
+        let done =
+            n.s.run_detached_plan(&plan.plan_id, &fake.cli, None)
+                .await
+                .unwrap();
+        assert_eq!(done.repo_path, None);
+        let argv = std::fs::read_to_string(fake.file("argv")).unwrap();
+        assert_eq!(
+            argv,
+            "config --global user.name -İlker Şahin\nconfig --global user.email i@e.com\n"
+        );
+        assert_eq!(
+            kind(n.s.run_detached_plan(&plan.plan_id, &fake.cli, None).await),
+            K::PlanExpired
+        );
+        let bad = n.s.plan_set_identity("a\nb".into(), "i@e.com".into()).await;
+        assert_eq!(kind(bad), K::InvalidIdentity);
+    }
+
     // A fake `git` is a shell script.
     #[cfg(unix)]
     #[tokio::test]
@@ -1122,9 +1184,9 @@ exit 1"#,
             n.s.run_detached_plan(&plan.plan_id, &n.cli, None)
                 .await
                 .unwrap();
-        assert_eq!(done.repo_path, path_str(&dest));
+        assert_eq!(done.repo_path.as_deref(), Some(path_str(&dest).as_str()));
         assert!(dest.join(".git").is_dir());
-        let opened = n.s.open(done.repo_path).await.unwrap();
+        let opened = n.s.open(done.repo_path.unwrap()).await.unwrap();
         assert!(opened.id.ends_with("klon ş"));
         assert!(n.rec.progress().iter().all(|e| e.repo_id.is_none()));
         assert_eq!(
@@ -1138,7 +1200,7 @@ exit 1"#,
             n.s.run_detached_plan(&plan.plan_id, &n.cli, None)
                 .await
                 .unwrap();
-        assert_eq!(done.repo_path, path_str(&dir));
+        assert_eq!(done.repo_path.as_deref(), Some(path_str(&dir).as_str()));
         assert!(dir.join(".git").is_dir());
         // A folder that became a repository after the preview is refused.
         let other = parent.path().join("other");

@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { CommandLogEntry } from "./bindings/CommandLogEntry";
 import type { AppInfo } from "./bindings/AppInfo";
+import type { Identity } from "./bindings/Identity";
+import type { OpPlanView } from "./bindings/OpPlanView";
 
 export function appInfo(): Promise<AppInfo> {
   return invoke<AppInfo>("app_info");
@@ -22,4 +24,17 @@ export function commandLogBacklog(): Promise<CommandLogEntry[]> {
  */
 export function answerAskpass(requestId: string, answer: string | null): Promise<void> {
   return invoke<void>("answer_askpass", { requestId, answer });
+}
+
+/** The global `user.name` / `user.email`; a missing or blank value is `null`. */
+export function getIdentity(): Promise<Identity> {
+  return invoke<Identity>("get_identity");
+}
+
+/**
+ * Plans `git config --global user.name|user.email`. Run it with `runDetachedPlan`,
+ * which resolves to `{ repoPath: null }`; `invalidIdentity` names the field and problem.
+ */
+export function planSetIdentity(name: string, email: string): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_set_identity", { name, email });
 }

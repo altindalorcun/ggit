@@ -12,7 +12,8 @@ vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }))
 const info = (gitStatus: AppInfo["gitStatus"]): AppInfo => ({
   appVersion: "0.1.0",
   gitStatus,
-  gitVersion: gitStatus === "ready" ? "2.47.0" : null,
+  gitVersion:
+    gitStatus === "ready" ? "2.47.0" : gitStatus === "tooOld" ? "git version 2.24.1" : null,
   platform: "macos",
 });
 
@@ -54,6 +55,23 @@ describe("GitStatusBanner", () => {
     expect(reprobeGit).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByTestId("git")).toHaveTextContent("ready:true"));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("says git is too old, with its version, and retries the probe", async () => {
+    vi.mocked(appInfo).mockResolvedValue(info("tooOld"));
+    vi.mocked(reprobeGit).mockResolvedValue(info("ready"));
+    const user = userEvent.setup();
+    render(
+      <>
+        <GitStatusBanner />
+        <Status />
+      </>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Git 2.24.1 is too old. ggit needs Git 2.30 or newer.");
+    expect(screen.getByTestId("git")).toHaveTextContent("tooOld:false");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByTestId("git")).toHaveTextContent("ready:true"));
   });
 
   it("shows nothing once git is ready", async () => {

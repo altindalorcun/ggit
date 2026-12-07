@@ -467,7 +467,8 @@ pub async fn plan_init(state: State<'_, AppState>, dir: String) -> Result<OpPlan
     state.sessions.plan_init(dir).await
 }
 
-/// Runs a clone or init plan, once; resolves to the new repository's path.
+/// Runs a clone, init or identity plan, once; resolves to the new repository's path
+/// (`null` for the identity).
 #[tauri::command]
 pub async fn run_detached_plan(
     state: State<'_, AppState>,

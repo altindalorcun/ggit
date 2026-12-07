@@ -447,6 +447,7 @@
       "noUpstream": "This branch has no upstream branch.",
       "notRebasing": "No rebase is in progress.",
       "alreadyRepository": "This folder is already a Git repository.",
+      "invalidIdentity": "This name or email can't be used. Check it and try again.",
       "notConflicted": "This file has no conflicts anymore.",
       "conflictsRemain": "Some files are still conflicted. Resolve them first.",
       "unstagedChanges": "Some tracked files have unstaged changes. Stage or discard them first.",
@@ -472,6 +473,7 @@
   },
   "git": {
     "missing": "Git was not found. ggit needs Git installed.",
+    "tooOld": "Git {{version}} is too old. ggit needs Git 2.30 or newer.",
     "checking": "Checking Git…"
   },
   "repoEvents": {

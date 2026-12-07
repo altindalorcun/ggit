@@ -103,6 +103,10 @@ pub enum ErrorKind {
     MergetoolUnavailable,
     /// The external mergetool exited without resolving the file (it stays conflicted).
     MergetoolFailed,
+    // First run (Phase 6)
+    /// A name or email for the global identity was refused before git ran; the message
+    /// carries `name:<problem>` or `email:<problem>`.
+    InvalidIdentity,
     // GitError
     /// The git executable is missing (not on PATH).
     GitNotFound,

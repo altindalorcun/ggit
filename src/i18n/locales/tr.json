@@ -447,6 +447,7 @@
       "noUpstream": "Bu branch'in upstream'i yok.",
       "notRebasing": "Devam eden bir rebase yok.",
       "alreadyRepository": "Bu klasör zaten bir Git reposu.",
+      "invalidIdentity": "Bu ad ya da e-posta kullanılamaz. Denetleyip yeniden deneyin.",
       "notConflicted": "Bu dosyada artık çakışma yok.",
       "conflictsRemain": "Bazı dosyalarda hâlâ çakışma var. Önce bunları çözün.",
       "unstagedChanges": "Bazı izlenen dosyalarda stage edilmemiş değişiklikler var. Önce bunları stage edin veya atın.",
@@ -472,6 +473,7 @@
   },
   "git": {
     "missing": "Git bulunamadı. ggit'in çalışması için Git kurulu olmalı.",
+    "tooOld": "Git {{version}} çok eski. ggit için Git 2.30 veya daha yenisi gerekir.",
     "checking": "Git denetleniyor…"
   },
   "repoEvents": {

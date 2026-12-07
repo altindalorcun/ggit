@@ -5,6 +5,7 @@
  */
 export type DetachedResult = { 
 /**
- * The new repository; the UI opens it as a Repository Tab.
+ * The new repository; the UI opens it as a Repository Tab. `None` for a plan that
+ * makes none (the global identity).
  */
-repoPath: string, };
+repoPath: string | null, };

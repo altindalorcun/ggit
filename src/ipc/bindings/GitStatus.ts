@@ -3,4 +3,4 @@
 /**
  * Git readiness as reported to the UI.
  */
-export type GitStatus = "probing" | "missing" | "ready";
+export type GitStatus = "probing" | "missing" | "tooOld" | "ready";

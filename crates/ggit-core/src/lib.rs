@@ -5,6 +5,7 @@ pub mod conflict;
 pub mod diff;
 pub mod error;
 pub mod graph;
+pub mod identity;
 pub mod ignore;
 pub mod ops;
 pub mod paths;

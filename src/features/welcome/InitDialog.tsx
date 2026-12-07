@@ -70,6 +70,11 @@ export function InitDialog({ open, fromNewTab, onClose }: RepoDialogProps) {
       });
       if (result === null) return;
       onClose();
+      // A clone or init plan always makes a repository; null only comes from other plans.
+      if (result.repoPath === null) {
+        console.error("ggit: the plan returned no repository path");
+        return;
+      }
       await openRepository(result.repoPath, { replaceNewTab: fromNewTab });
     } finally {
       setBusy(false);

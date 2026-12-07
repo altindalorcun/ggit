@@ -519,6 +519,7 @@ fn runner_for(plan: &OpPlan, cli: &GitCli) -> GitCli {
         | OpKind::Push
         | OpKind::Clone
         | OpKind::Init
+        | OpKind::Identity
         | OpKind::Mergetool => cli.clone(),
     }
 }
@@ -881,7 +882,7 @@ fn invalidation_for(kind: OpKind, outcome: Result<(), ErrorKind>) -> InvalidateS
             | OpKind::Resolve
             | OpKind::Mergetool => (true, true, false),
             OpKind::Remote => (true, false, true),
-            OpKind::Clone | OpKind::Init => (false, false, false),
+            OpKind::Clone | OpKind::Init | OpKind::Identity => (false, false, false),
         },
         Err(e) => (
             matches!(e, ErrorKind::MergeConflict | ErrorKind::StashConflict)
