@@ -1500,6 +1500,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "ts-rs",
+ "uuid",
  "which",
 ]
 
