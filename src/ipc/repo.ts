@@ -11,6 +11,7 @@ import type { ExecResult } from "./bindings/ExecResult";
 import type { FileDiff } from "./bindings/FileDiff";
 import type { GraphPage } from "./bindings/GraphPage";
 import type { HunkChoice } from "./bindings/HunkChoice";
+import type { GuiMergetool } from "./bindings/GuiMergetool";
 import type { MergetoolConfig } from "./bindings/MergetoolConfig";
 import type { OperationState } from "./bindings/OperationState";
 import type { OpPlanView } from "./bindings/OpPlanView";
@@ -364,12 +365,33 @@ export function getMergetoolConfig(id: string): Promise<MergetoolConfig> {
  * Opens the conflicted `path` in the external mergetool (`git mergetool --no-prompt`).
  * `runPlan` runs it streamed like a network operation: it waits for the tool, holds other
  * writes until the tool exits, and `cancelPlan(planId)` kills the tool. Refused with
- * `mergetoolUnavailable` (no tool configured, or one that needs a terminal) or
+ * `tool`: the one picked in Settings (`null`: git's configured one). Refused with
+ * `mergetoolUnavailable` (no tool configured or picked, or one that needs a terminal) or
  * `conflictUnsupported` (a delete/modify conflict, a symlink or a submodule); the run fails
  * with `mergetoolFailed` when the tool exits without resolving the file.
  */
-export function planMergetool(id: string, path: string): Promise<OpPlanView> {
-  return invoke<OpPlanView>("plan_mergetool", { id, path });
+export function planMergetool(
+  id: string,
+  path: string,
+  tool: GuiMergetool | null,
+): Promise<OpPlanView> {
+  return invoke<OpPlanView>("plan_mergetool", { id, path, tool });
+}
+
+/**
+ * Opens the working-tree file `path` (repo-relative) with the editor `command` (split into
+ * words by the backend, no shell; the file is the last argument), or with the system's
+ * default app when `command` is blank. Returns once the editor started. Rejects with
+ * `editorFailed` (not found, not startable), `invalidEditorCommand` (unclosed quote) or
+ * `invalidPath`.
+ */
+export function openInEditor(repoId: string, path: string, command: string): Promise<void> {
+  return invoke<void>("open_in_editor", { repoId, path, command });
+}
+
+/** Shows the working-tree file `path` (repo-relative) in Finder, Files or Explorer. */
+export function revealInFolder(repoId: string, path: string): Promise<void> {
+  return invoke<void>("reveal_in_folder", { repoId, path });
 }
 
 /**

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { SETTINGS_STORAGE_KEY, useSettings } from "./store";
+import { GUI_MERGETOOLS, SETTINGS_STORAGE_KEY, useSettings } from "./store";
 
 const DEFAULTS_FOR_TEST = {
   language: "system",
@@ -65,6 +65,21 @@ describe("settings store", () => {
     expect((await rehydrateWith({ mergetool: "vimdiff" })).mergetool).toBe("gitConfig");
     expect((await rehydrateWith({ cloneDirectory: "relative/x" })).cloneDirectory).toBeNull();
     expect((await rehydrateWith({ editorCommand: 7 })).editorCommand).toBe("");
+  });
+
+  it("accepts a known mergetool and rejects a terminal one", async () => {
+    expect((await rehydrateWith({ mergetool: "meld" })).mergetool).toBe("meld");
+    useSettings.getState().setMergetool("vscode");
+    expect(useSettings.getState().mergetool).toBe("vscode");
+    // @ts-expect-error not a GuiMergetool
+    useSettings.getState().setMergetool("vimdiff");
+    expect(useSettings.getState().mergetool).toBe("gitConfig");
+  });
+
+  it("keeps the mergetool list in step with the backend's GuiMergetool type", () => {
+    expect(GUI_MERGETOOLS).toHaveLength(18);
+    expect(new Set(GUI_MERGETOOLS).size).toBe(18);
+    expect(GUI_MERGETOOLS).not.toContain("vimdiff");
   });
 
   it("keeps valid values", async () => {

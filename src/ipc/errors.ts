@@ -67,6 +67,8 @@ const ERROR_KINDS: Record<ErrorKind, true> = {
   conflictUnsupported: true,
   mergetoolUnavailable: true,
   mergetoolFailed: true,
+  invalidEditorCommand: true,
+  editorFailed: true,
   busy: true,
 };
 

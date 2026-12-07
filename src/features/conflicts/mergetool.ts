@@ -2,6 +2,12 @@ import { create } from "zustand";
 import type { ConflictFile } from "../../ipc/bindings/ConflictFile";
 import { useDiffView } from "../commit-detail/diffStore";
 import { WIP } from "../graph/selection";
+import type { GuiMergetool, MergetoolSetting } from "../settings/store";
+
+/** The tool to pass to the backend: the one picked in Settings, `null` for git's own config. */
+export function pickedMergetool(setting: MergetoolSetting): GuiMergetool | null {
+  return setting === "gitConfig" ? null : setting;
+}
 
 /**
  * Whether git's mergetool can open `file`: a conflict with both sides' content (both

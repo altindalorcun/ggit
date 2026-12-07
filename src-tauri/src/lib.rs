@@ -30,6 +30,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             use tauri::Manager;
             app.manage(state::AppState::new());
@@ -108,6 +109,8 @@ pub fn run() {
             commands::ops::plan_init,
             commands::ops::run_detached_plan,
             commands::ops::cancel_plan,
+            commands::files::open_in_editor,
+            commands::files::reveal_in_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

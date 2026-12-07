@@ -19,6 +19,8 @@ import {
   getMergetoolConfig,
   getOperationState,
   getStatus,
+  openInEditor,
+  revealInFolder,
   planTakeSide,
   planMarkResolved,
   planDiscard,
@@ -65,6 +67,8 @@ vi.mock("../../ipc/repo", () => ({
   getConflict: vi.fn(),
   getOperationState: vi.fn(),
   getMergetoolConfig: vi.fn(),
+  openInEditor: vi.fn(),
+  revealInFolder: vi.fn(),
 }));
 vi.mock("../../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
 vi.mock("../../design/platform", () => ({ isMac: () => true, isWindows: () => false }));
@@ -184,6 +188,11 @@ describe("ChangesPanel", () => {
     });
     vi.mocked(getMergetoolConfig).mockResolvedValue({ tool: "meld", gui: false });
     vi.mocked(getConflict).mockImplementation(async (_id, path) => conflictFile(path));
+    vi.mocked(openInEditor).mockReset();
+    vi.mocked(openInEditor).mockResolvedValue(undefined);
+    vi.mocked(revealInFolder).mockReset();
+    vi.mocked(revealInFolder).mockResolvedValue(undefined);
+    useSettings.setState({ editorCommand: "" });
   });
 
   afterEach(() => {
@@ -390,7 +399,14 @@ describe("ChangesPanel", () => {
         within(menu)
           .getAllByRole("menuitem")
           .map((i) => i.textContent),
-      ).toEqual(["Take Ours", "Take Theirs", "Mark Resolved", "Open in Mergetool"]),
+      ).toEqual([
+        "Take Ours",
+        "Take Theirs",
+        "Mark Resolved",
+        "Open in Mergetool",
+        "Open in Editor",
+        "Show in Finder",
+      ]),
     );
     await waitFor(() =>
       expect(within(menu).getByRole("menuitem", { name: "Take Ours" })).not.toHaveAttribute(
@@ -489,6 +505,60 @@ describe("ChangesPanel", () => {
         "1 file couldn't be checked for conflict markers. Mark it resolved anyway?",
       );
       expect(planMarkResolved).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("file menu", () => {
+    const SPACED: WorkingStatus = {
+      ...STATUS,
+      unstaged: [{ path: "a b.txt", oldPath: null, kind: "modified" }],
+      staged: [{ path: "docs/guide.md", oldPath: null, kind: "modified" }],
+      untracked: [],
+    };
+
+    it("Open in Editor passes the editor setting and the repo-relative path", async () => {
+      vi.mocked(getStatus).mockResolvedValue(SPACED);
+      useSettings.setState({ editorCommand: "code" });
+      const user = userEvent.setup();
+      renderPanel();
+      await screen.findByRole("region", { name: /Unstaged/ });
+      await user.pointer({ keys: "[MouseRight]", target: row("a b.txt") });
+      const menu = await screen.findByRole("menu");
+      await user.click(within(menu).getByRole("menuitem", { name: "Open in Editor" }));
+      expect(openInEditor).toHaveBeenCalledWith("/r/a", "a b.txt", "code");
+    });
+
+    it("Show in Finder reveals the file; the Menu key reaches staged rows too", async () => {
+      vi.mocked(getStatus).mockResolvedValue(SPACED);
+      const user = userEvent.setup();
+      renderPanel();
+      await screen.findByRole("region", { name: /Unstaged/ });
+      await screen.findByText("guide.md");
+      row("docs/guide.md").focus();
+      await user.keyboard("{ContextMenu}");
+      const menu = await screen.findByRole("menu");
+      await user.click(within(menu).getByRole("menuitem", { name: "Show in Finder" }));
+      expect(revealInFolder).toHaveBeenCalledWith("/r/a", "docs/guide.md");
+    });
+
+    it("a failed launch is reported, not thrown", async () => {
+      vi.mocked(getStatus).mockResolvedValue(SPACED);
+      vi.mocked(openInEditor).mockRejectedValue({ kind: "editorFailed", message: "nope: x" });
+      const user = userEvent.setup();
+      renderPanel();
+      await screen.findByRole("region", { name: /Unstaged/ });
+      await user.pointer({ keys: "[MouseRight]", target: row("a b.txt") });
+      const menu = await screen.findByRole("menu");
+      await user.click(within(menu).getByRole("menuitem", { name: "Open in Editor" }));
+      expect(await screen.findByText(/couldn't start your editor/i)).toBeInTheDocument();
+    });
+
+    it("leaves a deleted file out (there is nothing to open)", async () => {
+      const user = userEvent.setup();
+      renderPanel();
+      await ready();
+      await user.pointer({ keys: "[MouseRight]", target: row("src/gone.ts") });
+      expect(screen.queryByRole("menuitem", { name: "Open in Editor" })).toBeNull();
     });
   });
 

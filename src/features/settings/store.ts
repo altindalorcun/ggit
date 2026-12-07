@@ -1,16 +1,42 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { Language } from "../../i18n";
+import type { GuiMergetool } from "../../ipc/bindings/GuiMergetool";
 
 export const SETTINGS_STORAGE_KEY = "ggit.settings.v1";
 
 export type LanguageSetting = "system" | Language;
 export type ThemeSetting = "system" | "light" | "dark";
 
-/** The external merge tools ggit can start by name. Task 6.4 fills this from the backend's list. */
-export const GUI_MERGETOOLS = [] as const;
-export type GuiMergetool = (typeof GUI_MERGETOOLS)[number];
+/**
+ * The external merge tools ggit can start by name: the backend's `GUI_MERGETOOLS`, in the
+ * same order. `satisfies` and the `Missing` check fail to compile when the two drift.
+ */
+export const GUI_MERGETOOLS = [
+  "araxis",
+  "bc",
+  "bc3",
+  "bc4",
+  "deltawalker",
+  "diffmerge",
+  "diffuse",
+  "ecmerge",
+  "guiffy",
+  "gvimdiff",
+  "kdiff3",
+  "meld",
+  "opendiff",
+  "p4merge",
+  "smerge",
+  "tkdiff",
+  "vscode",
+  "xxdiff",
+] as const satisfies readonly GuiMergetool[];
+type Missing = Exclude<GuiMergetool, (typeof GUI_MERGETOOLS)[number]>;
+const _allToolsListed: [Missing] extends [never] ? true : never = true;
+void _allToolsListed;
 export type MergetoolSetting = "gitConfig" | GuiMergetool;
+export type { GuiMergetool };
 
 const LANGUAGES: readonly LanguageSetting[] = ["system", "en", "tr"];
 const THEMES: readonly ThemeSetting[] = ["system", "light", "dark"];

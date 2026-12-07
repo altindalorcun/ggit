@@ -27,7 +27,7 @@ import { useComposerFocus } from "../changes/composerFocus";
 import { useStatus } from "../changes/useStatus";
 import { markersLeftIn, shouldAsk } from "../conflicts/markersLeft";
 import { openInMergetool } from "../conflicts/mergetool";
-import { useMergetoolConfig } from "../conflicts/useMergetoolConfig";
+import { useEffectiveMergetool } from "../conflicts/useMergetoolConfig";
 import { useCommandLog } from "../command-log/store";
 import { useGitReady } from "../git/useGitReady";
 import { WIP, useSelection } from "../graph/selection";
@@ -355,7 +355,7 @@ export function useConflictActions(tab: RepoTab): {
   const { build, write, toastError } = useActionContext(tab);
   const client = useQueryClient();
   const openDialog = useActionDialogs((s) => s.open);
-  const config = useMergetoolConfig(tab.repoId);
+  const config = useEffectiveMergetool(tab.repoId);
   let noTool: Reason | undefined;
   // Cancel can't stop the tool on Windows yet (the backend refuses it there too).
   if (isWindows()) noTool = reason("mergetoolWindows");

@@ -14,6 +14,7 @@ import type { WorkingStatus } from "../../ipc/bindings/WorkingStatus";
 import { toIpcError } from "../../ipc/errors";
 import { planDiscard, planStage, planUnstage, refreshRepository } from "../../ipc/repo";
 import { ActionMenuItems } from "../actions/ActionMenu";
+import { FileMenuItems } from "./FileMenuItems";
 import { describeCommand } from "../actions/commandText";
 import type { RepoAction } from "../actions/registry";
 import { useConflictActions } from "../actions/useRepoActions";
@@ -115,7 +116,12 @@ function ConflictMenuItems({
     perform: () => action.perform({ returnFocus }),
   });
   const actions = [...sides(paths), ...(mergeable ? [mergetool(path)] : [])].map(withFocus);
-  return <ActionMenuItems actions={actions} />;
+  return (
+    <>
+      <ActionMenuItems actions={actions} />
+      <FileMenuItems repoId={tab.repoId} path={path} separated />
+    </>
+  );
 }
 
 function PanelState({ children }: { children: ReactNode }) {
@@ -333,6 +339,12 @@ export function ChangesPanel({ tab }: ChangesPanelProps) {
         isSelected={(item) => isSelected(section, item)}
         onRowClick={(item, e) => onRowClick(section, item, e)}
         onRowKeyDown={(item, e) => onRowKeyDown(section, item, e)}
+        // A deleted file has nothing to open or show.
+        rowMenu={(item) =>
+          item.entry.kind === "deleted" ? undefined : (
+            <FileMenuItems repoId={repoId} path={item.entry.path} />
+          )
+        }
         renderActions={(item, { tabIndex }) =>
           section === "unstaged" ? (
             <>

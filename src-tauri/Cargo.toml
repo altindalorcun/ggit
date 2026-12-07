@@ -21,6 +21,7 @@ serde = { version = "1", features = ["derive"] }
 ts-rs = "10"
 tauri-plugin-os = "2.4.0"
 tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
 tokio = { version = "1", features = ["sync", "rt", "time", "io-util"] }
 notify = "8"
 uuid = { version = "1", features = ["v4"] }

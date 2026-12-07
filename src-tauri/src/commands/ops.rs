@@ -436,15 +436,17 @@ pub async fn get_mergetool_config(
     state.sessions.mergetool_config(&id).await
 }
 
-/// Plans opening a conflicted file in the external mergetool; `run_plan` runs it
+/// Plans opening a conflicted file in the external mergetool (`tool`: the one picked in
+/// Settings, validated by the core, else git's configured one); `run_plan` runs it
 /// streamed and cancellable.
 #[tauri::command]
 pub async fn plan_mergetool(
     state: State<'_, AppState>,
     id: RepoId,
     path: String,
+    tool: Option<String>,
 ) -> Result<OpPlanView, AppError> {
-    state.sessions.plan_mergetool(&id, path).await
+    state.sessions.plan_mergetool(&id, path, tool).await
 }
 
 /// Whether a URL may be used for a remote or a clone; a cheap read.

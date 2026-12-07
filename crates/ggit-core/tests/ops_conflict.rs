@@ -868,7 +868,7 @@ fn mergetool_is_streamed_but_not_network() {
 #[test]
 fn mergetool_refuses_missing_and_terminal_tools() {
     let t = conflicted("base\n", "ours\n", "theirs\n");
-    let plan = || plan_mergetool(&open(t.path()).unwrap(), "f");
+    let plan = || plan_mergetool(&open(t.path()).unwrap(), "f", None);
     assert_eq!(rejected(plan()), ErrorKind::MergetoolUnavailable);
     for tool in ["vimdiff", "vimdiff3", "nvimdiff", "nvimdiff1", "emerge"] {
         config(&t, &[("merge.tool", tool)]);
@@ -922,22 +922,22 @@ fn mergetool_refuses_conflicts_git_would_ask_about() {
     config(&t, &[("merge.tool", "meld")]);
     let repo = open(t.path()).unwrap();
     for path in ["uu", "aa"] {
-        assert!(plan_mergetool(&repo, path).is_ok(), "{path}");
+        assert!(plan_mergetool(&repo, path, None).is_ok(), "{path}");
     }
     // Delete/modify and rename conflicts make git mergetool ask on stdin.
     for path in ["du", "ud", "r1", "r2", "r"] {
         assert_eq!(
-            rejected(plan_mergetool(&repo, path)),
+            rejected(plan_mergetool(&repo, path, None)),
             ErrorKind::ConflictUnsupported,
             "{path}"
         );
     }
     assert_eq!(
-        rejected(plan_mergetool(&repo, "nope")),
+        rejected(plan_mergetool(&repo, "nope", None)),
         ErrorKind::NotConflicted
     );
     assert_eq!(
-        rejected(plan_mergetool(&repo, "../x")),
+        rejected(plan_mergetool(&repo, "../x", None)),
         ErrorKind::InvalidPath
     );
 }
@@ -949,8 +949,46 @@ fn mergetool_is_refused_on_windows() {
     let t = conflicted("base\n", "ours\n", "theirs\n");
     config(&t, &[("merge.tool", "meld")]);
     assert_eq!(
-        rejected(plan_mergetool(&open(t.path()).unwrap(), "f")),
+        rejected(plan_mergetool(&open(t.path()).unwrap(), "f", None)),
         ErrorKind::MergetoolUnavailable
+    );
+}
+
+// On Windows every mergetool plan is refused.
+#[cfg(not(windows))]
+#[test]
+fn mergetool_with_a_picked_tool_needs_no_config() {
+    let t = conflicted("base\n", "ours\n", "theirs\n");
+    let repo = open(t.path()).unwrap();
+    let p = plan_mergetool(&repo, "f", Some("meld")).unwrap();
+    assert_eq!(
+        args(&p),
+        [vec![
+            "--literal-pathspecs",
+            "-c",
+            "mergetool.writeToTemp=true",
+            "-c",
+            "mergetool.keepBackup=false",
+            "mergetool",
+            "--no-prompt",
+            "--tool=meld",
+            "--",
+            "f"
+        ]]
+    );
+    // The pick wins over a configured guitool (no --gui).
+    config(&t, &[("merge.guitool", "opendiff")]);
+    assert!(!args(&plan_mergetool(&repo, "f", Some("meld")).unwrap())[0].contains(&"--gui"));
+    for tool in ["vimdiff", "emerge", "", "--tool=meld", "meld --x", "MELD"] {
+        assert_eq!(
+            rejected(plan_mergetool(&repo, "f", Some(tool))),
+            ErrorKind::MergetoolUnavailable,
+            "{tool:?}"
+        );
+    }
+    assert_eq!(
+        rejected(plan_mergetool(&repo, "../x", Some("meld"))),
+        ErrorKind::InvalidPath
     );
 }
 
@@ -990,7 +1028,7 @@ async fn mergetool_resolves_and_stages_what_the_tool_saved() {
     // Pinned (it is git's default) so the developer's global config can't change it.
     config(&t, &[("mergetool.keepBackup", "true")]);
     let marked = worktree(&t, "f").unwrap();
-    let plan = plan_mergetool(&open(t.path()).unwrap(), "f").unwrap();
+    let plan = plan_mergetool(&open(t.path()).unwrap(), "f", None).unwrap();
     let out = run_mergetool(&t, &plan).await;
     assert_eq!(out.exit_code, 0, "{}", failure_text(&out));
     assert_resolved(&t, "f");
@@ -1009,7 +1047,7 @@ async fn mergetool_resolves_and_stages_what_the_tool_saved() {
 async fn mergetool_leaves_no_orig_when_keep_backup_is_unset() {
     // The global config is empty (see `cli`), so `keepBackup` is unset here.
     let t = fake_tool_conflict(r#"printf 'merged\n' > "$MERGED""#);
-    let plan = plan_mergetool(&open(t.path()).unwrap(), "f").unwrap();
+    let plan = plan_mergetool(&open(t.path()).unwrap(), "f", None).unwrap();
     assert!(args(&plan)[0]
         .windows(2)
         .any(|w| w == ["-c", "mergetool.keepBackup=false"]));
@@ -1027,7 +1065,7 @@ fn mergetool_does_not_override_an_explicit_keep_backup() {
     for v in ["true", "false"] {
         let t = fake_tool_conflict("true");
         config(&t, &[("mergetool.keepBackup", v)]);
-        let plan = plan_mergetool(&open(t.path()).unwrap(), "f").unwrap();
+        let plan = plan_mergetool(&open(t.path()).unwrap(), "f", None).unwrap();
         assert!(
             args(&plan)[0].iter().all(|a| !a.contains("keepBackup")),
             "{v}: {:?}",
@@ -1048,7 +1086,7 @@ fn mergetool_counts_a_valueless_keep_backup_as_set() {
         .unwrap();
     f.write_all(b"[mergetool]\n\tkeepBackup\n").unwrap();
     drop(f);
-    let plan = plan_mergetool(&open(t.path()).unwrap(), "f").unwrap();
+    let plan = plan_mergetool(&open(t.path()).unwrap(), "f", None).unwrap();
     assert!(
         args(&plan)[0].iter().all(|a| !a.contains("keepBackup")),
         "{:?}",
@@ -1062,7 +1100,7 @@ fn mergetool_counts_a_valueless_keep_backup_as_set() {
 async fn mergetool_that_exits_non_zero_is_mergetool_failed() {
     let t = fake_tool_conflict(r#"printf 'half done\n' > "$MERGED"; false"#);
     let marked = worktree(&t, "f").unwrap();
-    let plan = plan_mergetool(&open(t.path()).unwrap(), "f").unwrap();
+    let plan = plan_mergetool(&open(t.path()).unwrap(), "f", None).unwrap();
     let out = run_mergetool(&t, &plan).await;
     assert_ne!(out.exit_code, 0);
     assert_eq!(

@@ -127,6 +127,12 @@ impl AppState {
         }
     }
 
+    /// Produces the effective PATH (the login shell's, merged). Calling it may run the
+    /// login shell the first time, so call it off the async workers.
+    pub fn path_provider(&self) -> PathProvider {
+        self.path_provider.clone()
+    }
+
     /// Installs the askpass bridge (once, at startup; later calls are ignored).
     pub fn set_askpass(&self, server: AskpassServer) {
         let _ = self.askpass.set(server);

@@ -35,7 +35,9 @@ import {
   planFetchAll,
   planInit,
   planMarkResolved,
+  openInEditor,
   planMergetool,
+  revealInFolder,
   planPull,
   planPush,
   planRebaseAbort,
@@ -356,7 +358,25 @@ describe("conflict ipc wrappers", () => {
     expect(calls).toEqual([{ cmd: "get_mergetool_config", args: { id: "/r" } }]);
 
     calls = record(plan);
-    await expect(planMergetool("/r", "dir/a.txt")).resolves.toEqual(plan);
-    expect(calls).toEqual([{ cmd: "plan_mergetool", args: { id: "/r", path: "dir/a.txt" } }]);
+    await expect(planMergetool("/r", "dir/a.txt", null)).resolves.toEqual(plan);
+    expect(calls).toEqual([
+      { cmd: "plan_mergetool", args: { id: "/r", path: "dir/a.txt", tool: null } },
+    ]);
+    calls = record(plan);
+    await planMergetool("/r", "dir/a.txt", "meld");
+    expect(calls).toEqual([
+      { cmd: "plan_mergetool", args: { id: "/r", path: "dir/a.txt", tool: "meld" } },
+    ]);
+  });
+
+  it("opens a file in the editor and reveals it", async () => {
+    let calls = record(undefined);
+    await openInEditor("/r", "a b.txt", "code --wait");
+    expect(calls).toEqual([
+      { cmd: "open_in_editor", args: { repoId: "/r", path: "a b.txt", command: "code --wait" } },
+    ]);
+    calls = record(undefined);
+    await revealInFolder("/r", "a b.txt");
+    expect(calls).toEqual([{ cmd: "reveal_in_folder", args: { repoId: "/r", path: "a b.txt" } }]);
   });
 });

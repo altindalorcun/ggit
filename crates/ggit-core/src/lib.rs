@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod conflict;
 pub mod diff;
+pub mod editor;
 pub mod error;
 pub mod graph;
 pub mod identity;
