@@ -1,0 +1,278 @@
+import { describe, expect, it } from "vitest";
+import type { PracticeFacts } from "../../ipc/bindings/PracticeFacts";
+import type { PracticeRepository } from "../../ipc/bindings/PracticeRepository";
+import { checkMission, MISSIONS, terminalEquivalent, type TutorialContext } from "./missions";
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+const C = "c".repeat(40);
+const D = "d".repeat(40);
+
+function facts(over: Partial<PracticeFacts> = {}): PracticeFacts {
+  return {
+    exists: true,
+    isRepository: true,
+    seedChanged: false,
+    seedStaged: false,
+    head: { branch: "main", oid: null, parents: [], subject: null },
+    branches: [],
+    operation: "none",
+    conflicted: [],
+    featureVsBase: null,
+    remoteConfigured: null,
+    remoteBaseOid: null,
+    ...over,
+  };
+}
+const onBase = (oid = A, branch = "main") => ({
+  head: { branch, oid, parents: [], subject: "x" },
+  branches: [{ name: branch, oid }],
+});
+const ctx = (over: Partial<TutorialContext> = {}): TutorialContext => ({
+  baseBranch: "main",
+  featureBranch: "feature",
+  ...over,
+});
+const practice: PracticeRepository = {
+  id: "id",
+  projectDir: "/p/project",
+  remoteDir: "/p/remote.git",
+};
+
+describe("checkMission", () => {
+  it("lists eleven missions in order", () => {
+    expect(MISSIONS).toHaveLength(11);
+    expect(MISSIONS[0]).toBe("createRepository");
+    expect(MISSIONS[10]).toBe("push");
+  });
+
+  it("createRepository / editFile / stageFile", () => {
+    expect(checkMission("createRepository", facts(), {}).done).toBe(true);
+    expect(checkMission("createRepository", facts({ isRepository: false }), {}).done).toBe(false);
+    expect(checkMission("editFile", facts({ seedChanged: true }), {}).done).toBe(true);
+    expect(checkMission("stageFile", facts({ seedStaged: true }), {}).done).toBe(true);
+    expect(checkMission("stageFile", facts(), {}).done).toBe(false);
+  });
+
+  it("staging during editFile completes editFile, and stageFile at once", () => {
+    const f = facts({ seedChanged: true, seedStaged: true });
+    expect(checkMission("editFile", f, {}).done).toBe(true);
+    expect(checkMission("stageFile", f, {}).done).toBe(true);
+  });
+
+  it("commit records the base branch, whatever git named it", () => {
+    expect(checkMission("commit", facts(), {}).done).toBe(false);
+    const c = checkMission("commit", facts(onBase(A, "master")), {});
+    expect(c).toEqual({ done: true, record: { baseBranch: "master" } });
+  });
+
+  it("an unborn HEAD that names a branch is not a commit", () => {
+    expect(
+      checkMission(
+        "commit",
+        facts({ head: { branch: "main", oid: null, parents: [], subject: null } }),
+        {},
+      ).done,
+    ).toBe(false);
+  });
+
+  it("createBranch needs HEAD on another existing branch (also main2)", () => {
+    expect(checkMission("createBranch", facts(onBase()), ctx()).done).toBe(false);
+    const f = facts({
+      head: { branch: "main2", oid: A, parents: [], subject: "x" },
+      branches: [
+        { name: "main", oid: A },
+        { name: "main2", oid: A },
+      ],
+    });
+    expect(checkMission("createBranch", f, ctx())).toEqual({
+      done: true,
+      record: { featureBranch: "main2" },
+    });
+  });
+
+  it("extra commits on base before createBranch do not complete it", () => {
+    const f = facts({
+      head: { branch: "main", oid: B, parents: [A], subject: "y" },
+      branches: [{ name: "main", oid: B }],
+    });
+    expect(checkMission("createBranch", f, ctx()).done).toBe(false);
+  });
+
+  it("createBranch with a detached HEAD is not done", () => {
+    const f = facts({
+      head: { branch: null, oid: A, parents: [], subject: "x" },
+      branches: [{ name: "main", oid: A }],
+    });
+    expect(checkMission("createBranch", f, ctx()).done).toBe(false);
+  });
+
+  it("commitOnBranch needs the feature ahead, records the base tip", () => {
+    const f = facts({
+      branches: [
+        { name: "main", oid: A },
+        { name: "feature", oid: B },
+      ],
+      featureVsBase: { ahead: 1, behind: 0, baseContainsFeature: false },
+    });
+    expect(checkMission("commitOnBranch", f, ctx())).toEqual({
+      done: true,
+      record: { baseTipBeforeMerge: A },
+    });
+    const none = { ...f, featureVsBase: { ahead: 0, behind: 0, baseContainsFeature: true } };
+    expect(checkMission("commitOnBranch", none, ctx()).done).toBe(false);
+  });
+
+  it("a deleted feature branch gives featureMissing", () => {
+    const f = facts({ ...onBase(), featureVsBase: null });
+    for (const id of ["commitOnBranch", "merge", "makeConflict"] as const) {
+      expect(checkMission(id, f, ctx())).toEqual({ done: false, hint: "featureMissing" });
+    }
+  });
+
+  describe("merge", () => {
+    const merged = (tip: string, extra: Partial<PracticeFacts> = {}) =>
+      facts({
+        head: { branch: "main", oid: tip, parents: [], subject: "m" },
+        branches: [
+          { name: "main", oid: tip },
+          { name: "feature", oid: B },
+        ],
+        featureVsBase: { ahead: 0, behind: 0, baseContainsFeature: true },
+        ...extra,
+      });
+    it("is done once base moved and contains the feature (fast-forward)", () => {
+      expect(checkMission("merge", merged(B), ctx({ baseTipBeforeMerge: A })).done).toBe(true);
+    });
+    it("is done for a non-fast-forward merge commit", () => {
+      expect(checkMission("merge", merged(D), ctx({ baseTipBeforeMerge: C })).done).toBe(true);
+    });
+    it("is NOT done when the feature was reset back to base's tip", () => {
+      const f = facts({
+        ...onBase(A),
+        branches: [
+          { name: "main", oid: A },
+          { name: "feature", oid: A },
+        ],
+        featureVsBase: { ahead: 0, behind: 0, baseContainsFeature: true },
+      });
+      expect(checkMission("merge", f, ctx({ baseTipBeforeMerge: A })).done).toBe(false);
+    });
+    it("hints wrongBranch when HEAD is not on base", () => {
+      const f = facts({
+        head: { branch: "feature", oid: B, parents: [], subject: "x" },
+        branches: [
+          { name: "main", oid: A },
+          { name: "feature", oid: B },
+        ],
+        featureVsBase: { ahead: 1, behind: 0, baseContainsFeature: false },
+      });
+      expect(checkMission("merge", f, ctx({ baseTipBeforeMerge: A }))).toEqual({
+        done: false,
+        hint: "wrongBranch",
+      });
+    });
+  });
+
+  describe("makeConflict / resolveConflict", () => {
+    const merging = facts({
+      head: { branch: "main", oid: C, parents: [A], subject: "x" },
+      branches: [
+        { name: "main", oid: C },
+        { name: "feature", oid: B },
+      ],
+      operation: "merging",
+      conflicted: ["hello.txt"],
+      featureVsBase: { ahead: 1, behind: 1, baseContainsFeature: false },
+    });
+    it("makeConflict records the base oid", () => {
+      expect(checkMission("makeConflict", merging, ctx())).toEqual({
+        done: true,
+        record: { conflictBaseOid: C },
+      });
+      expect(checkMission("makeConflict", { ...merging, conflicted: [] }, ctx()).done).toBe(false);
+    });
+    it("not done while merging", () => {
+      expect(checkMission("resolveConflict", merging, ctx({ conflictBaseOid: C })).done).toBe(
+        false,
+      );
+    });
+    it("hints mergeAborted after an abort", () => {
+      const aborted = { ...merging, operation: "none" as const, conflicted: [] };
+      expect(checkMission("resolveConflict", aborted, ctx({ conflictBaseOid: C }))).toEqual({
+        done: false,
+        hint: "mergeAborted",
+      });
+    });
+    it("done on a two-parent commit whose first parent is the recorded base", () => {
+      const f = facts({
+        head: { branch: "main", oid: D, parents: [C, B], subject: "m" },
+        branches: [{ name: "main", oid: D }],
+      });
+      expect(checkMission("resolveConflict", f, ctx({ conflictBaseOid: C })).done).toBe(true);
+    });
+    it("an earlier non-FF merge (two parents) is not a resolution", () => {
+      const f = facts({
+        head: { branch: "main", oid: D, parents: [A, B], subject: "m" },
+        branches: [{ name: "main", oid: D }],
+      });
+      expect(checkMission("resolveConflict", f, ctx({ conflictBaseOid: C })).done).toBe(false);
+    });
+  });
+
+  it("addRemote / push", () => {
+    expect(checkMission("addRemote", facts({ remoteConfigured: "origin" }), {}).done).toBe(true);
+    expect(checkMission("addRemote", facts(), {}).done).toBe(false);
+    const f = facts({ ...onBase(A), remoteBaseOid: A });
+    expect(checkMission("push", f, ctx()).done).toBe(true);
+    expect(checkMission("push", { ...f, remoteBaseOid: B }, ctx()).done).toBe(false);
+    expect(checkMission("push", { ...f, remoteBaseOid: null }, ctx()).done).toBe(false);
+  });
+
+  it("a deleted practice folder is never done and never throws", () => {
+    const gone = facts({
+      exists: false,
+      isRepository: false,
+      seedChanged: true,
+      remoteConfigured: "origin",
+    });
+    for (const id of MISSIONS) {
+      expect(() => checkMission(id, gone, ctx({ conflictBaseOid: C }))).not.toThrow();
+      expect(checkMission(id, gone, ctx({ conflictBaseOid: C })).done).toBe(false);
+    }
+    const notRepo = facts({ isRepository: false });
+    expect(checkMission("createRepository", notRepo, {}).done).toBe(false);
+  });
+});
+
+describe("terminalEquivalent", () => {
+  const f = facts(onBase());
+  it("lists the idiomatic commands", () => {
+    expect(terminalEquivalent("createRepository", f, {}, practice)).toEqual(["git init"]);
+    expect(terminalEquivalent("stageFile", f, {}, practice)).toEqual(["git add hello.txt"]);
+    expect(terminalEquivalent("merge", f, ctx(), practice)).toEqual([
+      "git switch main",
+      "git merge feature",
+    ]);
+    expect(terminalEquivalent("resolveConflict", f, ctx(), practice)).toEqual([
+      "git add hello.txt",
+      "git commit",
+    ]);
+    expect(terminalEquivalent("addRemote", f, ctx(), practice)).toEqual([
+      "git remote add origin /p/remote.git",
+    ]);
+    expect(terminalEquivalent("push", f, ctx(), practice)).toEqual(["git push -u origin main"]);
+  });
+  it("quotes a branch named it's", () => {
+    const g = facts({
+      head: { branch: "it's", oid: A, parents: [], subject: "x" },
+      branches: [
+        { name: "main", oid: A },
+        { name: "it's", oid: A },
+      ],
+    });
+    expect(terminalEquivalent("createBranch", g, ctx(), practice)).toEqual([
+      "git switch -c 'it'\\''s'",
+    ]);
+  });
+});
