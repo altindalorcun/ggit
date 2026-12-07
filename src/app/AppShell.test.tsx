@@ -12,6 +12,7 @@ import { appInfo } from "../ipc/commands";
 import { getConflict, getStatus, openRepository, pickDirectory } from "../ipc/repo";
 import { summaryFor } from "../test/summary";
 import { initI18n } from "../i18n";
+import { useNativeMenu } from "./nativeMenuState";
 import { AppShell } from "./AppShell";
 import { createQueryClient } from "./queryClient";
 import { NEW_TAB_ID, useTabs } from "./store/tabs";
@@ -130,6 +131,7 @@ describe("AppShell", () => {
     expect(screen.queryByTestId("sidebar")).not.toBeInTheDocument();
     expect(screen.queryByTestId("detail")).not.toBeInTheDocument();
     expect(screen.getByTestId("toolbar")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Help" })).toBeInTheDocument();
     expect(screen.getByTestId("main")).toBeInTheDocument();
   });
 
@@ -196,6 +198,8 @@ describe("AppShell", () => {
 
   it("leaves Cmd+J and Cmd+K to the native menu on macOS, so they do not fire twice", async () => {
     vi.mocked(isMac).mockReturnValue(true);
+    useNativeMenu.setState({ installed: true });
+    onTestFinished(() => useNativeMenu.setState({ installed: false }));
     const user = userEvent.setup();
     renderShell();
     await user.keyboard("{Meta>}j{/Meta}");

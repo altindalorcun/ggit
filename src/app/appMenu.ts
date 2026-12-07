@@ -5,6 +5,8 @@ import { useCommandLog } from "../features/command-log/store";
 import { usePalette } from "../features/palette/store";
 import { useSettingsDialog } from "../features/settings/useSettingsDialog";
 import { launchTutorial } from "../features/tutorial/launch";
+import { useNativeMenu } from "./nativeMenuState";
+import { isDialogOpen, isTextField } from "./shortcuts";
 
 type PredefinedItem =
   | "Services"
@@ -21,6 +23,14 @@ type PredefinedItem =
 /** Reported at most once: a menu API that rejects will reject on every rebuild. */
 let reported = false;
 
+/** Latest install request: an older, slower one must not land after it. */
+let generation = 0;
+
+/** The guards the keyboard shortcuts had: no menu action runs over a dialog (or a text field). */
+function blocked(inTextField: boolean): boolean {
+  return isDialogOpen() || (inTextField && isTextField(document.activeElement));
+}
+
 /**
  * Builds the macOS menu bar and makes it the app menu; a no-op elsewhere (Linux and Windows
  * get the in-app Help button). Items act through the stores' `getState()`, outside React.
@@ -29,6 +39,7 @@ let reported = false;
  */
 export async function installAppMenu(t: TFunction): Promise<void> {
   if (!isMac()) return;
+  const mine = ++generation;
   try {
     const sep = () => PredefinedMenuItem.new({ item: "Separator" });
     const predefined = (item: PredefinedItem) => PredefinedMenuItem.new({ item });
@@ -42,7 +53,9 @@ export async function installAppMenu(t: TFunction): Promise<void> {
           id: "settings",
           text: t("appMenu.settings"),
           accelerator: "CmdOrCtrl+,",
-          action: () => useSettingsDialog.getState().show(),
+          action: () => {
+            if (!blocked(true)) useSettingsDialog.getState().show();
+          },
         }),
         await sep(),
         await predefined("Services"),
@@ -76,6 +89,7 @@ export async function installAppMenu(t: TFunction): Promise<void> {
           text: t("appMenu.commandPalette"),
           accelerator: "CmdOrCtrl+K",
           action: () => {
+            if (blocked(false)) return;
             // As the shortcut did: a palette that is open stays as it is.
             const { step, show } = usePalette.getState();
             if (step === null) show();
@@ -85,7 +99,9 @@ export async function installAppMenu(t: TFunction): Promise<void> {
           id: "commandLog",
           text: t("appMenu.commandLog"),
           accelerator: "CmdOrCtrl+J",
-          action: () => useCommandLog.getState().toggle(),
+          action: () => {
+            if (!blocked(true)) useCommandLog.getState().toggle();
+          },
         }),
       ],
     });
@@ -112,10 +128,13 @@ export async function installAppMenu(t: TFunction): Promise<void> {
     });
 
     const menu = await Menu.new({ items: [app, edit, view, window, help] });
+    if (mine !== generation) return;
     await menu.setAsAppMenu();
     await window.setAsWindowsMenuForNSApp();
     await help.setAsHelpMenuForNSApp();
+    if (mine === generation) useNativeMenu.setState({ installed: true });
   } catch (error) {
+    if (mine === generation) useNativeMenu.setState({ installed: false });
     if (!reported) {
       reported = true;
       console.error("ggit: could not install the app menu", error);
