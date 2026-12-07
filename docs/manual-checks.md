@@ -327,72 +327,96 @@ cut off or overlaps at the window's minimum width; tooltips still show the git c
 
 ## First run, Settings and Tutorial (Phase 6)
 
-### M32. Full Tutorial run on the release build (macOS)
-Setup: a release build, launched from Finder; no Tutorial progress yet.
+### M32. Full Tutorial run on the release build (macOS, English)
+Setup: a release build launched from Finder, with the app language set to English (Settings >
+Language), and no Tutorial in progress. The Practice Repository lives in
+`~/Library/Application Support/dev.goldenbranch.ggit/practice/<uuid>` (the app data dir plus
+`practice`).
 1. On the Welcome Screen, choose Start Tutorial. A Practice Repository opens in a tab with a
-   "Practice" badge.
-2. Complete all eleven Missions in order, using only the real UI. Watch the "Mission N of 11"
-   counter.
+   "Practice" badge, and the Tutorial panel shows "Mission 1 of 11".
+2. Complete all eleven Missions in order, using only the real UI.
 3. During the commit Missions, check that the Tutorial panel never covers the commit composer,
-   and narrow the window to its minimum width and check the panel still leaves the composer
-   and the highlighted target reachable.
+   and narrow the window to its minimum width (960 px) and check the panel still leaves the
+   composer and the highlighted target reachable.
 4. Check the "Practice" badge is vertically aligned with the other tabs' labels and close
    buttons.
-5. On the finished screen choose Keep It; then start the Tutorial again.
-6. Finish the run once more and choose End Tutorial / delete.
+5. On the "Tutorial complete" screen choose Keep It. Check the panel disappears and the folder
+   `.../practice/<uuid>` is still on disk. Then start the Tutorial again from the Welcome Screen
+   or Help > ggit Tutorial.
+6. Work to the "Tutorial complete" screen again and choose Delete Practice Repository (the
+   Tutorial options menu's End Tutorial does the same mid-run, after a confirmation).
 
 Expected: each Mission completes only when its real Git state is reached; the spotlight points
-at the right control; the panel never hides the composer. Keep It hides the panel, closes the
-Practice tab's guidance and keeps the folder under
-`~/Library/Application Support/dev.goldenbranch.ggit/practice/`; starting again deletes the
-kept folder and creates a fresh one. Finishing with deletion leaves no practice folder behind.
+at the right control; the panel never hides the composer. After step 5 the Keep It panel is
+gone and the folder remains; starting again deletes the kept folder and creates a fresh one
+(a new `<uuid>`) back at Mission 1. After step 6 the Tutorial panel is gone and no folder is
+left under `.../practice/` (`ls` shows it empty or absent).
 
 ### M33. First launch with an empty global Git config
-1. `export GIT_CONFIG_GLOBAL=$(mktemp)` (empty file) and launch the app binary from that shell.
-2. The Welcome Screen shows the identity Setup card. Enter a name and email and save.
-3. Open any repository, stage a change and commit.
+1. In a terminal: `export GIT_CONFIG_GLOBAL=$(mktemp)`, then launch the release binary from that
+   same shell: `target/release/ggit` (or `.../ggit.app/Contents/MacOS/ggit`).
+2. The Welcome Screen shows the "Tell Git who you are" card with "Set Up Identity…". Enter a
+   name and email and save.
+3. Run `cat "$GIT_CONFIG_GLOBAL"`: it must contain `[user]` with that name and email.
+4. Open any repository, stage a change and commit.
 
-Expected: the Setup card appears only while identity is missing and goes away after saving;
-the values are written with `git config --global` (visible in the Command Log); the commit
-succeeds with that identity.
+Expected: the card appears only while identity is missing and goes away after saving; the
+values are written to that file (and the Command Log shows the `git config --global` runs); the
+commit succeeds with that identity.
 
-### M34. Settings: Turkish + Dark, relaunch, native menu (macOS)
-1. Open Settings with the app menu's Settings... item and with Cmd+, (each must open it exactly
-   once). Switch the language to Turkce and the theme to Dark.
-2. Quit and relaunch.
-3. With a text field focused (for example the commit Summary), use Edit > Copy and Edit > Paste.
-4. Press Cmd+K and Cmd+J once each from the graph and from a text field.
+### M34. Settings: Türkçe + Dark, relaunch, native menu (macOS)
+1. Open Settings with the app menu's Settings... item and, separately, with Cmd+, (each must open
+   it exactly once). Set Language to Türkçe and Theme to Dark.
+2. Quit and relaunch. Watch the very first frame of the window: there must be no light theme and
+   no English text flash before the Türkçe + Dark UI appears.
+3. Open the native menu bar: the items read Düzen, Görünüm, Pencere, Yardım, the app menu has
+   "Ayarlar…" and Yardım has "ggit Eğitimi". Focus a text field (the commit Summary), type some
+   text, select it, and use Düzen > Kopyala then Düzen > Yapıştır (the Edit items are native
+   system items, so their wording follows the system language).
+4. Press Cmd+K once: the Command Palette opens (one palette, not two, and not toggled shut).
+   Press Esc, then Cmd+J once: the Command Log opens; press Cmd+J again and it closes. Repeat
+   Cmd+K and Cmd+J with a text field focused.
 
-Expected: after relaunch both settings persist and there is no light or English flash before
-the UI renders. The native menu is in Turkish immediately after the language change and after
-relaunch. Cmd+K, Cmd+J and Cmd+, each fire exactly once through the native menu (no double
-toggle, which would reflect WKWebView accelerator consumption). Edit menu copy and paste work
-in text fields.
+Expected: both settings persist across relaunch with no flash. The native menu is Turkish right
+after the language change and after relaunch. Cmd+, opens Settings once, Cmd+K opens the
+palette once and Cmd+J toggles the log once per press (no double-fire from the WKWebView
+accelerator being consumed twice). Copy and paste work in the text field.
 
 ### M35. External editor and Show in Finder (macOS)
-1. Launch the app from Finder (not from a terminal). In Settings, set the external editor to
+Prerequisite: the VS Code `code` shell command is installed and on a login-shell PATH
+(VS Code > Command Palette > "Shell Command: Install 'code' command in PATH").
+1. Launch the app from Finder (not from a terminal). In Settings > External editor, enter
    `code`.
-2. Open a file's menu in the Changes list and choose Open in Editor.
-3. Choose Show in Finder on a file, then on a file that was deleted from disk.
+2. In a repository with an unstaged change, open a file's menu in the Changes list and choose
+   Open in Editor.
+3. Choose Show in Finder on the same file.
+4. To make a deleted file: with that change still listed in Changes, delete the file from a
+   terminal (`rm`), then choose Show in Finder on its row.
 
-Expected: the file opens in the editor even though Finder-launched apps have a minimal PATH. Show
-in Finder reveals the file. For the failure case, a clear error shows. Known minor, expected to
-be fixed: the Show in Finder failure copy currently mentions the editor setting, which is
-unrelated.
+Expected: the file opens in VS Code even though a Finder-launched app has a minimal PATH. Show
+in Finder reveals the file. For the deleted file an error shows. Known minor, expected to be
+fixed: that failure copy currently mentions the editor setting, which is unrelated.
 
 ### M36. Mergetool picker with no `merge.tool` (macOS)
-1. In a repository with no `merge.tool` in any config, create a merge conflict.
-2. Open Settings > Mergetool, pick `opendiff`, then Open in Mergetool on the conflicted file.
+Prerequisite: Xcode (or its command line tools with FileMerge) installed so `opendiff` exists
+(`which opendiff`).
+1. In a repository with no `merge.tool` in any Git config, create a merge conflict.
+2. In Settings, set Mergetool to `opendiff`, then choose Open in Mergetool on the conflicted
+   file and run the Command Preview.
+3. While FileMerge is open and ggit says "Waiting for opendiff…", click Cancel in the Conflict
+   View.
 
-Expected: the picker lists the available tools; choosing `opendiff` is applied through the
-shown Git command and FileMerge opens; Cancel stops the wait.
+Expected: the picker applies `opendiff` without needing `merge.tool`; FileMerge opens; Cancel
+stops the wait ("Stopped waiting for the mergetool"), re-enables the other actions and returns
+focus to Open in Mergetool.
 
 ### M37. Linux Help button and Ctrl+, (Debian 12)
-1. Run the release build (or `scripts/linux-check.sh` app under Xvfb/AT-SPI) on Debian 12.
-2. Press Ctrl+, and use the in-window Help button (Linux has no native menu).
+Run the release build by hand on Debian 12. `scripts/linux-check.sh` is not a substitute: it runs
+the automated tests and clippy, it does not exercise the UI.
+1. Press Ctrl+, and use the in-window Help button (Linux has no native menu).
 
-Expected: Ctrl+, opens Settings exactly once; the Help button offers ggit Tutorial and the
-shortcuts; both are keyboard reachable.
+Expected: Ctrl+, opens Settings exactly once; the Help button offers ggit Tutorial; both are
+keyboard reachable.
 
 ## Known behaviour
 
@@ -439,7 +463,7 @@ shortcuts; both are keyboard reachable.
 | M31 | Turkish locale pass over the Conflict View | macOS | 2026-12-06 / 6ff9f41 (debug); re-check: 2026-12-06 / 6b4539d (debug) | **fail**, then **pass on re-check**: automated via AX, Turkish system locale. Copy: Conflicts section, row menu (with the mergetool disabled reason), Conflict View, banner and composer are Turkish in the formal register, git terms kept, "Bizimkini al" / "Onlarınkini al"; tooltips show the git commands (`git checkout --ours`, `git apply -`, `git mergetool --no-prompt`, `git merge --abort`). Fail at 960×600 (358 px centre column): the whole-file row did not wrap, so the view grew to 521 px and "Çözüldü olarak işaretle" sat under the Details panel, unclickable (same in English, "Mark Resolved"); banner "Merge'ü Commit Et" vs composer "Merge'ü commit et". **Re-check after 6b4539d**: with branches `feature/login-form` / `bugfix/session-timeout`, the view is 358 px, the row wraps to three lines, the footer counter takes its own line, every control lies inside the column and Mark Resolved answers hover with its tooltip; wide window with short names unchanged (one row); banner and composer both "Merge'ü Commit Et"; Edit Result focuses the result editor and Back to Choices returns focus to Edit Result. |
 | M32 | Full Tutorial run, Keep It, badge alignment, panel vs composer | macOS | | |
 | M33 | First launch with empty GIT_CONFIG_GLOBAL, identity setup, commit | macOS | | |
-| M34 | Settings Turkish + Dark persist, native menu Turkish, Cmd+K/J/, once, Edit menu | macOS | | |
+| M34 | Settings Türkçe + Dark persist, native menu Turkish, Cmd+K/J/, once, Edit menu | macOS | | |
 | M35 | External editor `code` from Finder launch, Show in Finder | macOS | | |
 | M36 | Mergetool picker `opendiff` with no merge.tool | macOS | | |
 | M37 | Linux Help button and Ctrl+, under Debian 12 | Linux | | |
