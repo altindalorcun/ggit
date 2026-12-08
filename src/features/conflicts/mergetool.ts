@@ -13,6 +13,13 @@ export function pickedMergetool(setting: MergetoolSetting): GuiMergetool | null 
  * Whether git's mergetool can open `file`: a conflict with both sides' content (both
  * modified, both added), and not a symlink or a submodule. Other conflicts take a side.
  */
+/** A conflict whose working-tree file may not exist (a side deleted it): nothing to open. */
+export function worktreeFileMayBeMissing(file: ConflictFile): boolean {
+  return (
+    file.kind === "bothDeleted" || file.kind === "deletedByUs" || file.kind === "deletedByThem"
+  );
+}
+
 export function canOpenInMergetool(file: ConflictFile): boolean {
   if (file.kind !== "bothModified" && file.kind !== "bothAdded") return false;
   return !(

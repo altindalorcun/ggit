@@ -40,7 +40,7 @@ export type { GuiMergetool };
 
 const LANGUAGES: readonly LanguageSetting[] = ["system", "en", "tr"];
 const THEMES: readonly ThemeSetting[] = ["system", "light", "dark"];
-const MAX_EDITOR_COMMAND = 4096;
+export const MAX_EDITOR_COMMAND = 4096;
 
 interface Settings {
   language: LanguageSetting;
@@ -88,7 +88,11 @@ export const useSettings = create<SettingsState>()(
       setLanguage: (language) => set({ language: pick(language, LANGUAGES, "system") }),
       setTheme: (theme) => set({ theme: pick(theme, THEMES, "system") }),
       setShowCommandPreview: (show) => set({ showCommandPreview: show }),
-      setEditorCommand: (command) => set({ editorCommand: command }),
+      setEditorCommand: (command) =>
+        // Longer input is refused (kept as it was): `merge` would drop it on reload anyway.
+        set((s) => ({
+          editorCommand: command.length <= MAX_EDITOR_COMMAND ? command : s.editorCommand,
+        })),
       setMergetool: (tool) =>
         set({
           mergetool: pick<MergetoolSetting>(tool, ["gitConfig", ...GUI_MERGETOOLS], "gitConfig"),

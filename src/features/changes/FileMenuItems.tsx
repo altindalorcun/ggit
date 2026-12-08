@@ -13,11 +13,14 @@ export function FileMenuItems({
   repoId,
   path,
   separated = false,
+  canOpen = true,
 }: {
   repoId: string | null;
   path: string;
   /** Set the items apart from others above them. */
   separated?: boolean;
+  /** False when the file may not exist in the working tree (a conflict with a deleted side). */
+  canOpen?: boolean;
 }) {
   const { t } = useTranslation();
   const editorCommand = useSettings((s) => s.editorCommand);
@@ -25,14 +28,16 @@ export function FileMenuItems({
   return (
     <>
       {separated && <MenuSeparator />}
-      <MenuItem
-        disabled={repoId === null}
-        onSelect={() => {
-          if (repoId !== null) void openInEditor(repoId, path, editorCommand).catch(report);
-        }}
-      >
-        {t("files.openInEditor")}
-      </MenuItem>
+      {canOpen && (
+        <MenuItem
+          disabled={repoId === null}
+          onSelect={() => {
+            if (repoId !== null) void openInEditor(repoId, path, editorCommand).catch(report);
+          }}
+        >
+          {t("files.openInEditor")}
+        </MenuItem>
+      )}
       <MenuItem
         disabled={repoId === null}
         onSelect={() => {

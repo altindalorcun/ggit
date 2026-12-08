@@ -100,5 +100,6 @@ describe("SettingsDialog", () => {
     await waitFor(() => expect(useSettings.getState().cloneDirectory).toBe("/work"));
     await user.click(screen.getByRole("button", { name: "Clear" }));
     expect(useSettings.getState().cloneDirectory).toBeNull();
+    expect(screen.getByRole("button", { name: /Choose/ })).toHaveFocus();
   });
 });
