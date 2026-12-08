@@ -27,13 +27,40 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "app",
+      "dmg",
+      "deb",
+      "appimage"
+    ],
+    "category": "DeveloperTool",
+    "license": "GPL-3.0-only",
+    "licenseFile": "../LICENSE",
+    "homepage": "https://github.com/altindalorcun/ggit",
+    "publisher": "ggit contributors",
+    "copyright": "© 2026 ggit contributors",
+    "shortDescription": "A desktop Git client",
+    "longDescription": "ggit lets you use Git through a visual interface: commit graph, staging, branches, stash, remotes, conflict resolution and a built-in Tutorial. Every action shows the git command it runs.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "git (>= 1:2.30)"
+        ],
+        "section": "vcs"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
   }
 }
