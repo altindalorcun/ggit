@@ -39,8 +39,13 @@ fn log_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .clear_targets()
         .targets(targets)
         .level(log::LevelFilter::Info)
+        // Chatty windowing/watcher/asset targets carry nothing a diagnosis needs below warn.
+        .level_for("tao", log::LevelFilter::Warn)
+        .level_for("notify", log::LevelFilter::Warn)
+        .level_for("tauri", log::LevelFilter::Warn)
         .max_file_size(1_048_576)
-        .rotation_strategy(RotationStrategy::KeepOne)
+        // One archive next to the active file (`KeepOne` would delete the log at rollover).
+        .rotation_strategy(RotationStrategy::KeepSome(1))
         .build()
 }
 

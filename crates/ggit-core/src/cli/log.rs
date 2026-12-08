@@ -84,9 +84,21 @@ fn redact_url_passwords(arg: &str) -> String {
     out
 }
 
-/// The diagnostics-log line for a finished invocation, or `None` when it exited 0.
+/// Arguments of the background index refresh. `update-index -q --refresh` exits 1 when
+/// files really changed, which is a success for the caller, so [`log_line`] stays quiet.
+pub const INDEX_REFRESH_ARGS: [&str; 3] = ["update-index", "-q", "--refresh"];
+
+fn exit_is_expected(entry: &CommandLogEntry) -> bool {
+    entry.exit_code == Some(1) && entry.args.iter().map(String::as_str).eq(INDEX_REFRESH_ARGS)
+}
+
+/// The diagnostics-log line for a finished invocation, or `None` when it exited 0 (or
+/// with an exit code that is documented success for it, see [`INDEX_REFRESH_ARGS`]).
 /// Metadata only: redacted args, exit code, duration and cwd, never stdout or stderr.
 pub fn log_line(entry: &CommandLogEntry) -> Option<String> {
+    if exit_is_expected(entry) {
+        return None;
+    }
     let outcome = match entry.exit_code {
         Some(0) => return None,
         Some(code) => format!("exited {code}"),
@@ -174,6 +186,19 @@ mod tests {
         );
         assert!(!line.contains("pw"));
         assert!(!line.contains("OUT-BODY") && !line.contains("ERR-BODY"));
+    }
+
+    #[test]
+    fn index_refresh_exit_1_is_expected_but_other_failures_are_logged() {
+        assert_eq!(
+            log_line(&entry(Some(1), &INDEX_REFRESH_ARGS)),
+            None,
+            "exit 1 only reports changed files"
+        );
+        assert!(log_line(&entry(Some(128), &INDEX_REFRESH_ARGS)).is_some());
+        assert!(log_line(&entry(None, &INDEX_REFRESH_ARGS)).is_some());
+        assert!(log_line(&entry(Some(1), &["update-index", "--refresh"])).is_some());
+        assert!(log_line(&entry(Some(1), &["diff", "--quiet"])).is_some());
     }
 
     #[test]
