@@ -1,5 +1,5 @@
 import { Plus, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "../design/primitives";
@@ -16,6 +16,13 @@ export const REPO_PANEL_ID = "repo-panel";
 
 export function tabElementId(tabId: string): string {
   return `${tabId}-tab`;
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
 }
 
 /** One tab on the bar: a Repository Tab or the New Tab. */
@@ -46,6 +53,53 @@ export function TabBar() {
   const practiceDir = useTutorial((s) => s.practice?.projectDir ?? null);
   const focusAfterClose = useRef(false);
   const [hoverId, setHoverId] = useState<string | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [fade, setFade] = useState({ start: false, end: false });
+  const tabCount = repoTabs.length + (newTab ? 1 : 0);
+
+  // Edge fades show only on a side that has hidden tabs.
+  const updateFade = useCallback(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const start = el.scrollLeft > 0;
+    const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setFade((f) => (f.start === start && f.end === end ? f : { start, end }));
+  }, []);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    updateFade();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateFade);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [tabCount, updateFade]);
+
+  // A vertical wheel delta scrolls the strip sideways. Native listener: React's onWheel is
+  // passive and could not cancel the page-level scroll.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || el.scrollWidth <= el.clientWidth) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+      updateFade();
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [tabCount, updateFade]);
+
+  // The active tab stays visible however it became active (click, arrows, ⌘1-9).
+  useEffect(() => {
+    if (!activeId) return;
+    document.getElementById(tabElementId(activeId))?.scrollIntoView?.({
+      block: "nearest",
+      inline: "nearest",
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+    });
+  }, [activeId, tabCount]);
 
   // After a keyboard close, focus follows the newly active tab (or the Welcome Screen).
   useEffect(() => {
@@ -116,7 +170,13 @@ export function TabBar() {
 
   return (
     <div className={styles.strip} data-tauri-drag-region>
-      <div className={styles.stack}>
+      <div
+        ref={scroller}
+        className={styles.stack}
+        data-fade-start={fade.start || undefined}
+        data-fade-end={fade.end || undefined}
+        onScroll={updateFade}
+      >
         <div
           role="tablist"
           aria-label={restoring ? t("tabs.restoring") : t("tabs.label")}

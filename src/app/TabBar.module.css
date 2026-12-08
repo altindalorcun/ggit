@@ -5,10 +5,36 @@
   min-width: 0;
 }
 
+/* The scroller: tablist and close layer stay inside it, so they scroll together. */
 .stack {
   display: grid;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.stack::-webkit-scrollbar {
+  display: none;
+}
+
+/* Subtle edge fades, only on a side that has hidden tabs */
+.stack[data-fade-end] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+}
+
+.stack[data-fade-start] {
+  mask-image: linear-gradient(to right, transparent, #000 20px);
+}
+
+.stack[data-fade-start][data-fade-end] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 20px,
+    #000 calc(100% - 20px),
+    transparent
+  );
 }
 
 /* "+" trails the last tab, as in Safari's tab bar */

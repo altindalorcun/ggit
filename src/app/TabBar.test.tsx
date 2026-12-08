@@ -1,7 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
 import { initI18n } from "../i18n";
 import { summaryFor } from "../test/summary";
@@ -199,5 +199,53 @@ describe("TabBar", () => {
     expect(screen.getAllByText("Practice")).toHaveLength(1);
     act(() => useTutorial.setState({ status: "ended", practice: null }));
     expect(screen.queryByText("Practice")).toBeNull();
+  });
+
+  describe("overflow", () => {
+    const scrollIntoView = vi.fn();
+    beforeEach(() => {
+      scrollIntoView.mockClear();
+      Element.prototype.scrollIntoView = scrollIntoView;
+      vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(1000);
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+    function openMany(n: number) {
+      for (let i = 0; i < n; i++) useTabs.getState().openTab(summaryFor(`/r/t${i}`));
+    }
+
+    it("scrolls the activated tab into view", () => {
+      openMany(20);
+      render(<TabBar />);
+      act(() => useTabs.getState().activate(tabIdFor("/r/t19")));
+      const last = scrollIntoView.mock.contexts[scrollIntoView.mock.contexts.length - 1];
+      expect(last).toBe(screen.getByRole("tab", { name: "t19" }));
+      expect(scrollIntoView).toHaveBeenLastCalledWith(
+        expect.objectContaining({ inline: "nearest", block: "nearest" }),
+      );
+    });
+
+    it("maps a vertical wheel delta to horizontal scroll", () => {
+      openMany(20);
+      const { container } = render(<TabBar />);
+      const scroller = screen.getByRole("tablist").parentElement as HTMLElement;
+      expect(container).toContainElement(scroller);
+      fireEvent.wheel(scroller, { deltaY: 120 });
+      expect(scroller.scrollLeft).toBe(120);
+    });
+
+    it("fades only the side with hidden tabs", () => {
+      openMany(20);
+      render(<TabBar />);
+      const scroller = screen.getByRole("tablist").parentElement as HTMLElement;
+      expect(scroller).toHaveAttribute("data-fade-end");
+      expect(scroller).not.toHaveAttribute("data-fade-start");
+      scroller.scrollLeft = 600;
+      fireEvent.scroll(scroller);
+      expect(scroller).toHaveAttribute("data-fade-start");
+      expect(scroller).not.toHaveAttribute("data-fade-end");
+    });
   });
 });
