@@ -1,6 +1,7 @@
 import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { describeError, logError } from "./diagnostics";
 import { Button } from "../design/primitives";
 
 function Fallback() {
@@ -43,6 +44,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error("ggit: unexpected render error", error, info.componentStack);
+    logError(`render error: ${describeError(error)}`);
   }
 
   render() {

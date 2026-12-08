@@ -72,7 +72,8 @@
     "commandLog": "Command Log",
     "window": "Window",
     "help": "Help",
-    "tutorial": "ggit Tutorial"
+    "tutorial": "ggit Tutorial",
+    "showLog": "Show Log File"
   },
   "toolbar": {
     "help": "Help",

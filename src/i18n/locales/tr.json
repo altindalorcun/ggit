@@ -72,7 +72,8 @@
     "commandLog": "Komut Günlüğü",
     "window": "Pencere",
     "help": "Yardım",
-    "tutorial": "ggit Eğitimi"
+    "tutorial": "ggit Eğitimi",
+    "showLog": "Günlük Dosyasını Göster"
   },
   "toolbar": {
     "help": "Yardım",

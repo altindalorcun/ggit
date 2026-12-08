@@ -473,7 +473,7 @@ impl RepoSession {
             let s = self.clone();
             let (generations, error) = blocking(move || Ok(s.reopen())).await?;
             if let Some(e) = error {
-                eprintln!("ggit: re-opening {} failed: {e}", self.root.display());
+                log::warn!("ggit: re-opening {} failed: {e}", self.root.display());
             }
             self.release_stale_graph();
             generations
@@ -502,7 +502,7 @@ impl RepoSession {
     fn report_watch_failure(&self, message: String) {
         #[cfg(test)]
         self.hooks.watch_failure_reports.fetch_add(1, SeqCst);
-        eprintln!("ggit: watching {} failed: {message}", self.root.display());
+        log::warn!("ggit: watching {} failed: {message}", self.root.display());
         if !self.watch_failed.swap(true, SeqCst) {
             self.events.repo_watch_failed(&RepoWatchFailed {
                 repo_id: self.id(),

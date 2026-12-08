@@ -279,6 +279,7 @@ impl GitCli {
             Ok(streamed) => streamed,
             Err(e) => {
                 entry.stderr = e.to_string();
+                log::warn_if_failed(&entry);
                 self.sink.record(entry);
                 return Err(if cwd_missing {
                     GitError::Io(e.to_string())
@@ -304,6 +305,7 @@ impl GitCli {
                 // `None` code means killed by signal; report as -1.
                 let exit_code = code.unwrap_or(-1);
                 entry.exit_code = Some(exit_code);
+                log::warn_if_failed(&entry);
                 self.sink.record(entry);
                 Ok(CommandOutput {
                     exit_code,
@@ -313,12 +315,14 @@ impl GitCli {
             }
             Ending::Cancelled => {
                 stopped(&mut entry, "cancelled".into());
+                log::warn_if_failed(&entry);
                 self.sink.record(entry);
                 Err(GitError::Cancelled)
             }
             Ending::Inactive => {
                 let after_ms = opts.inactivity.as_millis() as u64;
                 stopped(&mut entry, format!("no output for {after_ms} ms; stopped"));
+                log::warn_if_failed(&entry);
                 self.sink.record(entry);
                 Err(GitError::Timeout { after_ms })
             }

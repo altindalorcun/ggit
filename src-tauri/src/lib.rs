@@ -21,13 +21,34 @@ fn start_askpass(app: &tauri::App, events: std::sync::Arc<events::TauriEvents>) 
         });
     match started {
         Ok(server) => app.state::<state::AppState>().set_askpass(server),
-        Err(e) => eprintln!("ggit: credential prompts unavailable: {e}"),
+        Err(e) => log::warn!("ggit: credential prompts unavailable: {e}"),
     }
+}
+
+/// The diagnostics log: a rotating file in the OS log directory (plus stdout in debug
+/// builds). No webview or remote target, so nothing leaves the machine.
+fn log_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
+    let mut targets = vec![Target::new(TargetKind::LogDir {
+        file_name: Some(commands::diagnostics::LOG_FILE_STEM.into()),
+    })];
+    if cfg!(debug_assertions) {
+        targets.push(Target::new(TargetKind::Stdout));
+    }
+    tauri_plugin_log::Builder::new()
+        .clear_targets()
+        .targets(targets)
+        .level(log::LevelFilter::Info)
+        .max_file_size(1_048_576)
+        .rotation_strategy(RotationStrategy::KeepOne)
+        .build()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    commands::diagnostics::install_panic_hook();
     tauri::Builder::default()
+        .plugin(log_plugin())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -43,7 +64,17 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let sink = state::command_sink(handle.clone());
-                handle.state::<state::AppState>().probe_git(sink).await;
+                let state = handle.state::<state::AppState>();
+                state.probe_git(sink).await;
+                log::info!(
+                    "{}",
+                    commands::diagnostics::startup_line(
+                        env!("CARGO_PKG_VERSION"),
+                        std::env::consts::OS,
+                        std::env::consts::ARCH,
+                        state.git_version().as_ref().map(|v| v.raw.as_str()),
+                    )
+                );
             });
             Ok(())
         })
@@ -114,6 +145,7 @@ pub fn run() {
             commands::ops::cancel_plan,
             commands::files::open_in_editor,
             commands::files::reveal_in_folder,
+            commands::diagnostics::reveal_log_file,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
