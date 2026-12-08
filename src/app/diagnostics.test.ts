@@ -13,6 +13,20 @@ describe("diagnostics", () => {
     expect(describeError({ secret: "x" })).toBe("non-error value thrown");
   });
 
+  it("adds the message to WebKit-style stacks and keeps V8-style ones as they are", () => {
+    const webkit = new Error("boom");
+    webkit.stack = "run@http://x/a.js:1:2\nmain@http://x/a.js:3:4";
+    expect(describeError(webkit)).toBe(
+      "Error: boom\nrun@http://x/a.js:1:2\nmain@http://x/a.js:3:4",
+    );
+    const v8 = new Error("boom");
+    v8.stack = "Error: boom\n    at run (http://x/a.js:1:2)";
+    expect(describeError(v8)).toBe("Error: boom\n    at run (http://x/a.js:1:2)");
+    const bare = new Error("boom");
+    bare.stack = undefined;
+    expect(describeError(bare)).toBe("Error: boom");
+  });
+
   it("logs uncaught errors and unhandled rejections", async () => {
     const target = new EventTarget() as unknown as Window;
     installGlobalErrorLogging(target);

@@ -46,7 +46,6 @@ fn log_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    commands::diagnostics::install_panic_hook();
     tauri::Builder::default()
         .plugin(log_plugin())
         .plugin(tauri_plugin_os::init())
@@ -54,6 +53,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             use tauri::Manager;
+            // Plugins initialise before this closure runs, so the logger is ready: a
+            // panic any earlier has nowhere to go and the default hook reports it.
+            commands::diagnostics::install_panic_hook();
             app.manage(state::AppState::new());
             let events = std::sync::Arc::new(events::TauriEvents::new(app.handle().clone()));
             app.state::<state::AppState>()

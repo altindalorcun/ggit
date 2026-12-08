@@ -2,7 +2,12 @@ import { error as pluginError } from "@tauri-apps/plugin-log";
 
 /** The message and stack of a thrown value; nothing else about it. */
 export function describeError(e: unknown): string {
-  if (e instanceof Error) return e.stack ?? `${e.name}: ${e.message}`;
+  if (e instanceof Error) {
+    // WebKit stacks hold frames only; V8 stacks start with "Name: message".
+    const header = `${e.name}: ${e.message}`;
+    const stack = e.stack ?? "";
+    return stack.startsWith(header) ? stack : stack === "" ? header : `${header}\n${stack}`;
+  }
   return typeof e === "string" ? e : "non-error value thrown";
 }
 
