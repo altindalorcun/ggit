@@ -454,11 +454,11 @@ impl RepoSession {
 
     /// Blocking: re-opens the gix handle (picks up new config, remotes, packed refs)
     /// and swaps it in. The graph generation advances (marking the graph stale) only
-    /// when [`graph_inputs_digest`] differs from the last open's, or when this open
-    /// failed or recovered from a failed one. When the repository no longer opens at
-    /// its root (`.git` deleted, the folder gone), reads fail with the returned error
-    /// until a later re-open succeeds.
-    fn reopen(&self) -> (Generations, Option<RepoError>) {
+    /// when [`graph_inputs_digest`] differs from the last open's, when this open
+    /// failed or recovered from a failed one, or with `force_graph`. When the
+    /// repository no longer opens at its root (`.git` deleted, the folder gone), reads
+    /// fail with the returned error until a later re-open succeeds.
+    fn reopen(&self, force_graph: bool) -> (Generations, Option<RepoError>) {
         let _guard = self.invalidation_guard();
         let (digest, error) = match repo::open(&self.root) {
             // Discovery walks upward; finding an enclosing repository is a failure too.
@@ -478,7 +478,7 @@ impl RepoSession {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         // A failed open stores `None`, so both it and the recovery after it bump.
-        let changed = digest.is_none() || *last != digest;
+        let changed = force_graph || digest.is_none() || *last != digest;
         *last = digest;
         (self.bump(changed), error)
     }
@@ -542,9 +542,19 @@ impl RepoSession {
         self: &Arc<Self>,
         scope: InvalidateScope,
     ) -> Result<RepoChanged, AppError> {
+        self.invalidate_with(scope, false).await
+    }
+
+    /// [`RepoSession::invalidate`]; with `force_graph` (and a refs or config `scope`)
+    /// the graph generation advances even when the graph's inputs look unchanged.
+    async fn invalidate_with(
+        self: &Arc<Self>,
+        scope: InvalidateScope,
+        force_graph: bool,
+    ) -> Result<RepoChanged, AppError> {
         let generations = if scope.refs || scope.config {
             let s = self.clone();
-            let (generations, error) = blocking(move || Ok(s.reopen())).await?;
+            let (generations, error) = blocking(move || Ok(s.reopen(force_graph))).await?;
             if let Some(e) = error {
                 log::warn!("ggit: re-opening {} failed: {e}", self.root.display());
             }
@@ -879,13 +889,24 @@ impl Sessions {
 
     /// Resets what `scope` says changed, emits `repo-changed` and returns its payload.
     /// Requests already in flight finish against the old handle; a graph they build is
-    /// not cached.
+    /// not cached. The app invalidates through the session (watcher, plans) or
+    /// [`Sessions::refresh`]; tests use this.
+    #[cfg(test)]
     pub async fn invalidate(
         &self,
         id: &str,
         scope: InvalidateScope,
     ) -> Result<RepoChanged, AppError> {
         self.get(id)?.invalidate(scope).await
+    }
+
+    /// Manual refresh: invalidates everything and always drops the cached graph, even
+    /// when the refs look unchanged. A build that read the refs mid-change (they moved
+    /// and moved back within one watcher batch) is otherwise never replaced.
+    pub async fn refresh(&self, id: &str) -> Result<RepoChanged, AppError> {
+        self.get(id)?
+            .invalidate_with(InvalidateScope::ALL, true)
+            .await
     }
 
     /// Runs `f` while holding the repository's write lock, so writes to one
@@ -1516,6 +1537,27 @@ mod tests {
             assert_eq!(echo.graph_generation, graph, "{what}: {echo:?}");
             assert_eq!(rec.changed().last(), Some(&echo));
         }
+    }
+
+    #[tokio::test]
+    async fn manual_refresh_rebuilds_the_graph_even_when_refs_are_unchanged() {
+        let (t, _) = ten_commits();
+        let (s, rec) = recording_sessions(false);
+        let id = open(&s, &t).await;
+        let graph = s.graph_page(&id, 0, 1).await.unwrap().graph_generation;
+
+        // The watcher's `ALL` (a rescan) stays gated on the digest.
+        let rescan = s.invalidate(&id, InvalidateScope::ALL).await.unwrap();
+        assert_eq!(rescan.graph_generation, graph, "{rescan:?}");
+
+        let refreshed = s.refresh(&id).await.unwrap();
+        assert!(refreshed.generation > rescan.generation, "{refreshed:?}");
+        assert!(refreshed.graph_generation > graph, "{refreshed:?}");
+        assert!(refreshed.refs && refreshed.worktree && refreshed.config);
+        assert_eq!(rec.changed().last(), Some(&refreshed));
+        let p = s.graph_page(&id, 0, 1).await.unwrap();
+        assert_eq!(p.graph_generation, refreshed.graph_generation);
+        assert_eq!(builds(&s, &id), 2);
     }
 
     #[tokio::test]

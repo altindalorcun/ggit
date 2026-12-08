@@ -1,7 +1,7 @@
 //! Repository commands: thin wrappers over [`crate::session::Sessions`].
 
 use crate::events::RepoChanged;
-use crate::session::{AppError, CommitRow, GraphPage, InvalidateScope};
+use crate::session::{AppError, CommitRow, GraphPage};
 use crate::state::AppState;
 use ggit_core::diff::{CommitDetail, FileDiff};
 use ggit_core::repo::{BranchDivergence, RefsSnapshot, RepoId, RepoSummary};
@@ -99,12 +99,13 @@ pub async fn find_commit_row(
     state.sessions.find_commit_row(&id, &commit_id).await
 }
 
-/// Full invalidation (manual refresh): re-opens the repository, drops its caches and
-/// emits `repo-changed`. Resolves to the same `RepoChanged` payload.
+/// Full invalidation (manual refresh): re-opens the repository, drops its caches (the
+/// graph always, see `Sessions::refresh`) and emits `repo-changed`. Resolves to the
+/// same `RepoChanged` payload.
 #[tauri::command]
 pub async fn refresh_repository(
     state: State<'_, AppState>,
     id: RepoId,
 ) -> Result<RepoChanged, AppError> {
-    state.sessions.invalidate(&id, InvalidateScope::ALL).await
+    state.sessions.refresh(&id).await
 }
