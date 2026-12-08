@@ -156,7 +156,6 @@ async fn facts_follow_the_whole_tutorial_script() {
     let (git_cli, _) = cli();
     let p = create_practice(root.path(), &git_cli).await.unwrap();
     let project = PathBuf::from(&p.project_dir);
-    let remote = PathBuf::from(&p.remote_dir);
     let facts = |base: Option<&str>, feature: Option<&str>| {
         practice_facts(root.path(), &p.id, base, feature).unwrap()
     };
@@ -273,6 +272,7 @@ async fn facts_follow_the_whole_tutorial_script() {
     );
     #[cfg(unix)]
     {
+        let remote = PathBuf::from(&p.remote_dir);
         let link = root.path().join("alias");
         std::os::unix::fs::symlink(&remote, &link).unwrap();
         git(
