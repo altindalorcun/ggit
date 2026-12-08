@@ -483,6 +483,7 @@
       "mergetoolFailed": "Mergetool bu dosyayı çözmeden kapandı.",
       "invalidEditorCommand": "Düzenleyici komutu eksik, örneğin kapatılmamış bir tırnak var. Ayarlar'dan denetleyin.",
       "editorFailed": "ggit düzenleyicinizi başlatamadı. Ayarlar'daki düzenleyici komutunu denetleyin.",
+      "openFailed": "ggit bu dosyayı açamadı veya gösteremedi. Bir program dosyasıysa, okumak için Ayarlar'da bir düzenleyici komutu belirleyin.",
       "busy": "Bu repoda başka bir ağ işlemi hâlâ sürüyor. Bitmesini bekleyin veya iptal edin.",
       "unknown": "Bir şeyler ters gitti."
     }

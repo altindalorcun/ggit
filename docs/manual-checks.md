@@ -394,8 +394,10 @@ Prerequisite: the VS Code `code` shell command is installed and on a login-shell
    terminal (`rm`), then choose Show in Finder on its row.
 
 Expected: the file opens in VS Code even though a Finder-launched app has a minimal PATH. Show
-in Finder reveals the file. For the deleted file an error shows. Known minor, expected to be
-fixed: that failure copy currently mentions the editor setting, which is unrelated.
+in Finder reveals the file. For the deleted file an error shows with neutral copy ("ggit couldn't
+open or show this file ..."), not the editor-setting message. With the editor setting empty,
+Open in Editor opens a text file in TextEdit (`open -t`) and never runs a `.command` or
+executable file.
 
 ### M36. Mergetool picker with no `merge.tool` (macOS)
 Prerequisite: Xcode (or its command line tools with FileMerge) installed so `opendiff` exists
