@@ -17,6 +17,8 @@ tempfile = { version = "3", optional = true }
 similar = { version = "2", features = ["bytes"] }
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v4"] }
+# Canonical paths without the Windows `\\?\` prefix, which git cannot mkdir through.
+dunce = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

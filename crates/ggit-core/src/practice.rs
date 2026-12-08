@@ -114,7 +114,9 @@ fn invalid_id(id: &str) -> RepoError {
 /// partly created directory.
 pub async fn create_practice(root: &Path, git: &GitCli) -> Result<PracticeRepository, RepoError> {
     std::fs::create_dir_all(root).map_err(io_err)?;
-    let root = std::fs::canonicalize(root).map_err(io_err)?;
+    // `dunce`: on Windows std returns a `\\?\` path, which git's mkdir rejects and
+    // which would reach the UI (and the remote URL) verbatim.
+    let root = dunce::canonicalize(root).map_err(io_err)?;
     let id = uuid::Uuid::new_v4().hyphenated().to_string();
     let dir = root.join(&id);
     std::fs::create_dir(&dir).map_err(io_err)?;
@@ -143,11 +145,11 @@ async fn build(dir: &Path, id: &str, git: &GitCli) -> Result<PracticeRepository,
     }
     Ok(PracticeRepository {
         id: id.to_string(),
-        project_dir: std::fs::canonicalize(&project)
+        project_dir: dunce::canonicalize(&project)
             .map_err(io_err)?
             .to_string_lossy()
             .into_owned(),
-        remote_dir: std::fs::canonicalize(&remote)
+        remote_dir: dunce::canonicalize(&remote)
             .map_err(io_err)?
             .to_string_lossy()
             .into_owned(),
