@@ -36,8 +36,9 @@ const focusable = (el: Element | null | undefined): el is HTMLElement =>
 /**
  * Publishes `el`'s height without rendering anything: the in-flight height goes to
  * `insetHost` as a CSS custom property on every frame (the graph's rows follow it with a
- * transform), and `onHeightChange` hears only the settled heights. Returns `settle`, to
- * call once an animation has finished.
+ * transform), and `onHeightChange` hears only the settled heights: when an animation
+ * finishes, or when the height changes with none running (text wrapping, a new hint).
+ * Returns `settle` and the animation's `started`/`opened` handlers.
  */
 function useBannerInset(
   el: HTMLElement | null,
@@ -57,8 +58,12 @@ function useBannerInset(
     latest.current?.(height);
   };
   const settleRef = useRef(settle);
+  const elRef = useRef(el);
+  /** Whether an unfold or fold is running: until it ends, heights are in flight. */
+  const animating = useRef(false);
   useEffect(() => {
     settleRef.current = settle;
+    elRef.current = el;
   });
 
   useEffect(() => {
@@ -68,8 +73,13 @@ function useBannerInset(
     const live = () => host?.style.setProperty(BANNER_LIVE_INSET, `${measure()}px`);
     live();
     // Mounted already open (no animation to wait for): that is the settled height.
-    if (measure() > 0) settleRef.current(measure());
-    const observer = new ResizeObserver(live);
+    animating.current = measure() === 0;
+    if (!animating.current) settleRef.current(measure());
+    const observer = new ResizeObserver(() => {
+      live();
+      const height = measure();
+      if (!animating.current && height > 0) settleRef.current(height);
+    });
     observer.observe(el);
     return () => observer.disconnect();
   }, [el, insetHost]);
@@ -85,7 +95,19 @@ function useBannerInset(
     [insetHost],
   );
 
-  return settle;
+  const started = () => {
+    animating.current = true;
+  };
+  const opened = () => {
+    animating.current = false;
+    const height = Math.round(elRef.current?.getBoundingClientRect().height ?? 0);
+    if (height > 0) settle(height);
+  };
+  const closed = () => {
+    animating.current = false;
+    settle(0);
+  };
+  return { started, opened, closed };
 }
 
 /** Abort, then the primary Action on the trailing edge (Commit Merge, Continue Rebase). */
@@ -238,7 +260,7 @@ export function MergeBanner({ tab, onHeightChange, insetHost }: MergeBannerProps
   );
   const variants = useReducedMotionSafe(fold);
   const [el, setEl] = useState<HTMLDivElement | null>(null);
-  const settle = useBannerInset(el, insetHost, onHeightChange);
+  const inset = useBannerInset(el, insetHost, onHeightChange);
 
   // Whether focus is in the banner: set as it enters, cleared only when it moves elsewhere
   // (a control that goes away or turns inert takes focus nowhere, which still counts).
@@ -272,7 +294,7 @@ export function MergeBanner({ tab, onHeightChange, insetHost }: MergeBannerProps
     if (lost) graph()?.focus();
   };
   const onExitComplete = () => {
-    settle(0);
+    inset.closed();
     if (owed.current) rescueFocus();
     owed.current = false;
   };
@@ -314,9 +336,9 @@ export function MergeBanner({ tab, onHeightChange, insetHost }: MergeBannerProps
             initial="closed"
             animate="open"
             exit="closed"
+            onAnimationStart={inset.started}
             onAnimationComplete={(definition) => {
-              if (definition === "open" && el)
-                settle(Math.round(el.getBoundingClientRect().height));
+              if (definition === "open") inset.opened();
             }}
           >
             {operation === "merging" ? (

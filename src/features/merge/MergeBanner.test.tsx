@@ -158,7 +158,10 @@ describe("MergeBanner", () => {
       box.height = 0;
       globalThis.ResizeObserver = CapturingObserver;
       Element.prototype.getBoundingClientRect = function () {
-        return { ...rect.call(this), height: this.classList.length > 0 ? box.height : 0 };
+        return {
+          ...rect.call(this),
+          height: this.hasAttribute("data-tutorial-target") ? box.height : 0,
+        };
       };
     });
     afterEach(() => {
@@ -169,20 +172,24 @@ describe("MergeBanner", () => {
 
     function renderWithHost(onHeightChange: (h: number) => void) {
       const insetHost = createRef<HTMLDivElement>();
+      const client = createQueryClient();
       render(
-        <QueryClientProvider client={createQueryClient()}>
+        <QueryClientProvider client={client}>
           <TooltipProvider>
             <div ref={insetHost} />
             <MergeBanner tab={TAB} onHeightChange={onHeightChange} insetHost={insetHost} />
           </TooltipProvider>
         </QueryClientProvider>,
       );
-      return insetHost;
+      return { host: insetHost, client };
     }
+
+    const live = (host: { current: HTMLElement | null }) =>
+      host.current?.style.getPropertyValue("--banner-live-inset");
 
     it("hears only the settled height, while the in-flight one goes to the host", async () => {
       const onHeightChange = vi.fn();
-      const host = renderWithHost(onHeightChange);
+      const { host } = renderWithHost(onHeightChange);
       await screen.findByRole("button", { name: "Abort Merge" });
       // Ten frames of the unfold: the host follows, the callback stays quiet.
       for (let h = 4; h <= 40; h += 4) {
@@ -194,6 +201,33 @@ describe("MergeBanner", () => {
       // The animation completes: one settled height.
       await waitFor(() => expect(onHeightChange).toHaveBeenCalledTimes(1));
       expect(onHeightChange).toHaveBeenCalledWith(40);
+    });
+
+    it("settles again when the height changes with no animation running", async () => {
+      box.height = 40;
+      const onHeightChange = vi.fn();
+      const { host } = renderWithHost(onHeightChange);
+      await screen.findByRole("button", { name: "Abort Merge" });
+      act(() => observed.forEach((fire) => fire()));
+      await waitFor(() => expect(onHeightChange).toHaveBeenCalledWith(40));
+      onHeightChange.mockClear();
+      // The hint wraps onto a second line: no animation, a new settled height.
+      box.height = 58;
+      act(() => observed.forEach((fire) => fire()));
+      expect(onHeightChange).toHaveBeenCalledTimes(1);
+      expect(onHeightChange).toHaveBeenCalledWith(58);
+      expect(live(host)).toBe("58px");
+    });
+
+    it("ends at 0 when the banner folds away", async () => {
+      box.height = 40;
+      const onHeightChange = vi.fn();
+      const { host, client } = renderWithHost(onHeightChange);
+      await screen.findByRole("button", { name: "Abort Merge" });
+      current = refs("none");
+      act(() => invalidateRepo("/r/a", { refs: true, worktree: false, config: false }, client));
+      await waitFor(() => expect(live(host)).toBe("0px"));
+      await waitFor(() => expect(onHeightChange.mock.lastCall ?? [0]).toEqual([0]));
     });
 
     it("reports once with reduced motion", async () => {
