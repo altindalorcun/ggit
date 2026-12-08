@@ -224,7 +224,6 @@ export function TutorialPanel({ right = 0 }: { right?: number }) {
 
   return (
     <aside
-      role="complementary"
       aria-label={t("tutorial.label")}
       className={styles.layer}
       style={{ right: `calc(var(--space-4) + ${right}px)` }}

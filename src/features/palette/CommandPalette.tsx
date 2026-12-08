@@ -208,6 +208,7 @@ function PaletteBody({
           onChange={(e) => onQueryChange(e.target.value)}
           onKeyDown={onKeyDown}
           // A new step gets a fresh field; it takes focus as it mounts.
+          // eslint-disable-next-line jsx-a11y/no-autofocus -- the palette is a modal that must take focus
           autoFocus
           spellCheck={false}
           autoCorrect="off"
@@ -224,6 +225,9 @@ function PaletteBody({
         {items.map((item, index) => {
           const Icon = item.icon;
           return (
+            // Options stay unfocusable on purpose: focus remains in the search field
+            // (aria-activedescendant) and the keyboard path is the field's onKeyDown.
+            // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus
             <div
               key={item.key}
               id={optionId(index)}
