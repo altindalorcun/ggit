@@ -126,6 +126,7 @@
   "errors": {
     "unexpectedTitle": "Something went wrong",
     "unexpectedBody": "ggit hit an unexpected problem. Reloading usually fixes it.",
+    "unknown": "Unknown error",
     "reload": "Reload",
     "openFailed": "Couldn't open the repository: {{message}}",
     "notARepository": "This folder isn't a Git repository",

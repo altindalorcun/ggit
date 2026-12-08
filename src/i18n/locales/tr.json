@@ -126,6 +126,7 @@
   "errors": {
     "unexpectedTitle": "Bir şeyler ters gitti",
     "unexpectedBody": "ggit beklenmedik bir sorunla karşılaştı. Yeniden yüklemek genellikle çözer.",
+    "unknown": "Bilinmeyen hata",
     "reload": "Yeniden yükle",
     "openFailed": "Repo açılamadı: {{message}}",
     "notARepository": "Bu klasör bir Git reposu değil",

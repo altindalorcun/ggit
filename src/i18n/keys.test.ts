@@ -12,11 +12,9 @@ export const DYNAMIC_KEY_PREFIXES: readonly string[] = [
   "askpass.title.",
   "branches.exists.",
   "conflicts.",
-  "conflicts.kind.",
   "detail.status.",
   "diff.noneLeft.",
   "diff.side.",
-  "errors.",
   "firstRun.identity.problems.",
   "gitAction.errors.",
   "gitAction.risky.",
@@ -61,7 +59,10 @@ function sourceFiles(dir: string): string[] {
 
 const source = sourceFiles(join(process.cwd(), "src"))
   .map((path) => readFileSync(path, "utf8"))
-  .join("\n");
+  .join("\n")
+  // Comments mention git config names and keys in prose; they are not keys in use.
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .replace(/(^|\s)\/\/.*$/gm, "$1");
 
 /** `t("a.b")`, `i18next.t('a.b')`, `i18nKey="a.b"` and keys written inside `t(`…`)`. */
 const callKeys = new Set(
@@ -69,17 +70,23 @@ const callKeys = new Set(
 );
 
 /**
- * Every dotted string literal that is an en key: covers keys stored in data and passed to
- * `t` later (registry labels, Mission copy, `reason("busy")`-style helpers).
+ * Every dotted string literal whose first segment is an en namespace: keys stored in data and
+ * passed to `t` later (`key: "…"` fields, `COUNTER_TEXT`, `reasonKey()`, `toastFailure("…")`).
+ * They are checked against en.json like `t("…")` literals, so a typo in data cannot go unseen.
  */
+const namespaces = new Set(enKeys.map((k) => k.split(".")[0]));
 const keyLiterals = new Set(
   [...source.matchAll(/["'`]([a-zA-Z][A-Za-z0-9]*(?:\.[A-Za-z0-9_]+)+)["'`]/g)]
     .map((m) => m[1] ?? "")
-    .filter((s) => enBases.has(s)),
+    .filter((s) => namespaces.has(s.split(".")[0])),
+);
+
+/** `reason("busy")` in the action registry: a key relative to `actions.reasons.`. */
+const reasonKeys = new Set(
+  [...source.matchAll(/\breason\(\s*"([A-Za-z0-9_]+)"/g)].map((m) => `actions.reasons.${m[1]}`),
 );
 
 /** Template literals like `` `diff.side.${side}` `` whose first segment is an en namespace. */
-const namespaces = new Set(enKeys.map((k) => k.split(".")[0]));
 const templatePrefixes = new Set(
   [...source.matchAll(/`([a-zA-Z][A-Za-z0-9]*(?:\.[A-Za-z0-9_]+)*\.)\$\{/g)]
     .map((m) => m[1] ?? "")
@@ -96,6 +103,11 @@ describe("i18n key usage", () => {
     const missing = [...callKeys].filter(
       (k) => !enBases.has(k) && !/\s/.test(k) && k.includes("."),
     );
+    expect(missing.sort()).toEqual([]);
+  });
+
+  it("has every key stored in data (key fields, helpers, reason()) in en.json", () => {
+    const missing = [...keyLiterals, ...reasonKeys].filter((k) => !enBases.has(k));
     expect(missing.sort()).toEqual([]);
   });
 
@@ -116,6 +128,7 @@ describe("i18n key usage", () => {
       (k) =>
         !callKeys.has(base(k)) &&
         !keyLiterals.has(base(k)) &&
+        !reasonKeys.has(base(k)) &&
         !DYNAMIC_KEY_PREFIXES.some((p) => k.startsWith(p)),
     );
     expect(dead).toEqual([]);

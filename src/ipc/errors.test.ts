@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { initI18n } from "../i18n";
 import { toIpcError } from "./errors";
 
 describe("toIpcError", () => {
@@ -41,7 +42,8 @@ describe("toIpcError", () => {
     expect(toIpcError({ kind: "notFound", message: "m" }).kind).toBe("unknown");
   });
 
-  it("falls back for anything else", () => {
+  it("falls back for anything else", async () => {
+    await initI18n("en-US");
     expect(toIpcError(new Error("boom"))).toEqual({ kind: "unknown", message: "boom" });
     expect(toIpcError(null)).toEqual({ kind: "unknown", message: "Unknown error" });
     expect(toIpcError({ kind: 1 })).toEqual({ kind: "unknown", message: "Unknown error" });
