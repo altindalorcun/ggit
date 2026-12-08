@@ -1,3 +1,4 @@
+import i18next from "i18next";
 import type { ErrorKind } from "./bindings/ErrorKind";
 
 /**
@@ -91,5 +92,5 @@ export function toIpcError(e: unknown): IpcError {
   }
   if (typeof e === "string") return { kind: "unknown", message: e };
   if (e instanceof Error) return { kind: "unknown", message: e.message };
-  return { kind: "unknown", message: "Unknown error" };
+  return { kind: "unknown", message: i18next.t("errors.unknown") };
 }
