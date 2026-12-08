@@ -1051,6 +1051,11 @@
         "title": "End the Tutorial?",
         "consequence": "Your Practice Repository will be deleted."
       },
+      "keptRestart": {
+        "title": "Delete the kept Practice Repository?",
+        "consequence": "You chose to keep it. Starting the Tutorial again deletes it and makes a new one.",
+        "confirm": "Delete and Start Again"
+      },
       "restart": {
         "title": "Start over?",
         "consequence": "Your Practice Repository will be deleted and a new one made, back at Mission 1."
@@ -1074,7 +1079,9 @@
     "hints": {
       "mergeAborted": "The merge was aborted. Merge {{feature}} into {{base}} again to bring the conflict back.",
       "featureMissing": "The branch {{feature}} is gone. Create it again with the same name, or start over from the Tutorial options.",
-      "wrongBranch": "You're not on {{base}}. Check out {{base}} first: a merge brings the other branch into the one you're on."
+      "wrongBranch": "You're not on {{base}}. Check out {{base}} first: a merge brings the other branch into the one you're on.",
+      "onBaseBranch": "You're still on {{base}}. Check out {{feature}} first, then commit there.",
+      "checkoutNewBranch": "The new branch exists, but you're still on {{base}}. Check out the new branch so your next commit lands on it."
     },
     "missions": {
       "createRepository": {

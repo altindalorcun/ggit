@@ -122,6 +122,46 @@ describe("checkMission", () => {
     });
   });
 
+  it("createBranch records base's own tip, not HEAD's, as baseTipBeforeMerge", () => {
+    const f = facts({
+      head: { branch: "feature", oid: A, parents: [], subject: "x" },
+      branches: [
+        { name: "main", oid: B },
+        { name: "feature", oid: A },
+      ],
+    });
+    expect(checkMission("createBranch", f, ctx()).record?.baseTipBeforeMerge).toBe(B);
+  });
+
+  it("createBranch hints to check out a new branch that exists but is not checked out", () => {
+    const f = facts({
+      head: { branch: "main", oid: A, parents: [], subject: "x" },
+      branches: [
+        { name: "main", oid: A },
+        { name: "feature", oid: A },
+      ],
+    });
+    expect(checkMission("createBranch", f, ctx())).toEqual({
+      done: false,
+      hint: "checkoutNewBranch",
+    });
+  });
+
+  it("commitOnBranch while on base hints onBaseBranch", () => {
+    const f = facts({
+      head: { branch: "main", oid: B, parents: [A], subject: "y" },
+      branches: [
+        { name: "main", oid: B },
+        { name: "feature", oid: A },
+      ],
+      featureVsBase: { ahead: 0, behind: 1, baseContainsFeature: true },
+    });
+    expect(checkMission("commitOnBranch", f, ctx({ featureTipAtBranch: A }))).toEqual({
+      done: false,
+      hint: "onBaseBranch",
+    });
+  });
+
   it("commitOnBranch needs the feature ahead", () => {
     const f = facts({
       branches: [
@@ -231,6 +271,32 @@ describe("checkMission", () => {
         record: { conflictBaseOid: C },
       });
       expect(checkMission("makeConflict", { ...merging, conflicted: [] }, ctx()).done).toBe(false);
+    });
+    it("makeConflict on the feature branch (base merged into it) is a wrongBranch hint", () => {
+      const reversed = {
+        ...merging,
+        head: { branch: "feature", oid: B, parents: [A], subject: "x" },
+      };
+      expect(checkMission("makeConflict", reversed, ctx())).toEqual({
+        done: false,
+        hint: "wrongBranch",
+      });
+      expect(checkMission("makeConflict", { ...reversed, operation: "none" }, ctx())).toEqual({
+        done: false,
+      });
+    });
+    it("resolveConflict off the base branch is a wrongBranch hint", () => {
+      const f = facts({
+        head: { branch: "feature", oid: D, parents: [B, C], subject: "m" },
+        branches: [
+          { name: "main", oid: C },
+          { name: "feature", oid: D },
+        ],
+      });
+      expect(checkMission("resolveConflict", f, ctx({ conflictBaseOid: B }))).toEqual({
+        done: false,
+        hint: "wrongBranch",
+      });
     });
     it("not done while merging", () => {
       expect(checkMission("resolveConflict", merging, ctx({ conflictBaseOid: C })).done).toBe(

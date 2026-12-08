@@ -1,4 +1,5 @@
 import i18next from "i18next";
+import { create } from "zustand";
 import { queryClient } from "../../app/queryClient";
 import { useTabs } from "../../app/store/tabs";
 import { toast } from "../../design/primitives";
@@ -12,6 +13,7 @@ import type { PracticeRepository } from "../../ipc/bindings/PracticeRepository";
 import { toIpcError } from "../../ipc/errors";
 import { displayOutput } from "../actions/commandText";
 import { leaveTabDiff } from "../commit-detail/diffStore";
+import { useRecentRepos } from "../repo/recent";
 import { closeRepositoryTab } from "../repo/useOpenRepository";
 import { applyFacts, useTutorial } from "./store";
 
@@ -63,6 +65,9 @@ function toastFailure(key: string, error: unknown): void {
   });
 }
 
+/** Whether "Start Tutorial Again" is waiting for the user to agree to delete a kept practice. */
+export const useKeptPracticeConfirm = create<{ open: boolean }>(() => ({ open: false }));
+
 let launching: Promise<void> | null = null;
 
 /**
@@ -89,7 +94,12 @@ async function launch(): Promise<void> {
       });
       return;
     }
-    // A finished (or otherwise left-over) practice is cleaned up before a new one starts.
+    // A kept practice is the user's choice: deleting it needs their say-so.
+    if (state.status === "finished" && state.practice !== null) {
+      useKeptPracticeConfirm.setState({ open: true });
+      return;
+    }
+    // A left-over practice is cleaned up before a new one starts.
     if (state.practice !== null) {
       await endTutorial();
       if (useTutorial.getState().practice !== null) return;
@@ -124,6 +134,7 @@ export async function endTutorial(): Promise<void> {
   applyFacts(undefined);
   useTutorial.setState({ status: "ended", practice: null, explaining: false });
   if (practice === null) return;
+  useRecentRepos.getState().remove(practice.projectDir);
   queryClient.removeQueries({ queryKey: ["practice", practice.id] });
   try {
     await removePracticeRepository(practice.id);
@@ -131,6 +142,14 @@ export async function endTutorial(): Promise<void> {
     console.error("ggit: could not remove the practice repository", error);
     toastFailure("tutorial.removeFailed", error);
   }
+}
+
+/** The user agreed to delete the kept practice: delete it and start a new Tutorial. */
+export async function confirmKeptRestart(): Promise<void> {
+  useKeptPracticeConfirm.setState({ open: false });
+  await endTutorial();
+  if (useTutorial.getState().practice !== null) return;
+  await launchTutorial();
 }
 
 /** Starts over with a new Practice Repository. */
