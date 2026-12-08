@@ -9,6 +9,11 @@ on:
     paths:
       - .github/workflows/release.yml
       - src-tauri/tauri.conf.json
+      - src-tauri/Cargo.toml
+      - crates/**/Cargo.toml
+      - Cargo.lock
+      - package.json
+      - package-lock.json
       - src-tauri/icons/**
       - scripts/linux/**
       - scripts/linux-package.sh
@@ -16,6 +21,11 @@ on:
 
 permissions:
   contents: read
+
+# Successive pushes to a PR replace the running build; a tag run is never cancelled.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

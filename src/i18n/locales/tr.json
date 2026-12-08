@@ -758,7 +758,7 @@
     "description": "Commit edilmemiş değişikliklerinizi kenara koyun ve çalışma dizinini temizleyin. İstediğiniz zaman pop ederek geri getirebilirsiniz.",
     "message": "Mesaj (isteğe bağlı)",
     "placeholder": "WIP on {{head}}",
-    "noBranch": "(branch yok)",
+    "noBranch": "(no branch)",
     "untracked": "Untracked dosyaları da dahil et",
     "submit": "Stash'le",
     "hint": "Değişiklikleri kenara koyar ve çalışma dizinini temizler.",
