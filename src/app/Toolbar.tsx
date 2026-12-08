@@ -10,10 +10,11 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { DropdownMenu, IconButton, MenuItem, Tooltip } from "../design/primitives";
+import { DropdownMenu, MenuItem, Tooltip } from "../design/primitives";
 import { isMac } from "../design/platform";
 import type { ActionId, RepoAction } from "../features/actions/registry";
-import { useRepoActions } from "../features/actions/useRepoActions";
+import { actionTooltip } from "../features/actions/actionTooltip";
+import { useCommandLogAction, useRepoActions } from "../features/actions/useRepoActions";
 import { useCommandLog } from "../features/command-log/store";
 import { NetworkToolbarAction } from "../features/remotes/NetworkProgress";
 import { useRunningOp } from "../features/remotes/useNetworkOps";
@@ -22,7 +23,6 @@ import type { TutorialTarget } from "../features/tutorial/targets";
 import type { NetworkKind } from "../features/remotes/useNetworkOps";
 import { HelpMenu } from "./HelpMenu";
 import { useNativeMenu } from "./nativeMenuState";
-import { SHORTCUTS } from "./shortcuts";
 import { useTabs } from "./store/tabs";
 import type { RepoTab } from "./store/tabs";
 import { TabBar } from "./TabBar";
@@ -66,7 +66,7 @@ const TOOLBAR_ACTIONS: {
   { id: "popStash", label: "toolbar.pop", icon: ArchiveRestore },
 ];
 
-const NETWORK_CLASSES = { button: styles.action, label: styles.actionLabel, reason: styles.reason };
+const NETWORK_CLASSES = { button: styles.action, label: styles.actionLabel };
 
 /** Push's other ways: Force Push (with Lease)…, from a chevron attached to Push. */
 function PushOptions({ forcePush }: { forcePush: RepoAction }) {
@@ -95,27 +95,24 @@ function ToolbarAction({
   label,
   icon: Icon,
   target,
+  pressed,
+  controls,
 }: {
   action: RepoAction;
   label: string;
   icon: LucideIcon;
   target?: TutorialTarget;
+  pressed?: boolean;
+  controls?: string;
 }) {
   return (
-    <Tooltip
-      content={
-        <>
-          {action.description}
-          {action.disabledReason && <span className={styles.reason}>{action.disabledReason}</span>}
-        </>
-      }
-      command={action.command}
-      shortcut={action.shortcut}
-    >
+    <Tooltip {...actionTooltip(action)}>
       <button
         type="button"
         className={styles.action}
         aria-disabled={action.disabled || undefined}
+        aria-pressed={pressed}
+        aria-controls={controls}
         onClick={() => action.perform()}
         {...(target ? tutorialTarget(target) : {})}
       >
@@ -166,7 +163,7 @@ function RepoToolbarActions({ tab }: { tab: RepoTab }) {
 export function Toolbar({ scrolled = false }: ToolbarProps) {
   const { t } = useTranslation();
   const open = useCommandLog((s) => s.open);
-  const toggle = useCommandLog((s) => s.toggle);
+  const commandLog = useCommandLogAction();
   const nativeMenuInstalled = useNativeMenu((s) => s.installed);
   const activeTab = useTabs((s) => s.tabs.find((tab) => tab.id === s.activeId) ?? null);
 
@@ -182,14 +179,12 @@ export function Toolbar({ scrolled = false }: ToolbarProps) {
       <TabBar />
       <div className={styles.spacer} data-tauri-drag-region />
       {activeTab && <RepoToolbarActions key={activeTab.id} tab={activeTab} />}
-      <IconButton
-        icon={SquareTerminal}
+      <ToolbarAction
+        action={commandLog}
         label={t("toolbar.commandLog")}
-        shortcut={SHORTCUTS.toggleCommandLog}
-        aria-pressed={open}
-        aria-controls={open ? COMMAND_LOG_REGION_ID : undefined}
-        className={styles.toggle}
-        onClick={toggle}
+        icon={SquareTerminal}
+        pressed={open}
+        controls={open ? COMMAND_LOG_REGION_ID : undefined}
       />
       {/* macOS has the native Help menu, unless it failed to install */}
       {(!isMac() || !nativeMenuInstalled) && <HelpMenu />}

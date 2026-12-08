@@ -2,7 +2,7 @@ export { Button } from "./Button";
 export type { ButtonProps, ButtonSize, ButtonVariant } from "./Button";
 export { IconButton } from "./IconButton";
 export type { IconButtonProps } from "./IconButton";
-export { Tooltip, TooltipProvider } from "./Tooltip";
+export { Tooltip, TooltipProvider, TooltipReason } from "./Tooltip";
 export type { TooltipProps } from "./Tooltip";
 export { Dialog, RiskyActionDialog } from "./Dialog";
 export type { DialogProps, ReturnFocus, RiskyActionDialogProps } from "./Dialog";

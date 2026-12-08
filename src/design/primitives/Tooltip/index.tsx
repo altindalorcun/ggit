@@ -19,6 +19,11 @@ export function TooltipProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** The tooltip's second line: why the Action is unavailable. */
+export function TooltipReason({ children }: { children: ReactNode }) {
+  return <span className={styles.reason}>{children}</span>;
+}
+
 export interface TooltipProps {
   /** Short explanation of what the trigger does. */
   content: ReactNode;
