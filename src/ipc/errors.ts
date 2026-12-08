@@ -69,6 +69,7 @@ const ERROR_KINDS: Record<ErrorKind, true> = {
   mergetoolFailed: true,
   invalidEditorCommand: true,
   editorFailed: true,
+  openFailed: true,
   busy: true,
 };
 

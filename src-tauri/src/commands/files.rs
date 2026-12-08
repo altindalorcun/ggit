@@ -6,13 +6,54 @@ use crate::state::AppState;
 use ggit_core::editor::{launch_editor, parse_editor_command};
 use ggit_core::paths::resolve_worktree_path;
 use ggit_core::repo::{RepoError, RepoId};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 /// The absolute path of the repo-relative `path` (validated by `resolve_worktree_path`).
 fn absolute(state: &AppState, id: &str, path: &str) -> Result<PathBuf, AppError> {
     let repo = state.sessions.get(id)?.repo()?;
     Ok(resolve_worktree_path(&PathBuf::from(repo.id()), path)?)
+}
+
+/// What to do with the empty editor setting. Never the file's own default handler on
+/// macOS and Windows (that would run `.command`, `.exe`, ... files).
+#[derive(Debug, PartialEq, Eq)]
+pub enum DefaultOpen {
+    /// Start this program with the file as the last argument.
+    Spawn(Vec<String>),
+    /// Hand the file to the system opener (xdg-open), which picks by MIME type.
+    Opener,
+    /// Do not open: the file looks like a program.
+    Refuse,
+}
+
+/// True when running the file could be what an opener does with it.
+fn looks_runnable(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if name.ends_with(".desktop") || name.ends_with(".appimage") {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(m) = std::fs::metadata(path) {
+            return m.permissions().mode() & 0o111 != 0;
+        }
+    }
+    false
+}
+
+/// The choice for `os` (`std::env::consts::OS` values), given the absolute `path`.
+pub fn default_open_strategy(path: &Path, os: &str) -> DefaultOpen {
+    match os {
+        "macos" => DefaultOpen::Spawn(vec!["/usr/bin/open".into(), "-t".into()]),
+        "windows" => DefaultOpen::Spawn(vec!["notepad.exe".into()]),
+        _ if looks_runnable(path) => DefaultOpen::Refuse,
+        _ => DefaultOpen::Opener,
+    }
 }
 
 /// Opens the file: with the system default app when `command` is blank, else with the
@@ -25,10 +66,20 @@ pub async fn open_in_editor_with(
 ) -> Result<(), AppError> {
     let abs = absolute(state, id, path)?;
     let argv = parse_editor_command(command)?;
-    if argv.is_empty() {
-        return tauri_plugin_opener::open_path(&abs, None::<&str>)
-            .map_err(|e| RepoError::EditorFailed(e.to_string()).into());
-    }
+    let (argv, is_default) = if argv.is_empty() {
+        match default_open_strategy(&abs, std::env::consts::OS) {
+            DefaultOpen::Refuse => {
+                return Err(RepoError::OpenFailed("refused to open a program file".into()).into())
+            }
+            DefaultOpen::Opener => {
+                return tauri_plugin_opener::open_path(&abs, None::<&str>)
+                    .map_err(|e| RepoError::OpenFailed(e.to_string()).into());
+            }
+            DefaultOpen::Spawn(argv) => (argv, true),
+        }
+    } else {
+        (argv, false)
+    };
     // The login shell may run the first time: keep it off the async workers.
     let path_env = tauri::async_runtime::spawn_blocking({
         let provider = state.path_provider();
@@ -36,7 +87,10 @@ pub async fn open_in_editor_with(
     })
     .await
     .map_err(|e| AppError::Internal(e.to_string()))?;
-    Ok(launch_editor(&argv, &abs, &path_env)?)
+    launch_editor(&argv, &abs, &path_env).map_err(|e| match e {
+        RepoError::EditorFailed(m) if is_default => RepoError::OpenFailed(m).into(),
+        e => e.into(),
+    })
 }
 
 #[tauri::command]
@@ -58,7 +112,7 @@ pub async fn reveal_in_folder(
 ) -> Result<(), AppError> {
     let abs = absolute(&state, &repo_id, &path)?;
     tauri_plugin_opener::reveal_item_in_dir(&abs)
-        .map_err(|e| RepoError::EditorFailed(e.to_string()).into())
+        .map_err(|e| RepoError::OpenFailed(e.to_string()).into())
 }
 
 #[cfg(test)]
@@ -117,6 +171,47 @@ mod tests {
             kind(&state, "nope", "a b.txt", "code").await,
             ErrorKind::NotOpen
         );
+    }
+
+    #[test]
+    fn macos_and_windows_never_use_the_default_handler() {
+        let p = Path::new("/x/run.command");
+        assert_eq!(
+            default_open_strategy(p, "macos"),
+            DefaultOpen::Spawn(vec!["/usr/bin/open".into(), "-t".into()])
+        );
+        assert_eq!(
+            default_open_strategy(Path::new("C:\\x\\a.bat"), "windows"),
+            DefaultOpen::Spawn(vec!["notepad.exe".into()])
+        );
+    }
+
+    #[test]
+    fn linux_refuses_desktop_and_appimage_files() {
+        for n in ["a.desktop", "A.DESKTOP", "x.AppImage", "x.appimage"] {
+            assert_eq!(
+                default_open_strategy(Path::new(n), "linux"),
+                DefaultOpen::Refuse,
+                "{n}"
+            );
+        }
+        assert_eq!(
+            default_open_strategy(Path::new("/nonexistent/a.txt"), "linux"),
+            DefaultOpen::Opener
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_executable_bit_file_is_never_handed_to_the_opener() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("tool");
+        std::fs::write(&f, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(default_open_strategy(&f, "linux"), DefaultOpen::Refuse);
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(default_open_strategy(&f, "linux"), DefaultOpen::Opener);
     }
 
     #[cfg(unix)]

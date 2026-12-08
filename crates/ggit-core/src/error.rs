@@ -113,6 +113,9 @@ pub enum ErrorKind {
     InvalidEditorCommand,
     /// The editor program could not be found or started.
     EditorFailed,
+    /// The OS could not open or reveal a file with its default app or file manager (or ggit
+    /// refused to hand a possibly executable file to the system opener).
+    OpenFailed,
     // GitError
     /// The git executable is missing (not on PATH).
     GitNotFound,

@@ -483,6 +483,7 @@
       "mergetoolFailed": "The mergetool exited without resolving this file.",
       "invalidEditorCommand": "The editor command is incomplete, for example an unclosed quote. Check it in Settings.",
       "editorFailed": "ggit couldn't start your editor. Check the editor command in Settings.",
+      "openFailed": "ggit couldn't open or show this file. If it is a program, set an editor command in Settings to read it.",
       "busy": "Another network operation is still running in this repository. Wait for it to finish or cancel it.",
       "unknown": "Something went wrong."
     }

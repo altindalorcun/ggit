@@ -94,6 +94,9 @@ pub enum RepoError {
     /// The editor program and why it could not be started.
     #[error("{0}")]
     EditorFailed(String),
+    /// Why the file could not be opened or shown by the system.
+    #[error("{0}")]
+    OpenFailed(String),
 }
 
 impl RepoError {
@@ -130,6 +133,7 @@ impl RepoError {
             RepoError::MergetoolUnavailable(_) => ErrorKind::MergetoolUnavailable,
             RepoError::InvalidEditorCommand(_) => ErrorKind::InvalidEditorCommand,
             RepoError::EditorFailed(_) => ErrorKind::EditorFailed,
+            RepoError::OpenFailed(_) => ErrorKind::OpenFailed,
         }
     }
 }
