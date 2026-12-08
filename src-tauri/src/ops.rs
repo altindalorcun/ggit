@@ -11,7 +11,7 @@
 use crate::askpass::AskpassServer;
 use crate::netops::NetOp;
 use crate::session::{blocking, AppError, InvalidateScope, RepoSession, Sessions};
-use ggit_core::cli::{GitCli, GitInvocation};
+use ggit_core::cli::{GitCli, GitInvocation, INDEX_REFRESH_ARGS};
 use ggit_core::conflict::{conflict_file, operation_state, ConflictFile, OperationState};
 use ggit_core::diff::{worktree_diff, DiffSide, FileDiff, Hunk, LineKind};
 use ggit_core::error::ErrorKind;
@@ -953,9 +953,7 @@ impl RepoSession {
             .push(cli.timeout());
         // `-q` must come first: `--refresh` runs as soon as it is parsed.
         let inv = GitInvocation {
-            args: ["update-index", "-q", "--refresh"]
-                .map(String::from)
-                .to_vec(),
+            args: INDEX_REFRESH_ARGS.map(String::from).to_vec(),
             stdin: None,
         };
         match cli.run_in_repo(&self.root, &inv, Some(&self.id())).await {

@@ -5,7 +5,8 @@ Debian first, with Windows to follow.
 
 ## Install
 
-Download the package for your platform from the releases page.
+Download the package for your platform from the [releases page](https://github.com/altindalorcun/ggit/releases).
+Releases are published as drafts first, so the page can be empty until the first release is published.
 
 - **macOS (.dmg):** open it and drag ggit to Applications. The build is unsigned, so on the first launch go to
   System Settings > Privacy & Security and choose Open Anyway. The app is universal (Apple silicon and Intel).
@@ -69,7 +70,8 @@ push, clone). The log stays on your machine. It holds:
   Passwords inside `scheme://user:password@host` URLs are replaced by `***`; a secret in any other form is not
   recognised;
 - backend warnings (for example a repository that could not be re-opened or watched), which carry the folder and
-  the error text.
+  the error text;
+- warnings from the libraries ggit is built on (for example the file watcher).
 
 It never holds git's output, file contents, or credentials typed into ggit's password prompt. Commit messages are
 sent to git on stdin, not on the command line, so they are not logged.

@@ -4,7 +4,9 @@ pub mod env;
 mod log;
 mod stream;
 
-pub use log::{log_line, redact_args, CommandLogEntry, CommandSink, MAX_LOGGED_BYTES};
+pub use log::{
+    log_line, redact_args, CommandLogEntry, CommandSink, INDEX_REFRESH_ARGS, MAX_LOGGED_BYTES,
+};
 pub use stream::{
     network_args, parse_progress, Progress, StreamOpts, DEFAULT_INACTIVITY, KILL_GRACE,
 };
