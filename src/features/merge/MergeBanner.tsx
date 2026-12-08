@@ -3,7 +3,7 @@ import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import type { Variants } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import type { FocusEvent } from "react";
+import type { FocusEvent, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { RepoTab } from "../../app/store/tabs";
 import { spring, useReducedMotionSafe } from "../../design/motion";
@@ -13,7 +13,7 @@ import { ActionButton } from "../actions/ActionButton";
 import type { RepoAction } from "../actions/registry";
 import { useRepoActions } from "../actions/useRepoActions";
 import { useStatus } from "../changes/useStatus";
-import { graphGridId } from "../graph/GraphView";
+import { BANNER_LIVE_INSET, graphGridId } from "../graph/GraphView";
 import { useRefs } from "../repo/useRefs";
 import { tutorialTarget, TUTORIAL_TARGETS } from "../tutorial/targets";
 import styles from "./MergeBanner.module.css";
@@ -33,19 +33,59 @@ type Operation = Exclude<RepoOperation, "none">;
 const focusable = (el: Element | null | undefined): el is HTMLElement =>
   el instanceof HTMLElement && el.isConnected && el.closest("[inert]") === null;
 
-/** Reports `el`'s height whenever it changes (every frame while it animates), 0 once gone. */
-function useHeightReport(el: HTMLElement | null, onHeightChange?: (height: number) => void) {
+/**
+ * Publishes `el`'s height without rendering anything: the in-flight height goes to
+ * `insetHost` as a CSS custom property on every frame (the graph's rows follow it with a
+ * transform), and `onHeightChange` hears only the settled heights. Returns `settle`, to
+ * call once an animation has finished.
+ */
+function useBannerInset(
+  el: HTMLElement | null,
+  insetHost?: RefObject<HTMLElement | null>,
+  onHeightChange?: (height: number) => void,
+) {
+  const settled = useRef(0);
+  const latest = useRef(onHeightChange);
   useEffect(() => {
-    if (!el || !onHeightChange) return;
-    const report = () => onHeightChange(Math.round(el.getBoundingClientRect().height));
-    report();
-    const observer = new ResizeObserver(report);
+    latest.current = onHeightChange;
+  });
+
+  const settle = (height: number) => {
+    insetHost?.current?.style.setProperty(BANNER_LIVE_INSET, `${height}px`);
+    if (settled.current === height) return;
+    settled.current = height;
+    latest.current?.(height);
+  };
+  const settleRef = useRef(settle);
+  useEffect(() => {
+    settleRef.current = settle;
+  });
+
+  useEffect(() => {
+    if (!el) return;
+    const host = insetHost?.current;
+    const measure = () => Math.round(el.getBoundingClientRect().height);
+    const live = () => host?.style.setProperty(BANNER_LIVE_INSET, `${measure()}px`);
+    live();
+    // Mounted already open (no animation to wait for): that is the settled height.
+    if (measure() > 0) settleRef.current(measure());
+    const observer = new ResizeObserver(live);
     observer.observe(el);
-    return () => {
-      observer.disconnect();
-      onHeightChange(0);
-    };
-  }, [el, onHeightChange]);
+    return () => observer.disconnect();
+  }, [el, insetHost]);
+
+  useEffect(
+    () => () => {
+      insetHost?.current?.style.removeProperty(BANNER_LIVE_INSET);
+      if (settled.current !== 0) {
+        settled.current = 0;
+        latest.current?.(0);
+      }
+    },
+    [insetHost],
+  );
+
+  return settle;
 }
 
 /** Abort, then the primary Action on the trailing edge (Commit Merge, Continue Rebase). */
@@ -125,10 +165,16 @@ function OtherContent({
 export interface MergeBannerProps {
   tab: RepoTab;
   /**
-   * The banner's height as it unfolds and folds (0 when gone): the graph insets its rows
-   * by it, so the banner never covers the newest commits.
+   * The banner's settled height: its natural height once it has unfolded, 0 once it has
+   * folded away. The graph insets its rows by it, so the banner never covers the newest
+   * commits. Never called per frame.
    */
   onHeightChange?(height: number): void;
+  /**
+   * Where the in-flight height is written (`--banner-live-inset`, px) while the banner
+   * unfolds and folds, so a consumer can follow it without a React render.
+   */
+  insetHost?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -150,7 +196,7 @@ export interface MergeBannerProps {
  * matter: focus handed back to the departing (inert) banner, or left on the page once it
  * has folded away, moves on to the graph too.
  */
-export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
+export function MergeBanner({ tab, onHeightChange, insetHost }: MergeBannerProps) {
   const refs = useRefs(tab.repoId).data;
   const status = useStatus(tab.repoId).data;
   const actions = useRepoActions(tab);
@@ -192,7 +238,7 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
   );
   const variants = useReducedMotionSafe(fold);
   const [el, setEl] = useState<HTMLDivElement | null>(null);
-  useHeightReport(el, onHeightChange);
+  const settle = useBannerInset(el, insetHost, onHeightChange);
 
   // Whether focus is in the banner: set as it enters, cleared only when it moves elsewhere
   // (a control that goes away or turns inert takes focus nowhere, which still counts).
@@ -226,6 +272,7 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
     if (lost) graph()?.focus();
   };
   const onExitComplete = () => {
+    settle(0);
     if (owed.current) rescueFocus();
     owed.current = false;
   };
@@ -267,6 +314,10 @@ export function MergeBanner({ tab, onHeightChange }: MergeBannerProps) {
             initial="closed"
             animate="open"
             exit="closed"
+            onAnimationComplete={(definition) => {
+              if (definition === "open" && el)
+                settle(Math.round(el.getBoundingClientRect().height));
+            }}
           >
             {operation === "merging" ? (
               <MergingContent conflicted={conflicted} abort={abort} commit={commitMerge} />

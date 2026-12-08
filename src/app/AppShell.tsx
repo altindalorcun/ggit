@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import type { Variants } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { UIEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { spring, useReducedMotionSafe } from "../design/motion";
@@ -104,6 +104,7 @@ function RepoMain({ tab, onScrolledChange }: RepoMainProps) {
   const selectedId = useSelectedCommit(tab.id);
   const diff = open && open.tabId === tab.id && open.commitId === selectedId ? open : null;
   const [bannerHeight, setBannerHeight] = useState(0);
+  const graphLayer = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open && !diff) close();
@@ -111,8 +112,13 @@ function RepoMain({ tab, onScrolledChange }: RepoMainProps) {
 
   return (
     <>
-      <div className={styles.graphLayer} inert={diff !== null} data-hidden={diff ? "" : undefined}>
-        <MergeBanner tab={tab} onHeightChange={setBannerHeight} />
+      <div
+        ref={graphLayer}
+        className={styles.graphLayer}
+        inert={diff !== null}
+        data-hidden={diff ? "" : undefined}
+      >
+        <MergeBanner tab={tab} onHeightChange={setBannerHeight} insetHost={graphLayer} />
         <GraphView tab={tab} topInset={bannerHeight} onScrolledChange={onScrolledChange} />
       </div>
       <GitStatusBanner />

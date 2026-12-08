@@ -255,6 +255,9 @@ interface GraphGridProps {
   onScrolledChange?(scrolled: boolean): void;
 }
 
+/** The custom property the merge banner writes its in-flight height to (px). */
+export const BANNER_LIVE_INSET = "--banner-live-inset";
+
 function GraphGrid({ tab, rows, badges, headId, wip, topInset, onScrolledChange }: GraphGridProps) {
   const { t, i18n } = useTranslation();
   const { total, maxLanes, getRow, findIndex, setVisibleRange, generation } = rows;
@@ -591,7 +594,15 @@ function GraphGrid({ tab, rows, badges, headId, wip, topInset, onScrolledChange 
         }}
         onScroll={onScroll}
       >
-        <div className={styles.content} style={{ height: virtualizer.getTotalSize() }}>
+        <div
+          className={styles.content}
+          style={{
+            height: virtualizer.getTotalSize(),
+            // The banner's in-flight height, relative to the settled one the rows are laid
+            // out for: rows and canvas ride it together, with no render per frame.
+            transform: `translateY(calc(var(${BANNER_LIVE_INSET}, ${topInset}px) - ${topInset}px))`,
+          }}
+        >
           <GraphCanvas
             scrollElement={scrollElement}
             total={map.count}
