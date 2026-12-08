@@ -119,7 +119,9 @@ const pairs: [string, string, number][] = [
   ...SURFACES.flatMap((s): [string, string, number][] => [
     ["--text-primary", s, 4.5],
     ["--text-secondary", s, 4.5],
+    ["--text-tertiary", s, 4.5],
   ]),
+  ["--text-tertiary", "--bg-selected", 4.5],
   ["--accent", "--bg-window", 4.5],
   ["--accent", "--bg-panel", 4.5],
   ["--accent-contrast", "--accent", 4.5],
