@@ -177,6 +177,8 @@ export function TabBar() {
         data-fade-end={fade.end || undefined}
         onScroll={updateFade}
       >
+        {/* Roving tabindex lives on the tabs; the tablist only handles arrow-key delegation. */}
+        {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus */}
         <div
           role="tablist"
           aria-label={restoring ? t("tabs.restoring") : t("tabs.label")}

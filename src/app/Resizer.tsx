@@ -62,8 +62,11 @@ export function Resizer({ region, axis, direction, label }: ResizerProps) {
   }
 
   return (
+    // A focusable separator is the ARIA window-splitter pattern; the rule does not model it.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <div
       role="separator"
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
       aria-label={label}
       aria-orientation={axis === "x" ? "vertical" : "horizontal"}

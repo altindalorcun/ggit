@@ -548,6 +548,8 @@ export function RefsSidebar({ tab }: RefsSidebarProps) {
           onKeyDown={onFilterKeyDown}
         />
       </div>
+      {/* The nav only delegates arrow-key navigation to the focusable rows inside it. */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <nav
         ref={navRef}
         aria-label={t("sidebar.label")}

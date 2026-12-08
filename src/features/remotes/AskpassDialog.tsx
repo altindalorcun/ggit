@@ -106,6 +106,7 @@ function AnswerField({
       label={t(secret ? "askpass.password" : "askpass.username")}
       type={secret ? "password" : "text"}
       autoComplete="off"
+      // eslint-disable-next-line jsx-a11y/no-autofocus -- the credential prompt is a modal that must take focus
       autoFocus
     />
   );

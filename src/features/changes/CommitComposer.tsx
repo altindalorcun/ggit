@@ -260,6 +260,8 @@ export function CommitComposer({
   }
 
   return (
+    // The group only delegates the commit shortcut from its fields; it is not itself a control.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <div
       className={styles.composer}
       {...tutorialTarget(TUTORIAL_TARGETS.commitComposer)}

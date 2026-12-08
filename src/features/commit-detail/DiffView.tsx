@@ -241,6 +241,7 @@ function DiffBody({ diff, renderHunkActions, scrollerRef, emptyText }: DiffBodyP
       ref={setScroller}
       className={styles.scroller}
       style={vars}
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- keyboard-scrollable region
       tabIndex={0}
       data-testid="diff-scroller"
     >
