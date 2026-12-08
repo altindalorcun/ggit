@@ -6,7 +6,7 @@ import { usePalette } from "../features/palette/store";
 import { useSettingsDialog } from "../features/settings/useSettingsDialog";
 import { launchTutorial } from "../features/tutorial/launch";
 import { useNativeMenu } from "./nativeMenuState";
-import { isDialogOpen, isTextField } from "./shortcuts";
+import { isDialogOpen } from "./shortcuts";
 
 type PredefinedItem =
   | "Services"
@@ -18,7 +18,8 @@ type PredefinedItem =
   | "SelectAll"
   | "Minimize"
   | "Maximize"
-  | "Fullscreen";
+  | "Fullscreen"
+  | "CloseWindow";
 
 /** Reported at most once: a menu API that rejects will reject on every rebuild. */
 let reported = false;
@@ -26,9 +27,13 @@ let reported = false;
 /** Latest install request: an older, slower one must not land after it. */
 let generation = 0;
 
-/** The guards the keyboard shortcuts had: no menu action runs over a dialog (or a text field). */
-function blocked(inTextField: boolean): boolean {
-  return isDialogOpen() || (inTextField && isTextField(document.activeElement));
+/**
+ * The guard the keyboard shortcuts had: no menu action runs over a dialog. A text field does
+ * not block: a click in the menu bar cannot be told from the accelerator, and the shortcuts
+ * (Cmd+, and Cmd+J) work while typing too.
+ */
+function blocked(): boolean {
+  return isDialogOpen();
 }
 
 /**
@@ -54,7 +59,7 @@ export async function installAppMenu(t: TFunction): Promise<void> {
           text: t("appMenu.settings"),
           accelerator: "CmdOrCtrl+,",
           action: () => {
-            if (!blocked(true)) useSettingsDialog.getState().show();
+            if (!blocked()) useSettingsDialog.getState().show();
           },
         }),
         await sep(),
@@ -89,7 +94,7 @@ export async function installAppMenu(t: TFunction): Promise<void> {
           text: t("appMenu.commandPalette"),
           accelerator: "CmdOrCtrl+K",
           action: () => {
-            if (blocked(false)) return;
+            if (blocked()) return;
             // As the shortcut did: a palette that is open stays as it is.
             const { step, show } = usePalette.getState();
             if (step === null) show();
@@ -100,7 +105,7 @@ export async function installAppMenu(t: TFunction): Promise<void> {
           text: t("appMenu.commandLog"),
           accelerator: "CmdOrCtrl+J",
           action: () => {
-            if (!blocked(true)) useCommandLog.getState().toggle();
+            if (!blocked()) useCommandLog.getState().toggle();
           },
         }),
       ],
@@ -112,6 +117,7 @@ export async function installAppMenu(t: TFunction): Promise<void> {
         await predefined("Minimize"),
         await predefined("Maximize"),
         await sep(),
+        await predefined("CloseWindow"),
         await predefined("Fullscreen"),
       ],
     });

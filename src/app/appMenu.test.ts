@@ -147,7 +147,7 @@ describe("installAppMenu", () => {
     expect(useCommandLog.getState().open).toBe(before);
   });
 
-  it("skips Command Log and Settings while typing, but not the palette", async () => {
+  it("runs Settings, Command Log and the palette while a text field has focus", async () => {
     await installAppMenu(i18next.t);
     const input = document.createElement("input");
     document.body.append(input);
@@ -155,10 +155,16 @@ describe("installAppMenu", () => {
     find(sub("ggit"), "Settings…").opts.action?.();
     const before = useCommandLog.getState().open;
     find(sub("View"), "Command Log").opts.action?.();
-    expect(useSettingsDialog.getState().open).toBe(false);
-    expect(useCommandLog.getState().open).toBe(before);
+    expect(useSettingsDialog.getState().open).toBe(true);
+    expect(useCommandLog.getState().open).toBe(!before);
     find(sub("View"), "Command Palette…").opts.action?.();
     expect(usePalette.getState().step).not.toBeNull();
+  });
+
+  it("keeps Close Window in the Window menu", async () => {
+    await installAppMenu(i18next.t);
+    const items = (sub("Window").opts.items as Item[]).map((i) => i.opts.item);
+    expect(items).toContain("CloseWindow");
   });
 
   it("does not let an older install land after a newer one", async () => {

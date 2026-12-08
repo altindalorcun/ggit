@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useTabs } from "../../app/store/tabs";
@@ -10,7 +10,7 @@ import { useMergetoolConfig } from "../conflicts/useMergetoolConfig";
 import { useIdentity, useIdentityDialog } from "../first-run/useIdentity";
 import { osLocale, applyTheme } from "./appearance";
 import styles from "./SettingsDialog.module.css";
-import { GUI_MERGETOOLS, useSettings } from "./store";
+import { GUI_MERGETOOLS, MAX_EDITOR_COMMAND, useSettings } from "./store";
 import type { LanguageSetting, MergetoolSetting, ThemeSetting } from "./store";
 import { useSettingsDialog } from "./useSettingsDialog";
 
@@ -75,6 +75,7 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
   const { identity } = useIdentity();
   const repoId = useTabs((s) => s.tabs.find((tab) => tab.id === s.activeId)?.repoId ?? null);
   const configured = useMergetoolConfig(repoId).data?.tool ?? null;
+  const chooseRef = useRef<HTMLButtonElement>(null);
   const editorId = useId();
   const editorHintId = useId();
   const mergetoolId = useId();
@@ -196,6 +197,7 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
               value={settings.editorCommand}
               onChange={settings.setEditorCommand}
               placeholder="code"
+              maxLength={MAX_EDITOR_COMMAND}
               aria-describedby={editorHintId}
               id={editorId}
             />
@@ -213,13 +215,17 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                 ? t("welcome.folder.none")
                 : escapeHidden(settings.cloneDirectory)}
             </span>
-            <Button size="sm" onClick={() => void chooseFolder()}>
+            <Button ref={chooseRef} size="sm" onClick={() => void chooseFolder()}>
               {t("welcome.folder.choose")}
             </Button>
             <Button
               size="sm"
               disabled={settings.cloneDirectory === null}
-              onClick={() => settings.setCloneDirectory(null)}
+              onClick={() => {
+                settings.setCloneDirectory(null);
+                // The button disables itself: keep keyboard focus in the dialog.
+                chooseRef.current?.focus();
+              }}
             >
               {t("settings.cloneFolder.clear")}
             </Button>

@@ -21,7 +21,7 @@ import { useConflictActions } from "../actions/useRepoActions";
 import { isExecuted, toastGitError, useGitAction } from "../actions/useGitAction";
 import { useDiffView } from "../commit-detail/diffStore";
 import { StatusIcon } from "../commit-detail/FileList";
-import { canOpenInMergetool } from "../conflicts/mergetool";
+import { canOpenInMergetool, worktreeFileMayBeMissing } from "../conflicts/mergetool";
 import { useConflict } from "../conflicts/useConflict";
 import { WIP } from "../graph/selection";
 import { invalidateRepo } from "../repo/invalidateRepo";
@@ -120,7 +120,12 @@ function ConflictMenuItems({
   return (
     <>
       <ActionMenuItems actions={actions} />
-      <FileMenuItems repoId={tab.repoId} path={path} separated />
+      <FileMenuItems
+        repoId={tab.repoId}
+        path={path}
+        separated
+        canOpen={file === undefined || !worktreeFileMayBeMissing(file)}
+      />
     </>
   );
 }

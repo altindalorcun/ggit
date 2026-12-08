@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { GUI_MERGETOOLS, SETTINGS_STORAGE_KEY, useSettings } from "./store";
+import { GUI_MERGETOOLS, MAX_EDITOR_COMMAND, SETTINGS_STORAGE_KEY, useSettings } from "./store";
 
 const DEFAULTS_FOR_TEST = {
   language: "system",
@@ -99,6 +99,15 @@ describe("settings store", () => {
   it("reads the old v1 shape and fills the rest from the defaults", async () => {
     const s = await rehydrateWith({ showCommandPreview: false });
     expect(s).toMatchObject({ ...DEFAULTS_FOR_TEST, showCommandPreview: false });
+  });
+
+  it("refuses an editor command longer than the reload limit", () => {
+    const s = useSettings.getState();
+    s.setEditorCommand("code");
+    s.setEditorCommand("x".repeat(MAX_EDITOR_COMMAND + 1));
+    expect(useSettings.getState().editorCommand).toBe("code");
+    s.setEditorCommand("x".repeat(MAX_EDITOR_COMMAND));
+    expect(useSettings.getState().editorCommand).toHaveLength(MAX_EDITOR_COMMAND);
   });
 
   it("has a setter for every field", () => {

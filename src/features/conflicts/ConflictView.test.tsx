@@ -849,6 +849,8 @@ describe("ConflictView", () => {
       renderView();
       await screen.findByRole("button", { name: /Take Ours/ });
       expect(screen.queryByRole("button", { name: "Open in Mergetool" })).toBeNull();
+      // A side deleted the file: there may be nothing in the working tree to open.
+      expect(screen.queryByRole("button", { name: "Open in Editor" })).toBeNull();
     });
 
     it("is disabled without a configured tool, saying how to set one", async () => {

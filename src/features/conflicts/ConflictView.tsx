@@ -42,7 +42,7 @@ import { useSettings } from "../settings/store";
 import { composeResult, countMarkers } from "./compose";
 import { ConflictRegionCard, linesOf } from "./ConflictRegionCard";
 import type { ConflictRegion } from "./ConflictRegionCard";
-import { canOpenInMergetool, useMergetoolRequest } from "./mergetool";
+import { canOpenInMergetool, useMergetoolRequest, worktreeFileMayBeMissing } from "./mergetool";
 import { conflictKey, useConflict } from "./useConflict";
 import { useEffectiveMergetool } from "./useMergetoolConfig";
 import { useOperationState } from "./useOperationState";
@@ -650,14 +650,16 @@ export function ConflictView({ tab, path, onClose }: ConflictViewProps) {
                 <ActionButton action={mergetoolAction} />
               </span>
             )}
-            <Button
-              size="sm"
-              onClick={() =>
-                void openInEditor(id, path, editorCommand).catch((e) => toastGitError(e, t))
-              }
-            >
-              {t("files.openInEditor")}
-            </Button>
+            {!worktreeFileMayBeMissing(file) && (
+              <Button
+                size="sm"
+                onClick={() =>
+                  void openInEditor(id, path, editorCommand).catch((e) => toastGitError(e, t))
+                }
+              >
+                {t("files.openInEditor")}
+              </Button>
+            )}
             <Tooltip
               content={t("conflicts.markResolvedHint")}
               command={describeCommand("markResolved")}
