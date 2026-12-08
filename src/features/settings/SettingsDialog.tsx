@@ -196,6 +196,7 @@ export function SettingsDialog({ open, onClose }: SettingsDialogProps) {
               label={t("settings.editor.label")}
               value={settings.editorCommand}
               onChange={settings.setEditorCommand}
+              /* An example editor command, not UI copy: stays untranslated. */
               placeholder="code"
               maxLength={MAX_EDITOR_COMMAND}
               aria-describedby={editorHintId}
