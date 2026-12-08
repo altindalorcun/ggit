@@ -164,13 +164,14 @@ pub(crate) enum Fingerprint {
         index: usize,
     },
     /// Every ref (a full name or `"HEAD"`) must still name the expected object id
-    /// (`None`: absent or unborn), HEAD must still be on the same branch (or detached),
+    /// (`None`: absent or unborn), HEAD must still be on the same branch (or detached;
+    /// skipped when `head` is `None`, for plans that do not depend on HEAD),
     /// and rebuilding `action` must give the same commands and risk: git resolves
     /// names at run time, so a new tag or a changed unique-commit count alters the plan
     /// even when every pinned id is unchanged.
     Refs {
         pins: Vec<(String, Option<String>)>,
-        head: String,
+        head: Option<String>,
         action: RefsAction,
     },
     /// The stash plan is rebuilt and must be the same: the stash at `index` must still
@@ -607,17 +608,19 @@ fn head_symbolic(repo: &Repo) -> Result<String, RepoError> {
 }
 
 /// Pins what `names` name and where HEAD points right now, then builds the plan: taking
-/// the pins first means anything that changes in between fails `verify`.
+/// the pins first means anything that changes in between fails `verify`. HEAD's branch
+/// is recorded only with `pin_head`, for plans that depend on where HEAD is.
 fn refs_plan(
     repo: &Repo,
     names: &[&str],
     action: RefsAction,
+    pin_head: bool,
 ) -> Result<(OpPlan, Fingerprint), RepoError> {
     let pins = names
         .iter()
         .map(|n| Ok((n.to_string(), ref_value(repo, n)?)))
         .collect::<Result<_, RepoError>>()?;
-    let head = head_symbolic(repo)?;
+    let head = pin_head.then(|| head_symbolic(repo)).transpose()?;
     let plan = build_refs_plan(repo, &action)?;
     Ok((plan, Fingerprint::Refs { pins, head, action }))
 }
@@ -759,7 +762,7 @@ fn verify(repo: &Repo, fingerprint: &Fingerprint, stored: &OpPlan) -> Result<(),
             Err(e) => Err(file_changed(path, &e.to_string()).into()),
         },
         Fingerprint::Refs { pins, head, action } => {
-            if head_symbolic(repo).ok().as_ref() != Some(head) {
+            if head.is_some() && head_symbolic(repo).ok().as_ref() != head.as_ref() {
                 return Err(head_moved());
             }
             for (name, id) in pins {
@@ -1084,14 +1087,16 @@ impl Sessions {
         checkout: bool,
     ) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
-            let mut names = vec!["HEAD"];
+            // Creating without switching only depends on HEAD when it is the start point.
+            let pin_head = checkout || start == "HEAD";
+            let mut names = if pin_head { vec!["HEAD"] } else { vec![] };
             names.extend(ref_of(&start));
             let action = RefsAction::CreateBranch {
                 name: name.clone(),
                 start: start.clone(),
                 checkout,
             };
-            refs_plan(repo, &names, action)
+            refs_plan(repo, &names, action, pin_head)
         })
         .await
     }
@@ -1111,7 +1116,7 @@ impl Sessions {
             };
             let mut names = vec!["HEAD"];
             names.extend(named.as_deref());
-            refs_plan(repo, &names, RefsAction::Checkout(target.into()))
+            refs_plan(repo, &names, RefsAction::Checkout(target.into()), true)
         })
         .await
     }
@@ -1124,7 +1129,7 @@ impl Sessions {
     ) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
             let full = format!("refs/heads/{old}");
-            refs_plan(repo, &[&full], RefsAction::RenameBranch { old, new })
+            refs_plan(repo, &[&full], RefsAction::RenameBranch { old, new }, true)
         })
         .await
     }
@@ -1132,7 +1137,7 @@ impl Sessions {
     pub async fn plan_delete_branch(&self, id: &str, name: String) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
             let full = format!("refs/heads/{name}");
-            refs_plan(repo, &[&full], RefsAction::DeleteBranch(name))
+            refs_plan(repo, &[&full], RefsAction::DeleteBranch(name), true)
         })
         .await
     }
@@ -1148,6 +1153,7 @@ impl Sessions {
         self.plan_with(id, move |repo| {
             let names: Vec<String> = ref_of(&target).into_iter().map(String::from).collect();
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let pin_head = target == "HEAD";
             refs_plan(
                 repo,
                 &names,
@@ -1156,6 +1162,7 @@ impl Sessions {
                     target,
                     message,
                 },
+                pin_head,
             )
         })
         .await
@@ -1164,7 +1171,7 @@ impl Sessions {
     pub async fn plan_delete_tag(&self, id: &str, name: String) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
             let full = format!("refs/tags/{name}");
-            refs_plan(repo, &[&full], RefsAction::DeleteTag(name))
+            refs_plan(repo, &[&full], RefsAction::DeleteTag(name), true)
         })
         .await
     }
@@ -1180,7 +1187,7 @@ impl Sessions {
                 message,
                 include_untracked,
             };
-            refs_plan(repo, &["HEAD"], action)
+            refs_plan(repo, &["HEAD"], action, true)
         })
         .await
     }
@@ -1205,7 +1212,7 @@ impl Sessions {
     pub async fn plan_merge(&self, id: &str, source: String) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
             let names = ["HEAD", source.as_str()];
-            refs_plan(repo, &names, RefsAction::Merge(source.clone()))
+            refs_plan(repo, &names, RefsAction::Merge(source.clone()), true)
         })
         .await
     }
@@ -1229,7 +1236,7 @@ impl Sessions {
     /// Plans a pull of HEAD's branch; HEAD (branch and commit) is pinned.
     pub async fn plan_pull(&self, id: &str, mode: PullMode) -> Result<OpPlanView, AppError> {
         self.plan_with(id, move |repo| {
-            refs_plan(repo, &["HEAD"], RefsAction::Pull(mode))
+            refs_plan(repo, &["HEAD"], RefsAction::Pull(mode), true)
         })
         .await
     }
@@ -1258,7 +1265,7 @@ impl Sessions {
                 remote,
                 force_with_lease,
             };
-            refs_plan(repo, &names, action)
+            refs_plan(repo, &names, action, true)
         })
         .await
     }
@@ -2619,6 +2626,43 @@ mod tests {
         f.t.commit("b.txt", "b\n", "moves HEAD");
         assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
         assert_eq!(f.head_branch(), "HEAD");
+    }
+
+    #[tokio::test]
+    async fn branch_from_an_oid_without_checkout_survives_head_moving() {
+        let f = fixture().await;
+        let first = f.head();
+        let plan =
+            f.s.plan_create_branch(&f.id, "old".into(), first.clone(), false)
+                .await
+                .unwrap();
+        f.t.commit("b.txt", "b\n", "moves HEAD");
+        f.run(&plan).await.unwrap();
+        assert_eq!(f.t.git(&["rev-parse", "old"]), first);
+    }
+
+    #[tokio::test]
+    async fn tag_on_a_named_commit_survives_switching_branches() {
+        let f = fixture().await;
+        f.t.branch("other");
+        let plan =
+            f.s.plan_create_tag(&f.id, "v1".into(), "refs/heads/other".into(), None)
+                .await
+                .unwrap();
+        f.t.git(&["switch", "-q", "other"]);
+        f.run(&plan).await.unwrap();
+        assert!(f.t.try_git(&["rev-parse", "--verify", "v1"]).is_ok());
+    }
+
+    #[tokio::test]
+    async fn branch_with_checkout_expires_when_head_moves() {
+        let f = fixture().await;
+        let plan =
+            f.s.plan_create_branch(&f.id, "made".into(), f.head(), true)
+                .await
+                .unwrap();
+        f.t.commit("b.txt", "b\n", "moves HEAD");
+        assert_eq!(kind(f.run(&plan).await), K::PlanExpired);
     }
 
     #[test]
