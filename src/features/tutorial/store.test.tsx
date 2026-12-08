@@ -19,7 +19,14 @@ vi.mock("../../ipc/repo", () => ({
   closeRepository: (id: string) => closeRepo(id),
 }));
 
-import { endTutorial, launchTutorial, restartTutorial } from "./launch";
+import { useRecentRepos } from "../repo/recent";
+import {
+  confirmKeptRestart,
+  endTutorial,
+  launchTutorial,
+  restartTutorial,
+  useKeptPracticeConfirm,
+} from "./launch";
 import {
   applyFacts,
   keepPractice,
@@ -86,6 +93,7 @@ beforeEach(() => {
   open.mockReset().mockImplementation(async (p: string) => summaryFor(p));
   localStorage.clear();
   useTutorial.setState({ ...FRESH });
+  useKeptPracticeConfirm.setState({ open: false });
   useTabs.setState({ tabs: [], activeId: null, newTab: null });
   applyFacts(undefined);
 });
@@ -151,7 +159,31 @@ describe("tutorial store", () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 
-  it("launch from finished removes the old practice before creating a new one", async () => {
+  it("Start Again on a kept practice asks first and deletes nothing on cancel", async () => {
+    await launchTutorial();
+    useTutorial.setState({ status: "finished", collapsed: true });
+    await launchTutorial();
+    expect(useKeptPracticeConfirm.getState().open).toBe(true);
+    expect(remove).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(1);
+    useKeptPracticeConfirm.setState({ open: false });
+    expect(useTutorial.getState().practice).toEqual(PRACTICE);
+    expect(useTutorial.getState().status).toBe("finished");
+  });
+
+  it("ending the tutorial removes the practice from Recent; a kept one stays", async () => {
+    useRecentRepos.setState({ items: [] });
+    await launchTutorial();
+    useRecentRepos.getState().add(summaryFor(PRACTICE.projectDir));
+    useRecentRepos.getState().add(summaryFor("/other/repo"));
+    useTutorial.setState({ status: "finished" });
+    keepPractice();
+    expect(useRecentRepos.getState().items.map((i) => i.path)).toContain(PRACTICE.projectDir);
+    await endTutorial();
+    expect(useRecentRepos.getState().items.map((i) => i.path)).toEqual(["/other/repo"]);
+  });
+
+  it("a confirmed Start Again on a kept practice removes the old one before creating a new one", async () => {
     await launchTutorial();
     openPracticeTab();
     useTutorial.setState({ status: "finished" });
@@ -159,7 +191,8 @@ describe("tutorial store", () => {
       calls.push("create");
       return { ...PRACTICE, id: "id2", projectDir: "/p2/project" };
     });
-    await launchTutorial();
+    await confirmKeptRestart();
+    expect(useKeptPracticeConfirm.getState().open).toBe(false);
     expect(calls).toEqual(["remove", "create"]);
     expect(remove).toHaveBeenCalledWith("id1");
     expect(useTutorial.getState().practice?.id).toBe("id2");

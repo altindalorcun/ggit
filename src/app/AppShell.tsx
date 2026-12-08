@@ -19,6 +19,7 @@ import { MergeBanner } from "../features/merge/MergeBanner";
 import { PaletteHost } from "../features/palette/CommandPalette";
 import { useCommandLog } from "../features/command-log/store";
 import { RefsSidebar } from "../features/sidebar/RefsSidebar";
+import { KeptPracticeDialog } from "../features/tutorial/KeptPracticeDialog";
 import { TutorialPanel } from "../features/tutorial/TutorialPanel";
 import { RepoDialogHost } from "../features/welcome/RepoDialogHost";
 import { WelcomeScreen } from "../features/welcome/WelcomeScreen";
@@ -216,6 +217,7 @@ export function AppShell() {
         <TutorialPanel right={repoChrome ? detailWidth + 1 : 0} />
       </div>
       <CommandLogDock />
+      <KeptPracticeDialog />
       <PaletteHost />
       <ActionDialogHost />
       <RepoDialogHost />

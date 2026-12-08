@@ -1051,6 +1051,11 @@
         "title": "Eğitim bitirilsin mi?",
         "consequence": "Alıştırma Reponuz silinecek."
       },
+      "keptRestart": {
+        "title": "Saklanan Alıştırma Reposu silinsin mi?",
+        "consequence": "Bunu saklamayı seçtiniz. Eğitimi yeniden başlatmak onu siler ve yenisini oluşturur.",
+        "confirm": "Sil ve Yeniden Başla"
+      },
       "restart": {
         "title": "Baştan başlansın mı?",
         "consequence": "Alıştırma Reponuz silinecek ve Görev 1'den başlayan yeni bir repo oluşturulacak."
@@ -1074,7 +1079,9 @@
     "hints": {
       "mergeAborted": "Merge iptal edildi. Çakışmayı geri getirmek için {{feature}} branch'ini {{base}} branch'ine yeniden merge edin.",
       "featureMissing": "{{feature}} branch'i artık yok. Aynı adla yeniden oluşturun ya da Eğitim seçeneklerinden baştan başlayın.",
-      "wrongBranch": "Şu an {{base}} branch'inde değilsiniz. Önce {{base}} branch'ine checkout yapın: merge, diğer branch'i üzerinde bulunduğunuz branch'e getirir."
+      "wrongBranch": "Şu an {{base}} branch'inde değilsiniz. Önce {{base}} branch'ine checkout yapın: merge, diğer branch'i üzerinde bulunduğunuz branch'e getirir.",
+      "onBaseBranch": "Hâlâ {{base}} branch'indesiniz. Önce {{feature}} branch'ine checkout yapın, commit'i orada oluşturun.",
+      "checkoutNewBranch": "Yeni branch oluşturuldu ama hâlâ {{base}} branch'indesiniz. Sonraki commit'in o branch'e gitmesi için yeni branch'e checkout yapın."
     },
     "missions": {
       "createRepository": {

@@ -27,7 +27,8 @@ export interface TutorialContext {
   /** The feature branch's tip when it was created: a commit on it moves the tip. */
   featureTipAtBranch?: string;
 }
-export type MissionHint = "mergeAborted" | "featureMissing" | "wrongBranch";
+export type MissionHint =
+  "mergeAborted" | "featureMissing" | "wrongBranch" | "onBaseBranch" | "checkoutNewBranch";
 export interface MissionCheck {
   done: boolean;
   hint?: MissionHint;
@@ -75,28 +76,44 @@ export function checkMission(
       return head.oid !== null && head.branch !== null
         ? { done: true, record: { baseBranch: head.branch } }
         : NOT_DONE;
-    case "createBranch":
-      return head.branch !== null &&
+    case "createBranch": {
+      if (
+        head.branch !== null &&
         head.oid !== null &&
         base !== undefined &&
         head.branch !== base &&
         hasBranch(facts, head.branch)
-        ? {
-            done: true,
-            record: {
-              featureBranch: head.branch,
-              featureTipAtBranch: head.oid,
-              baseTipBeforeMerge: head.oid,
-            },
-          }
-        : NOT_DONE;
+      ) {
+        const baseTip = tip(facts, base);
+        return {
+          done: true,
+          record: {
+            featureBranch: head.branch,
+            featureTipAtBranch: head.oid,
+            baseTipBeforeMerge: baseTip ?? head.oid,
+          },
+        };
+      }
+      // A branch was made (not checked out): the user is still on the base branch.
+      if (
+        base !== undefined &&
+        head.branch === base &&
+        facts.branches.some((b) => b.name !== base)
+      ) {
+        return { done: false, hint: "checkoutNewBranch" };
+      }
+      return NOT_DONE;
+    }
     case "commitOnBranch": {
       if (featureGone(facts, ctx)) return { done: false, hint: "featureMissing" };
       // A feature tip that moved also counts: the user may have merged it already.
       const featureTip = tip(facts, ctx.featureBranch);
       const ahead = facts.featureVsBase !== null && facts.featureVsBase.ahead >= 1;
       const moved = featureTip !== undefined && featureTip !== ctx.featureTipAtBranch;
-      return { done: ahead || moved };
+      if (ahead || moved) return { done: true };
+      // Committing on the base branch instead: no progress, so say where to go.
+      if (base !== undefined && head.branch === base) return { done: false, hint: "onBaseBranch" };
+      return NOT_DONE;
     }
     case "merge": {
       if (featureGone(facts, ctx)) return { done: false, hint: "featureMissing" };
@@ -107,9 +124,10 @@ export function checkMission(
     }
     case "makeConflict": {
       if (featureGone(facts, ctx)) return { done: false, hint: "featureMissing" };
-      return facts.operation === "merging" &&
-        facts.conflicted.includes(SEED_FILE) &&
-        head.oid !== null
+      if (facts.operation !== "merging") return NOT_DONE;
+      // Merging the other way round (base into feature) is no lesson here.
+      if (base !== undefined && head.branch !== base) return { done: false, hint: "wrongBranch" };
+      return facts.conflicted.includes(SEED_FILE) && head.oid !== null
         ? { done: true, record: { conflictBaseOid: head.oid } }
         : NOT_DONE;
     }
@@ -130,6 +148,9 @@ export function checkMission(
         head.oid === ctx.conflictBaseOid
       ) {
         return { done: false, hint: "mergeAborted" };
+      }
+      if (base !== undefined && head.branch !== base) {
+        return { done: false, hint: "wrongBranch" };
       }
       return NOT_DONE;
     }

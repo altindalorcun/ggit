@@ -19,6 +19,8 @@ export const TUTORIAL_HINTS: readonly MissionHint[] = [
   "mergeAborted",
   "featureMissing",
   "wrongBranch",
+  "onBaseBranch",
+  "checkoutNewBranch",
 ];
 
 /** The i18n key of a Mission's `part`. */
