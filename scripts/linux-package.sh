@@ -48,8 +48,17 @@ docker run --rm \
       -cf - . | tar -C /work -xf -
     echo "== $(. /etc/os-release && echo "$PRETTY_NAME"), $(uname -m), $(node --version), $(rustc --version)"
     npm ci
+    # The target volume persists; stale bundles from an older version must not ship.
+    rm -rf target/release/bundle
     APPIMAGE_EXTRACT_AND_RUN=1 npm run tauri build -- --bundles deb,appimage
-    find target/release/bundle \( -name "*.deb" -o -name "*.AppImage" \) -exec cp -v {} /out/ \;
+    for ext in deb AppImage; do
+      found="$(find target/release/bundle -name "*.$ext")"
+      if [ "$(printf "%s\n" "$found" | grep -c .)" -ne 1 ]; then
+        echo "linux-package: expected exactly one .$ext, found: ${found:-none}" >&2
+        exit 1
+      fi
+      cp -v "$found" /out/
+    done
   '
 
 ls "$dist"/*.deb "$dist"/*.AppImage >/dev/null
