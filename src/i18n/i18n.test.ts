@@ -87,6 +87,7 @@ const SAME_IN_TR: readonly string[] = [
   "firstRun.identity.emailPlaceholder",
   // git's own stash message format
   "stash.placeholder",
+  "stash.noBranch",
   // Only placeholders and punctuation
   "graph.rowLabel",
   "graph.rowLabelRefs",
