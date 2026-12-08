@@ -8,6 +8,7 @@ import type { RefsSnapshot } from "../ipc/bindings/RefsSnapshot";
 import { appInfo } from "../ipc/commands";
 import { getRefs, planStashPop, runPlan } from "../ipc/repo";
 import { useActionDialogs } from "../features/actions/dialogs";
+import { useCommandLog } from "../features/command-log/store";
 import { useGitActionStore } from "../features/actions/useGitAction";
 import { resetGitReadiness } from "../features/git/useGitReady";
 import { useSettings } from "../features/settings/store";
@@ -23,6 +24,15 @@ vi.mock("../ipc/repo", () => ({
   closeRepository: vi.fn(),
 }));
 vi.mock("../ipc/commands", () => ({ appInfo: vi.fn(), reprobeGit: vi.fn() }));
+const perform = vi.hoisted(() => vi.fn());
+vi.mock("../features/actions/useRepoActions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../features/actions/useRepoActions")>();
+  return {
+    ...actual,
+    // The Command Log button runs the registry Action: spy on its perform
+    useCommandLogAction: () => ({ ...actual.useCommandLogAction(), perform }),
+  };
+});
 vi.mock("../design/platform", () => ({ isMac: vi.fn(() => true), isWindows: () => false }));
 
 const STASH0 = "5".repeat(40);
@@ -77,6 +87,26 @@ describe("Toolbar Actions", () => {
     vi.mocked(planStashPop).mockReset();
     vi.mocked(planStashPop).mockResolvedValue({ planId: "pop", commands: [], risky: null });
     vi.mocked(runPlan).mockResolvedValue({ generation: 2 });
+  });
+
+  it("renders the Command Log button from the registry Action", async () => {
+    const user = userEvent.setup();
+    perform.mockClear();
+    useCommandLog.setState({ open: false });
+    const button = renderToolbar();
+    const log = button("Command Log");
+    expect(log).toHaveAttribute("aria-pressed", "false");
+
+    act(() => log.focus());
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent("Every Git command ggit ran, with its output.");
+    expect(tooltip).toHaveTextContent("⌘J");
+    act(() => log.blur());
+
+    await user.click(log);
+    expect(perform).toHaveBeenCalledTimes(1);
+    act(() => useCommandLog.setState({ open: true }));
+    expect(button("Command Log")).toHaveAttribute("aria-pressed", "true");
   });
 
   describe("Help menu", () => {

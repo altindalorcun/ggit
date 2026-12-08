@@ -80,3 +80,9 @@
       var(--shadow-popover);
   }
 }
+
+/* The second line: why the Action is unavailable */
+.reason {
+  display: block;
+  color: var(--text-secondary);
+}

@@ -30,7 +30,7 @@
   align-self: stretch;
 }
 
-.toggle[aria-pressed="true"] {
+.action[aria-pressed="true"] {
   background-color: var(--bg-selected);
   color: var(--accent);
 }
@@ -89,12 +89,6 @@
 
 .action[aria-disabled="true"] {
   opacity: 0.4;
-}
-
-/* The tooltip's second line: why the Action is unavailable */
-.reason {
-  display: block;
-  color: var(--text-secondary);
 }
 
 @media (prefers-contrast: more) {

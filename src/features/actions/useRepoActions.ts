@@ -455,6 +455,13 @@ function useWindowActions(inRepoTab: boolean): RepoAction[] {
   return actions;
 }
 
+/** Show or Hide Command Log: needs no repository, so the toolbar offers it on every tab. */
+export function useCommandLogAction(): RepoAction {
+  const app = useAppAction();
+  const toggle = useCommandLog((s) => s.toggle);
+  return app("toggleCommandLog", toggle);
+}
+
 /**
  * The Actions that need no repository: what the palette and the shortcuts offer with no
  * Repository Tab active (the Welcome Screen, or the New Tab).
@@ -463,13 +470,13 @@ export function useAppActions(): RepoAction[] {
   const app = useAppAction();
   const windowActions = useWindowActions(false);
   const commandPreview = useCommandPreviewAction();
-  const toggleCommandLog = useCommandLog((s) => s.toggle);
+  const commandLog = useCommandLogAction();
   const showPalette = usePalette((s) => s.show);
   const showSettings = useSettingsDialog((s) => s.show);
   return [
     ...windowActions,
     app("commandPalette", () => showPalette()),
-    app("toggleCommandLog", toggleCommandLog),
+    commandLog,
     commandPreview,
     app("openSettings", () => showSettings()),
     app("startTutorial", () => void launchTutorial()),

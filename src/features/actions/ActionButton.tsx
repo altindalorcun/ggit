@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import { Button, Tooltip } from "../../design/primitives";
 import type { ButtonVariant } from "../../design/primitives";
+import { actionTooltip } from "./actionTooltip";
 import type { RepoAction } from "./registry";
 import styles from "./ActionButton.module.css";
 
@@ -17,16 +18,7 @@ export interface ActionButtonProps {
  */
 export function ActionButton({ action, variant = "secondary", className }: ActionButtonProps) {
   return (
-    <Tooltip
-      content={
-        <>
-          {action.description}
-          {action.disabledReason && <span className={styles.reason}>{action.disabledReason}</span>}
-        </>
-      }
-      command={action.command}
-      shortcut={action.shortcut}
-    >
+    <Tooltip {...actionTooltip(action)}>
       <Button
         variant={variant}
         size="sm"

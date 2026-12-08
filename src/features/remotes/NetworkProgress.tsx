@@ -4,6 +4,7 @@ import type { LucideIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MenuItem, MenuSeparator, Tooltip } from "../../design/primitives";
+import { actionTooltip } from "../actions/actionTooltip";
 import { escapeHidden } from "../actions/commandText";
 import type { RepoAction } from "../actions/registry";
 import { cancelRunningOp } from "./useNetworkOps";
@@ -88,7 +89,7 @@ export interface NetworkToolbarActionProps {
   /** The Action's operation, while it runs in this repository. */
   op: NetworkOp | undefined;
   /** The toolbar's own classes, shared with its other Actions. */
-  classes: { button: string; label: string; reason: string };
+  classes: { button: string; label: string };
 }
 
 /**
@@ -128,22 +129,7 @@ export function NetworkToolbarAction({
 
   return (
     <RadixDropdownMenu.Root open={running && menuOpen} onOpenChange={setMenuOpen}>
-      <Tooltip
-        content={
-          running ? (
-            status
-          ) : (
-            <>
-              {action.description}
-              {action.disabledReason && (
-                <span className={classes.reason}>{action.disabledReason}</span>
-              )}
-            </>
-          )
-        }
-        command={running ? undefined : action.command}
-        shortcut={running ? undefined : action.shortcut}
-      >
+      <Tooltip {...(running ? { content: status } : actionTooltip(action))}>
         <RadixDropdownMenu.Trigger asChild disabled={!running}>
           <button
             type="button"
