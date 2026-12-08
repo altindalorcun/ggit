@@ -24,7 +24,7 @@ Environment notes for every agent:
 | 4 | Remotes | Clone, init, fetch/pull/push, askpass prompt, divergence dialog, progress streaming | [phase-4-remotes.md](./plans/phase-4-remotes.md) |
 | 5 | Conflicts | Conflict detection, ours/theirs per file & hunk, result editor, mergetool, continue/abort | [phase-5-conflicts.md](./plans/phase-5-conflicts.md) |
 | 6 | First run & Tutorial | git/identity check, Settings, Tutorial Missions on Practice Repository | [phase-6-first-run-and-tutorial.md](./plans/phase-6-first-run-and-tutorial.md) |
-| 7 | Packaging & polish | .dmg / .deb / AppImage, Debian 12 verification in Docker, perf pass, a11y, i18n completeness | — |
+| 7 | Packaging & polish | .dmg / .deb / AppImage, Debian 12 verification in Docker, perf pass, a11y, i18n completeness | [phase-7-packaging-and-polish.md](./plans/phase-7-packaging-and-polish.md) |
 
 ## Progress Log
 <!-- Newest last. One line per verified task: date · phase.task · result · commit -->

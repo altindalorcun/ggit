@@ -420,6 +420,59 @@ the automated tests and clippy, it does not exercise the UI.
 Expected: Ctrl+, opens Settings exactly once; the Help button offers ggit Tutorial; both are
 keyboard reachable.
 
+### M38. Install the .dmg on a clean Mac (macOS)
+Prerequisite: a Mac without the dev environment (no Rust, Node or Homebrew git needed), and the `.dmg` from a
+release build (`CI=true npm run tauri build -- --target universal-apple-darwin --bundles app,dmg`).
+1. Open the `.dmg` and drag ggit to Applications.
+2. Launch it from Finder. The build is unsigned: if macOS blocks it, open System Settings > Privacy & Security
+   and choose Open Anyway.
+3. Open Settings or the Command Log and look at the first git entry (`git --version`).
+
+Expected: the app launches after the Open Anyway step, and git is found even though a Finder launch has a
+minimal PATH (login-shell PATH resolution); a missing git shows the first-run git screen, not a crash.
+
+### M39. Universal app under Intel or Rosetta (macOS)
+Prerequisite: an Intel Mac, or an Apple-silicon Mac with Rosetta.
+1. Run `lipo -archs ggit.app/Contents/MacOS/ggit` (expect `x86_64 arm64`).
+2. Launch the app on the Intel Mac, or on Apple silicon with Get Info > "Open using Rosetta" ticked.
+3. Open a repository and stage and commit a change.
+
+Expected: the app launches and works in both architectures; the log line `ggit 0.1.0 on macos/x86_64` appears
+under Rosetta.
+
+### M40. Install the .deb on desktop Linux (Debian 12 or Ubuntu 22.04)
+Prerequisite: a desktop session (not Docker/Xvfb) and `ggit_<v>_<arch>.deb`.
+1. `sudo apt install ./ggit_<v>_<arch>.deb` (this pulls in `git`).
+2. Launch ggit from the application grid.
+3. Check the icon in the grid, the dock/taskbar and the window.
+4. Open Help (the in-window Help button on Linux) > Show Log File.
+
+Expected: the install succeeds and `git` is installed with it; the app launches with its icon; Show Log File
+opens the folder holding `ggit.log` (`~/.local/share/dev.goldenbranch.ggit/logs`).
+
+### M41. AppImage on desktop Linux (Debian 12 or Ubuntu 22.04)
+Run on the same machine as M40.
+1. `chmod +x ggit_<v>_<arch>.AppImage` and run it. On these releases `libfuse2` is needed
+   (`sudo apt install libfuse2`); without it run `./ggit_<v>_<arch>.AppImage --appimage-extract-and-run`.
+2. Open a repository and check Show Log File.
+
+Expected: the app launches both ways and works like the `.deb` install.
+
+### M42. Keyboard-only pass with a screen reader (macOS VoiceOver, Linux Orca)
+1. With a screen reader on, use only the keyboard: Welcome Screen > open a repository > move through the graph
+   rows > stage a file > write a message and commit > open the Push dialog.
+2. In the graph, listen to a few rows.
+
+Expected: every step is reachable with the keyboard, focus is always visible and never lost, dialogs return focus
+when closed, and each graph row is read with its summary, author, date and refs.
+
+### M43. 20 open tabs (macOS, Linux)
+1. Open 20 repositories (or the same one from different folders) so the tab strip overflows.
+2. Switch to a tab far to the right with Cmd/Ctrl+number or by opening a new one; scroll the strip with the mouse
+   wheel and a trackpad.
+
+Expected: the active tab stays visible in the strip, the wheel scrolls it sideways, and no tab is unreachable.
+
 ## Known behaviour
 
 - When a status read finds stat-only changes, ggit runs `git update-index -q --refresh`
@@ -469,3 +522,9 @@ keyboard reachable.
 | M35 | External editor `code` from Finder launch, Show in Finder | macOS | | |
 | M36 | Mergetool picker `opendiff` with no merge.tool | macOS | | |
 | M37 | Linux Help button and Ctrl+, under Debian 12 | Linux | | |
+| M38 | .dmg install on a clean Mac, Finder launch, Open Anyway, git via login-shell PATH | macOS | | |
+| M39 | Universal app on Intel or under Rosetta | macOS | | |
+| M40 | .deb install on desktop Debian 12 / Ubuntu 22.04, icon, Show Log File | Linux | | |
+| M41 | AppImage on the same machine (libfuse2 or --appimage-extract-and-run) | Linux | | |
+| M42 | Keyboard-only pass with VoiceOver / Orca reading the graph rows | macOS, Linux | | |
+| M43 | 20 open tabs: active tab visible, wheel scrolls | macOS, Linux | | |
