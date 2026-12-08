@@ -2,9 +2,11 @@
 //! Tauri types) so it is testable without a runtime.
 //!
 //! A session is resettable: [`Sessions::invalidate`] bumps its generation and, when
-//! refs or config changed, re-opens the gix handle, bumps its graph generation and
-//! drops the cached graph. A graph build that finishes for a superseded graph
-//! generation is never cached.
+//! refs or config changed, re-opens the gix handle; only when the graph's inputs (see
+//! [`graph_inputs_digest`]) differ from the last re-open's does it bump the graph
+//! generation and drop the cached graph. So the watcher's echo of a write the app
+//! already invalidated refetches no graph (its `repo-changed` still says `refs`). A
+//! graph build that finishes for a superseded graph generation is never cached.
 //!
 //! Both counters draw from one process-global sequence, so every value is unique
 //! across sessions and a closed-then-reopened repository never reuses one. They are
@@ -24,9 +26,10 @@ use ggit_core::repo::{
     self, BranchDivergence, DivergenceCache, RefsSnapshot, Repo, RepoError, RepoId, RepoSummary,
 };
 use serde::{Serialize, Serializer};
-use std::collections::hash_map::Entry;
+use std::collections::hash_map::{DefaultHasher, Entry};
 use std::collections::HashMap;
 use std::future::Future;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
@@ -247,8 +250,9 @@ impl CachedGraph {
     }
 }
 
-/// What changed on disk. `refs` or `config` re-opens the gix handle and drops the
-/// cached graph; anything else (`worktree` only) just bumps the generation.
+/// What changed on disk. `refs` or `config` re-opens the gix handle (and drops the
+/// cached graph when its inputs changed); anything else (`worktree` only) just bumps
+/// the generation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InvalidateScope {
     pub refs: bool,
@@ -265,14 +269,71 @@ impl InvalidateScope {
     };
 }
 
+/// Unique per call: stands in for graph inputs that could not be read, so a re-open
+/// that cannot read them always counts as a change.
+static UNREADABLE: AtomicU64 = AtomicU64::new(0);
+
+/// Hash of what the graph is built from: HEAD's
+/// symbolic name (or `"detached"`) and oid, every reference's full name and target (an
+/// oid, or the symbolic target), sorted by name, and the bytes of the `shallow` file if
+/// present. Equal digests mean a re-open would build the same graph. Inputs that cannot
+/// be read hash a fresh value, so they never compare equal.
+fn graph_inputs_digest(repo: &Repo) -> u64 {
+    let g = repo.gix();
+    let mut h = DefaultHasher::new();
+    let unreadable = || UNREADABLE.fetch_add(1, SeqCst);
+    match g.head() {
+        Ok(head) => {
+            match head.referent_name() {
+                Some(name) => name.as_bstr().hash(&mut h),
+                None => "detached".hash(&mut h),
+            }
+            head.id().map(|id| id.detach()).hash(&mut h);
+        }
+        Err(_) => unreadable().hash(&mut h),
+    }
+    let mut refs: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    match g.references().as_ref().map(|p| p.all()) {
+        Ok(Ok(all)) => {
+            for r in all {
+                let Ok(r) = r else {
+                    unreadable().hash(&mut h);
+                    continue;
+                };
+                let target = r.target();
+                let target = match target.try_id() {
+                    Some(id) => id.as_bytes().to_vec(),
+                    None => target
+                        .try_name()
+                        .map(|n| n.as_bstr().to_vec())
+                        .unwrap_or_default(),
+                };
+                refs.push((r.name().as_bstr().to_vec(), target));
+            }
+        }
+        _ => unreadable().hash(&mut h),
+    }
+    refs.sort_unstable();
+    refs.hash(&mut h);
+    match g.shallow_file().map(std::fs::read) {
+        Ok(Ok(bytes)) => Some(bytes).hash(&mut h),
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => None::<Vec<u8>>.hash(&mut h),
+        _ => unreadable().hash(&mut h),
+    }
+    h.finish()
+}
+
 pub struct RepoSession {
     /// Canonical root the session was opened at; re-opened from here. Writes run here.
     pub(crate) root: PathBuf,
     /// Advanced by every invalidation (from [`NEXT_GENERATION`]).
     generation: AtomicU64,
-    /// Advanced only by invalidations that change the graph's inputs (refs or config).
-    /// A cached graph is valid while its `built_for` equals this.
+    /// Advanced only by re-opens that find the graph's inputs changed, or that failed
+    /// or recovered. A cached graph is valid while its `built_for` equals this.
     graph_generation: AtomicU64,
+    /// [`graph_inputs_digest`] as of the last successful open or re-open; `None` while
+    /// the repository does not open. Written under the invalidation guard.
+    last_graph_inputs: Mutex<Option<u64>>,
     /// Serializes invalidations so handle swaps and generation bumps land in one order.
     /// Never held across an `.await`.
     invalidation: Mutex<()>,
@@ -310,12 +371,14 @@ pub struct RepoSession {
 }
 
 impl RepoSession {
-    fn new(repo: Repo, events: Arc<dyn SessionEvents>) -> Self {
+    /// `graph_inputs` is [`graph_inputs_digest`] of `repo`, taken when it was opened.
+    fn new(repo: Repo, graph_inputs: u64, events: Arc<dyn SessionEvents>) -> Self {
         let seed = next_generation();
         Self {
             root: PathBuf::from(repo.id()),
             generation: AtomicU64::new(seed),
             graph_generation: AtomicU64::new(seed),
+            last_graph_inputs: Mutex::new(Some(graph_inputs)),
             invalidation: Mutex::new(()),
             repo: RwLock::new(Arc::new(repo)),
             broken: Mutex::new(None),
@@ -389,25 +452,35 @@ impl RepoSession {
         }
     }
 
-    /// Blocking: re-opens the gix handle (picks up new config, remotes, packed refs),
-    /// swaps it in and marks the graph stale. When the repository no longer opens at its
-    /// root (`.git` deleted, the folder gone), both generations still advance and reads
-    /// fail with the returned error until a later re-open succeeds.
+    /// Blocking: re-opens the gix handle (picks up new config, remotes, packed refs)
+    /// and swaps it in. The graph generation advances (marking the graph stale) only
+    /// when [`graph_inputs_digest`] differs from the last open's, or when this open
+    /// failed or recovered from a failed one. When the repository no longer opens at
+    /// its root (`.git` deleted, the folder gone), reads fail with the returned error
+    /// until a later re-open succeeds.
     fn reopen(&self) -> (Generations, Option<RepoError>) {
         let _guard = self.invalidation_guard();
-        let error = match repo::open(&self.root) {
+        let (digest, error) = match repo::open(&self.root) {
             // Discovery walks upward; finding an enclosing repository is a failure too.
             Ok(fresh) if Path::new(&fresh.id()) == self.root => {
+                let digest = graph_inputs_digest(&fresh);
                 // Swapped before the bump, so a builder that sees the new graph generation
                 // also snapshots the new handle.
                 *self.repo.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(fresh);
-                None
+                (Some(digest), None)
             }
-            Ok(_) => Some(RepoError::NotARepository(self.id())),
-            Err(e) => Some(e),
+            Ok(_) => (None, Some(RepoError::NotARepository(self.id()))),
+            Err(e) => (None, Some(e)),
         };
         *self.broken.lock().unwrap_or_else(PoisonError::into_inner) = error.clone();
-        (self.bump(true), error)
+        let mut last = self
+            .last_graph_inputs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // A failed open stores `None`, so both it and the recovery after it bump.
+        let changed = digest.is_none() || *last != digest;
+        *last = digest;
+        (self.bump(changed), error)
     }
 
     /// Runs on an async worker. It takes the std invalidation mutex, so while a
@@ -484,6 +557,8 @@ impl RepoSession {
             repo_id: self.id(),
             generation: generations.generation,
             graph_generation: generations.graph_generation,
+            // Stays as asked even when the graph generation did not move: the refs
+            // snapshot also carries the operation state and the conflicted count.
             refs: scope.refs,
             worktree: scope.worktree,
             config: scope.config,
@@ -770,17 +845,21 @@ impl Sessions {
     /// session starts its watcher (when attached with `watch`) in the background, so the
     /// first page is not delayed by it.
     pub async fn open(&self, path: String) -> Result<RepoSummary, AppError> {
-        let (repo, summary) = blocking(move || {
+        let (repo, summary, graph_inputs) = blocking(move || {
             let repo = repo::open(&PathBuf::from(path))?;
             let summary = repo.summary()?;
-            Ok((repo, summary))
+            let graph_inputs = graph_inputs_digest(&repo);
+            Ok((repo, summary, graph_inputs))
         })
         .await?;
         let events = self.events();
         let watch = self.runtime.get().is_some_and(|r| r.watch);
         let created = match self.lock().entry(summary.id.clone()) {
             Entry::Occupied(_) => None,
-            Entry::Vacant(v) => Some(v.insert(Arc::new(RepoSession::new(repo, events))).clone()),
+            Entry::Vacant(v) => {
+                let session = RepoSession::new(repo, graph_inputs, events);
+                Some(v.insert(Arc::new(session)).clone())
+            }
         };
         if let Some(session) = created.filter(|_| watch) {
             tokio::spawn(async move { session.start_watching().await });
@@ -1102,7 +1181,9 @@ mod tests {
         let s = Sessions::new();
         let id = open(&s, &t).await;
         let w1 = s.invalidate(&id, worktree_scope()).await.unwrap();
+        t.commit("f.txt", "new", "after open");
         let r = s.invalidate(&id, refs_scope()).await.unwrap();
+        t.branch("other");
         let w2 = s.invalidate(&id, worktree_scope()).await.unwrap();
         let c = s.invalidate(&id, config_scope()).await.unwrap();
         // `generation` rises on every invalidate.
@@ -1172,8 +1253,9 @@ mod tests {
         };
         // Invalidate during the first build and both retries.
         let mut changes = Vec::new();
-        for _ in 0..=MAX_GRAPH_RETRIES {
+        for i in 0..=MAX_GRAPH_RETRIES {
             reached.notified().await;
+            t.commit("f.txt", &format!("new {i}"), "during build");
             changes.push(s.invalidate(&id, refs_scope()).await.unwrap());
             let next = session.pause_next_build();
             resume.notify_one();
@@ -1392,6 +1474,76 @@ mod tests {
         s.invalidate(&id, config_scope()).await.unwrap();
         let refs = s.refs(&id).await.unwrap();
         assert_eq!(refs.local[0].target, head);
+    }
+
+    #[tokio::test]
+    async fn graph_input_changes_bump_the_graph_generation_and_echoes_do_not() {
+        let (t, ids) = ten_commits();
+        for name in ["other", "same", "x"] {
+            t.branch(name);
+        }
+        let (s, rec) = recording_sessions(false);
+        let id = open(&s, &t).await;
+        let mut graph = s.graph_page(&id, 0, 1).await.unwrap().graph_generation;
+        let shallow = format!("{}\n", ids[0]);
+        let changes: [(&str, &dyn Fn()); 5] = [
+            ("checkout to a branch at the same commit", &|| {
+                t.checkout("same")
+            }),
+            ("commit --amend --no-edit", &|| {
+                t.git(&["commit", "-q", "--amend", "--no-edit"]);
+            }),
+            ("branch -f other HEAD~1", &|| {
+                t.git(&["branch", "-f", "other", "HEAD~1"]);
+            }),
+            ("pack-refs --all, then update-ref x HEAD~1", &|| {
+                t.git(&["pack-refs", "--all"]);
+                t.git(&["update-ref", "refs/heads/x", "HEAD~1"]);
+            }),
+            ("writing .git/shallow", &|| {
+                std::fs::write(t.path().join(".git/shallow"), &shallow).unwrap()
+            }),
+        ];
+        for (what, change) in changes {
+            change();
+            let c = s.invalidate(&id, refs_scope()).await.unwrap();
+            assert!(c.graph_generation > graph, "{what}: {c:?}");
+            assert!(c.refs, "{what}: {c:?}");
+            graph = c.graph_generation;
+            // Nothing changed since: the echo moves the generation only.
+            let echo = s.invalidate(&id, refs_scope()).await.unwrap();
+            assert!(echo.generation > c.generation, "{what}: {echo:?}");
+            assert_eq!(echo.graph_generation, graph, "{what}: {echo:?}");
+            assert_eq!(rec.changed().last(), Some(&echo));
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_and_recovered_opens_bump_the_graph_generation() {
+        let (t, _) = ten_commits();
+        let s = Sessions::new();
+        let id = open(&s, &t).await;
+        let before = s.graph_page(&id, 0, 1).await.unwrap().graph_generation;
+        let (git, away) = (t.path().join(".git"), t.path().join("git-away"));
+
+        std::fs::rename(&git, &away).unwrap();
+        let failed = s.invalidate(&id, refs_scope()).await.unwrap();
+        assert!(failed.graph_generation > before, "{failed:?}");
+        let again = s.invalidate(&id, refs_scope()).await.unwrap();
+        assert!(
+            again.graph_generation > failed.graph_generation,
+            "{again:?}"
+        );
+
+        // The same refs as before it broke, but the session recovered: the graph refetches.
+        std::fs::rename(&away, &git).unwrap();
+        let healed = s.invalidate(&id, refs_scope()).await.unwrap();
+        assert!(
+            healed.graph_generation > again.graph_generation,
+            "{healed:?}"
+        );
+        let echo = s.invalidate(&id, refs_scope()).await.unwrap();
+        assert_eq!(echo.graph_generation, healed.graph_generation);
     }
 
     #[tokio::test]

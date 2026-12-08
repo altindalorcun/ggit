@@ -2206,6 +2206,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_watcher_echo_of_a_commit_keeps_the_graph() {
+        let f = fixture().await;
+        f.write("a.txt", "changed\n");
+        f.t.git(&["add", "a.txt"]);
+        let graph = f.s.graph_page(&f.id, 0, 1).await.unwrap().graph_generation;
+        let plan =
+            f.s.plan_commit(&f.id, "second".into(), false)
+                .await
+                .unwrap();
+        let done = f.run(&plan).await.unwrap();
+        let commit = f.last_change();
+        assert_eq!(commit.generation, done.generation);
+        assert!(commit.refs && commit.graph_generation > graph, "{commit:?}");
+
+        // The watcher's batch for the same write: nothing changed since the plan's
+        // invalidation re-read the refs.
+        let scope = InvalidateScope {
+            refs: true,
+            worktree: true,
+            config: false,
+        };
+        let echo = f.s.invalidate(&f.id, scope).await.unwrap();
+        assert!(echo.generation > commit.generation, "{echo:?}");
+        assert_eq!(echo.graph_generation, commit.graph_generation, "{echo:?}");
+        assert!(echo.refs && echo.worktree && !echo.config, "{echo:?}");
+        assert_eq!(f.last_change(), echo);
+        let page = f.s.graph_page(&f.id, 0, 1).await.unwrap();
+        assert_eq!(page.graph_generation, commit.graph_generation);
+    }
+
+    #[tokio::test]
     async fn commit_runs_with_the_long_timeout() {
         let f = fixture().await;
         f.write("a.txt", "changed\n");
