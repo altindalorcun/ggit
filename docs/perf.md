@@ -156,3 +156,28 @@ Measured on the same bench repo with the ignored release test
 
 The bench repo's worktree is small, so this isolates the removed walk; the 50k-file tree cost is the 54 ms above.
 A unit test (`status_does_not_walk_history`) points the upstream at a missing object, so any walk would fail.
+
+## Phase 7 re-measurement
+
+Measured on the finished Phase 7 branch (same machine as above, release profile, warm filesystem cache), with the
+procedures documented earlier in this file. 3 runs each; median reported (individual runs in parentheses).
+
+| Metric | Budget | Median | Runs |
+| --- | --- | --- | --- |
+| bench_graph `total_ms` (open + walk + layout, 100k commits) | none (first page < 1 s) | 326.9 ms | 358.4, 326.9, 326.8 |
+| bench_graph `walk_ms` | | 300.7 ms | 330.4, 300.7, 300.6 |
+| bench_graph `layout_ms` | | 25.8 ms | 25.8, 25.8, 25.8 |
+| bench_first_page `first_page_ms` | < 1000 ms | 333.3 ms | 363.8, 333.3, 332.0 |
+| bench_first_page `cached_graph_build_ms` | | 332.2 ms | 360.8, 332.2, 330.9 |
+| bench_first_page `json_bytes` (500 rows) | | 653,906 | constant |
+| bench_status `status_ms` (50k-file tree) | < 300 ms | 53.6 ms | 129.2, 53.6, 52.3 |
+| Idle CPU, Welcome Screen (release app) | mean < 1 % | mean 0.0 % | 60 samples, all 0.0 (median 0.0, max 0.0) |
+
+All budgets are met. The graph and status numbers match the Phase 1 and Phase 2 results within noise (first page
+325.6 ms then, 333.3 ms now). The 129.2 ms first status run is the first process after the bench worktree was
+generated, so its filesystem cache was still cold; the two later runs are the warm figure.
+
+Idle CPU: `npm run tauri build -- --no-bundle`, then `target/release/ggit` launched with no repository (the Welcome
+Screen), 10 s settle, then `ps -o %cpu= -p <pid>` once a second for 60 s. Every sample read 0.0 %. The window was
+not looked at (no screen access), only the process was sampled; `ps` reports the app process, not its WebKit
+helper processes.
