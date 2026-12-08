@@ -1,7 +1,4 @@
 {
-  "app": {
-    "name": "ggit"
-  },
   "welcome": {
     "title": "Welcome to ggit",
     "subtitle": "A fast, friendly Git client.",
@@ -94,7 +91,6 @@
     "empty": "No commands have run yet.",
     "clear": "Clear",
     "exitCode": "Exit code",
-    "duration": "Duration",
     "failed": "Failed",
     "succeeded": "Succeeded",
     "entries": "Commands",
@@ -122,7 +118,6 @@
   },
   "common": {
     "cancel": "Cancel",
-    "confirm": "Confirm",
     "close": "Close",
     "dismiss": "Dismiss",
     "copied": "Copied",
@@ -269,7 +264,6 @@
     "tooLarge": "This file is too large to display.",
     "truncated": "This diff was truncated. The rest of the file isn't shown.",
     "empty": "No content changes.",
-    "lines": "{{additions}} additions, {{deletions}} deletions",
     "side": {
       "staged": "Staged",
       "unstaged": "Unstaged",

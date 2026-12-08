@@ -35,6 +35,88 @@ describe("locales", () => {
   });
 });
 
+/**
+ * Keys whose Turkish value is deliberately byte-equal to the English one: git terms, command
+ * names, example input, and strings made only of placeholders. Anything else equal to its
+ * English twin is an untranslated sentence.
+ */
+const SAME_IN_TR: readonly string[] = [
+  // Git verbs and nouns that stay in English
+  "toolbar.branch",
+  "toolbar.stash",
+  "toolbar.pop",
+  "toolbar.pull",
+  "toolbar.push",
+  "toolbar.fetch",
+  "actions.branchActions.title",
+  "actions.tagActions.title",
+  "actions.stashActions.title",
+  "actions.fetch.title",
+  "actions.pull.title",
+  "actions.push.title",
+  "palette.steps.branch.label",
+  "palette.steps.tag.label",
+  "palette.steps.stash.label",
+  "palette.kind.local",
+  "palette.kind.remote",
+  "palette.kind.tag",
+  "palette.kind.stash",
+  "remotes.pullAction",
+  "remotes.kind.fetch",
+  "remotes.kind.pull",
+  "remotes.kind.push",
+  "remotes.push.remote",
+  "composer.label",
+  "detail.sha",
+  "diff.hunk",
+  "conflicts.reasons.submodule",
+  "settings.git.title",
+  "settings.mergetool.label",
+  "stash.header",
+  // Technical labels
+  "welcome.clone.url",
+  "remotes.add.url",
+  "commandLog.stdout",
+  "commandLog.stderr",
+  // Example input shown in placeholders
+  "welcome.clone.urlPlaceholder",
+  "remotes.add.urlPlaceholder",
+  "branches.create.placeholder",
+  "branches.tag.placeholder",
+  "firstRun.identity.namePlaceholder",
+  "firstRun.identity.emailPlaceholder",
+  // git's own stash message format
+  "stash.placeholder",
+  // Only placeholders and punctuation
+  "graph.rowLabel",
+  "graph.rowLabelRefs",
+  "remotes.progress.phase",
+];
+
+describe("plural and untranslated copy", () => {
+  it("has `_other` for every `_one` key in both locales", () => {
+    for (const locale of [en, tr]) {
+      const all = keys(locale);
+      const orphans = all.filter(
+        (k) => k.endsWith("_one") && !all.includes(k.replace(/_one$/, "_other")),
+      );
+      expect(orphans).toEqual([]);
+    }
+  });
+
+  it("translates every tr value that is not an allowlisted git term or command string", () => {
+    const untranslated = keys(en).filter(
+      (k) => valueAt(tr, k) === valueAt(en, k) && !SAME_IN_TR.includes(k),
+    );
+    expect(untranslated).toEqual([]);
+  });
+
+  it("keeps the allowlist honest: every entry exists and really equals its English value", () => {
+    const stale = SAME_IN_TR.filter((k) => valueAt(tr, k) !== valueAt(en, k));
+    expect(stale).toEqual([]);
+  });
+});
+
 describe("Tutorial copy", () => {
   it("has every Mission's title, goal, steps and explanation, and every hint, in both locales", () => {
     const wanted = [

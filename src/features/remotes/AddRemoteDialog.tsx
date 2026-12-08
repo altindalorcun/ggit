@@ -65,6 +65,7 @@ export function AddRemoteDialog({ dialog, tab, open, onClose }: ActionDialogProp
     >
       <TextField
         label={t("remotes.add.name")}
+        /* The conventional remote name, a git term: stays untranslated. */
         placeholder="origin"
         value={name}
         onChange={setName}

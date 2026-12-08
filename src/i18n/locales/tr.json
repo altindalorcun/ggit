@@ -1,7 +1,4 @@
 {
-  "app": {
-    "name": "ggit"
-  },
   "welcome": {
     "title": "ggit'e Hoş Geldiniz",
     "subtitle": "Hızlı ve kullanıcı dostu bir Git istemcisi.",
@@ -94,7 +91,6 @@
     "empty": "Henüz çalıştırılan komut yok.",
     "clear": "Temizle",
     "exitCode": "Çıkış kodu",
-    "duration": "Süre",
     "failed": "Başarısız",
     "succeeded": "Başarılı",
     "entries": "Komutlar",
@@ -122,7 +118,6 @@
   },
   "common": {
     "cancel": "İptal",
-    "confirm": "Onayla",
     "close": "Kapat",
     "dismiss": "Gizle",
     "copied": "Kopyalandı",
@@ -269,7 +264,6 @@
     "tooLarge": "Bu dosya gösterilemeyecek kadar büyük.",
     "truncated": "Bu diff kısaltıldı. Dosyanın geri kalanı gösterilmiyor.",
     "empty": "İçerik değişikliği yok.",
-    "lines": "{{additions}} ekleme, {{deletions}} silme",
     "side": {
       "staged": "Stage edilmiş",
       "unstaged": "Stage edilmemiş",
@@ -763,7 +757,7 @@
     "description": "Commit edilmemiş değişikliklerinizi kenara koyun ve çalışma dizinini temizleyin. İstediğiniz zaman pop ederek geri getirebilirsiniz.",
     "message": "Mesaj (isteğe bağlı)",
     "placeholder": "WIP on {{head}}",
-    "noBranch": "(no branch)",
+    "noBranch": "(branch yok)",
     "untracked": "Untracked dosyaları da dahil et",
     "submit": "Stash'le",
     "hint": "Değişiklikleri kenara koyar ve çalışma dizinini temizler.",
