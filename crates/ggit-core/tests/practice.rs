@@ -68,7 +68,7 @@ async fn create_makes_marker_seed_and_bare_remote() {
     let project = PathBuf::from(&p.project_dir);
     let remote = PathBuf::from(&p.remote_dir);
     assert!(project.is_absolute() && remote.is_absolute());
-    assert_eq!(project, project.canonicalize().unwrap());
+    assert_eq!(project, dunce::canonicalize(&project).unwrap());
     assert!(project.parent().unwrap().join(PRACTICE_MARKER).is_file());
     assert_eq!(
         std::fs::read(project.join(SEED_FILE)).unwrap(),

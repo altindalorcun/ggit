@@ -36,7 +36,8 @@ fn an_include_target_is_read() {
         "global",
         &format!(
             "[include]\n\tpath = {}\n[user]\n\tname = A\n",
-            inc.display()
+            // Forward slashes: `\` starts an escape in git config values.
+            inc.display().to_string().replace('\\', "/")
         ),
     );
     let id = identity_from_files(&[global]);
