@@ -171,13 +171,18 @@ procedures documented earlier in this file. 3 runs each; median reported (indivi
 | bench_first_page `cached_graph_build_ms` | | 332.2 ms | 360.8, 332.2, 330.9 |
 | bench_first_page `json_bytes` (500 rows) | | 653,906 | constant |
 | bench_status `status_ms` (50k-file tree) | < 300 ms | 53.6 ms | 129.2, 53.6, 52.3 |
-| Idle CPU, Welcome Screen (release app) | mean < 1 % | mean 0.0 % | 60 samples, all 0.0 (median 0.0, max 0.0) |
+| Idle CPU, Welcome Screen (release app, main process plus its 3 WebKit helpers) | mean < 1 % | sum of means 0.0 % | 61 samples each, all 0.0 (per process mean 0.0, max 0.0) |
 
 All budgets are met. The graph and status numbers match the Phase 1 and Phase 2 results within noise (first page
 325.6 ms then, 333.3 ms now). The 129.2 ms first status run is the first process after the bench worktree was
 generated, so its filesystem cache was still cold; the two later runs are the warm figure.
 
 Idle CPU: `npm run tauri build -- --no-bundle`, then `target/release/ggit` launched with no repository (the Welcome
-Screen), 10 s settle, then `ps -o %cpu= -p <pid>` once a second for 60 s. Every sample read 0.0 %. The window was
-not looked at (no screen access), only the process was sampled; `ps` reports the app process, not its WebKit
-helper processes.
+Screen). The WebKit helpers are the processes matching `pgrep -f com.apple.WebKit` that appeared after launch
+(a list taken before launch was subtracted): `com.apple.WebKit.GPU`, `.WebContent` and `.Networking`. They are
+children of launchd, not of the app, so they were found this way. After a 10 s settle, `top -l 62 -s 1 -stats
+pid,command,cpu` sampled the whole machine once a second; the first sample (average since boot) was dropped and the
+four pids kept: 61 samples each. Main process, GPU, WebContent and Networking: every sample 0.0 %, so each mean and
+max is 0.0 % and the summed mean is 0.0 %. The window was not looked at (no screen access). The helper pids were
+identified by start time, so a WebKit process of another app started in the same seconds would not be told apart;
+none of the three is expected to be one.

@@ -60,11 +60,19 @@ its folder.
 ## Privacy
 
 ggit has no telemetry and sends nothing anywhere; the only network traffic is what your own git does (fetch,
-push, clone). The log stays on your machine. It holds: a start-up line (ggit version, OS, architecture, git
-version), panics and uncaught UI errors with their message and stack, and a warning for each git command that
-failed or was cut short (the arguments with any URL password replaced by `***`, the exit code, the duration and
-the repository folder). It never holds git's output, file contents, commit messages or credentials; prompts for
-passwords and passphrases are not logged.
+push, clone). The log stays on your machine. It holds:
+
+- a start-up line (ggit version, OS, architecture, git version);
+- panics, and uncaught or render errors from the UI, with their message and stack;
+- one line for each git command that failed or did not finish: its full command line, exit code, duration and
+  the repository folder. The command line can include branch and tag names, file paths and stash messages.
+  Passwords inside `scheme://user:password@host` URLs are replaced by `***`; a secret in any other form is not
+  recognised;
+- backend warnings (for example a repository that could not be re-opened or watched), which carry the folder and
+  the error text.
+
+It never holds git's output, file contents, or credentials typed into ggit's password prompt. Commit messages are
+sent to git on stdin, not on the command line, so they are not logged.
 
 ## License
 
