@@ -2,6 +2,7 @@ import clsx from "clsx";
 import type { LucideIcon } from "lucide-react";
 import type { ComponentPropsWithRef } from "react";
 import { Tooltip } from "../Tooltip";
+import type { TooltipProps } from "../Tooltip";
 import styles from "./IconButton.module.css";
 
 export interface IconButtonProps extends Omit<
@@ -18,6 +19,8 @@ export interface IconButtonProps extends Omit<
   /** Shortcut shown in the tooltip, e.g. `"Mod+J"` (see `Kbd`). */
   shortcut?: string;
   size?: "sm" | "md";
+  /** A ready-made tooltip (e.g. an Action's); replaces `description`, `command` and `shortcut`. */
+  tooltip?: Omit<TooltipProps, "children">;
 }
 
 export function IconButton({
@@ -27,12 +30,13 @@ export function IconButton({
   command,
   shortcut,
   size = "md",
+  tooltip,
   type = "button",
   className,
   ...rest
 }: IconButtonProps) {
   return (
-    <Tooltip content={description ?? label} command={command} shortcut={shortcut}>
+    <Tooltip {...(tooltip ?? { content: description ?? label, command, shortcut })}>
       <button
         {...rest}
         type={type}

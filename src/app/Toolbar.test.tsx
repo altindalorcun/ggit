@@ -96,6 +96,7 @@ describe("Toolbar Actions", () => {
     const button = renderToolbar();
     const log = button("Command Log");
     expect(log).toHaveAttribute("aria-pressed", "false");
+    expect(log.textContent).toBe("");
 
     act(() => log.focus());
     const tooltip = await screen.findByRole("tooltip");
