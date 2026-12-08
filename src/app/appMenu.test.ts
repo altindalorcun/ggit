@@ -6,11 +6,13 @@ import { useCommandLog } from "../features/command-log/store";
 import { usePalette } from "../features/palette/store";
 import { useSettingsDialog } from "../features/settings/useSettingsDialog";
 import { launchTutorial } from "../features/tutorial/launch";
+import { revealLogFile } from "../ipc/commands";
 import { installAppMenu } from "./appMenu";
 import { useNativeMenu } from "./nativeMenuState";
 
 vi.mock("../design/platform", () => ({ isMac: vi.fn(() => true), isWindows: () => false }));
 vi.mock("../features/tutorial/launch", () => ({ launchTutorial: vi.fn() }));
+vi.mock("../ipc/commands", () => ({ revealLogFile: vi.fn(async () => {}) }));
 
 interface Item {
   kind: "item" | "predefined" | "submenu";
@@ -119,6 +121,9 @@ describe("installAppMenu", () => {
 
     find(sub("Help"), "ggit Tutorial").opts.action?.();
     expect(launchTutorial).toHaveBeenCalledTimes(1);
+
+    find(sub("Help"), "Show Log File").opts.action?.();
+    expect(revealLogFile).toHaveBeenCalledTimes(1);
   });
 
   it("titles the submenus in Turkish after a language change", async () => {

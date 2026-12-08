@@ -38,3 +38,8 @@ export function getIdentity(): Promise<Identity> {
 export function planSetIdentity(name: string, email: string): Promise<OpPlanView> {
   return invoke<OpPlanView>("plan_set_identity", { name, email });
 }
+
+/** Shows the local diagnostics log file (or its folder) in Finder, Files or Explorer. */
+export function revealLogFile(): Promise<void> {
+  return invoke<void>("reveal_log_file");
+}

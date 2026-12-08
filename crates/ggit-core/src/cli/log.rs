@@ -84,6 +84,29 @@ fn redact_url_passwords(arg: &str) -> String {
     out
 }
 
+/// The diagnostics-log line for a finished invocation, or `None` when it exited 0.
+/// Metadata only: redacted args, exit code, duration and cwd, never stdout or stderr.
+pub fn log_line(entry: &CommandLogEntry) -> Option<String> {
+    let outcome = match entry.exit_code {
+        Some(0) => return None,
+        Some(code) => format!("exited {code}"),
+        None => "did not finish".to_string(),
+    };
+    Some(format!(
+        "git {} {outcome} after {} ms in {}",
+        redact_args(&entry.args).join(" "),
+        entry.duration_ms,
+        entry.cwd
+    ))
+}
+
+/// Writes [`log_line`] to the diagnostics log (a warning) when the invocation failed.
+pub(crate) fn warn_if_failed(entry: &CommandLogEntry) {
+    if let Some(line) = log_line(entry) {
+        ::log::warn!("{line}");
+    }
+}
+
 pub trait CommandSink: Send + Sync {
     fn record(&self, entry: CommandLogEntry);
 }
@@ -115,6 +138,48 @@ mod tests {
         for (arg, want) in cases {
             assert_eq!(redact_args(&[arg.to_string()]), [want.to_string()], "{arg}");
         }
+    }
+
+    fn entry(exit_code: Option<i32>, args: &[&str]) -> CommandLogEntry {
+        CommandLogEntry {
+            id: 1,
+            cwd: "/work/repo".into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            started_at_ms: 0,
+            duration_ms: 42,
+            exit_code,
+            stdout: "OUT-BODY".into(),
+            stderr: "ERR-BODY pw".into(),
+            repo_id: None,
+            stdout_truncated: false,
+            stderr_truncated: false,
+        }
+    }
+
+    #[test]
+    fn log_line_is_none_for_success() {
+        assert_eq!(log_line(&entry(Some(0), &["status"])), None);
+    }
+
+    #[test]
+    fn log_line_has_redacted_metadata_only() {
+        let line = log_line(&entry(
+            Some(128),
+            &["push", "https://user:pw@host/x.git", "main"],
+        ))
+        .unwrap();
+        assert_eq!(
+            line,
+            "git push https://user:***@host/x.git main exited 128 after 42 ms in /work/repo"
+        );
+        assert!(!line.contains("pw"));
+        assert!(!line.contains("OUT-BODY") && !line.contains("ERR-BODY"));
+    }
+
+    #[test]
+    fn log_line_covers_runs_without_an_exit_code() {
+        let line = log_line(&entry(None, &["fetch"])).unwrap();
+        assert!(line.contains("did not finish"), "{line}");
     }
 
     #[test]

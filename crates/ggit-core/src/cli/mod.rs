@@ -4,7 +4,7 @@ pub mod env;
 mod log;
 mod stream;
 
-pub use log::{redact_args, CommandLogEntry, CommandSink, MAX_LOGGED_BYTES};
+pub use log::{log_line, redact_args, CommandLogEntry, CommandSink, MAX_LOGGED_BYTES};
 pub use stream::{
     network_args, parse_progress, Progress, StreamOpts, DEFAULT_INACTIVITY, KILL_GRACE,
 };
@@ -238,6 +238,7 @@ impl GitCli {
                     log::truncate_for_log(stdout.clone(), MAX_LOGGED_BYTES);
                 (entry.stderr, entry.stderr_truncated) =
                     log::truncate_for_log(stderr.clone(), MAX_LOGGED_BYTES);
+                log::warn_if_failed(&entry);
                 self.sink.record(entry);
                 Ok(CommandOutput {
                     exit_code,
@@ -248,11 +249,13 @@ impl GitCli {
             Err(RunFailure::Timeout) => {
                 let after_ms = self.timeout.as_millis() as u64;
                 entry.stderr = format!("timed out after {after_ms} ms");
+                log::warn_if_failed(&entry);
                 self.sink.record(entry);
                 Err(GitError::Timeout { after_ms })
             }
             Err(RunFailure::Io(e)) => {
                 entry.stderr = e.to_string();
+                log::warn_if_failed(&entry);
                 self.sink.record(entry);
                 if cwd_missing {
                     Err(GitError::Io(e.to_string()))

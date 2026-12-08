@@ -5,6 +5,7 @@ import { useCommandLog } from "../features/command-log/store";
 import { usePalette } from "../features/palette/store";
 import { useSettingsDialog } from "../features/settings/useSettingsDialog";
 import { launchTutorial } from "../features/tutorial/launch";
+import { showLogFile } from "./showLogFile";
 import { useNativeMenu } from "./nativeMenuState";
 import { isDialogOpen } from "./shortcuts";
 
@@ -129,6 +130,11 @@ export async function installAppMenu(t: TFunction): Promise<void> {
           id: "tutorial",
           text: t("appMenu.tutorial"),
           action: () => void launchTutorial(),
+        }),
+        await MenuItem.new({
+          id: "showLog",
+          text: t("appMenu.showLog"),
+          action: () => showLogFile(t),
         }),
       ],
     });

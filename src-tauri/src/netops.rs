@@ -301,7 +301,7 @@ fn remove_created_dest(path: &Path) {
     let is_dir = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
     if is_dir {
         if let Err(e) = std::fs::remove_dir_all(path) {
-            eprintln!(
+            log::warn!(
                 "ggit: removing the cancelled clone {} failed: {e}",
                 path.display()
             );
