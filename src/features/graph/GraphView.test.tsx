@@ -1,6 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Profiler } from "react";
 import type { ReactNode } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../app/queryClient";
@@ -190,6 +191,33 @@ describe("GraphView", () => {
     vi.mocked(getGraphPage).mockReset();
     vi.mocked(getRefs).mockReset();
     vi.mocked(findCommitRow).mockReset();
+  });
+
+  it("follows the banner's in-flight height without rendering the graph again", async () => {
+    mockRepo(50);
+    const commits = vi.fn();
+    renderView(
+      <div data-testid="host">
+        <Profiler id="graph" onRender={commits}>
+          <GraphView tab={tab("/r/a")} topInset={40} />
+        </Profiler>
+      </div>,
+    );
+    const host = screen.getByTestId("host");
+    await screen.findByText("Commit 0");
+    const content = screen.getByRole("grid", { name: "Commit graph" }).firstElementChild;
+    // The rows are laid out for the settled inset; the live one is a transform on top of it.
+    expect(content).toHaveStyle({
+      transform: "translateY(calc(var(--banner-live-inset, 40px) - 40px))",
+    });
+    await act(async () => {});
+    commits.mockClear();
+    for (let h = 4; h <= 40; h += 4) {
+      host.style.setProperty("--banner-live-inset", `${h}px`);
+    }
+    await act(async () => {});
+    expect(host.style.getPropertyValue("--banner-live-inset")).toBe("40px");
+    expect(commits).not.toHaveBeenCalled();
   });
 
   it("renders the summaries of the first page", async () => {

@@ -1,7 +1,8 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { createRef } from "react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../../app/queryClient";
 import type { RepoTab } from "../../app/store/tabs";
 import { toast, Toaster, TooltipProvider } from "../../design/primitives";
@@ -95,6 +96,18 @@ function renderBanner() {
   return client;
 }
 
+/** Captures every ResizeObserver callback, and gives elements the height `box.height`. */
+const box = { height: 0 };
+const observed: (() => void)[] = [];
+class CapturingObserver implements ResizeObserver {
+  constructor(callback: ResizeObserverCallback) {
+    observed.push(() => callback([], this));
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
 describe("MergeBanner", () => {
   beforeAll(async () => {
     await initI18n("en-US");
@@ -135,6 +148,73 @@ describe("MergeBanner", () => {
     useSelection.setState({ selectedByTab: {} });
     useComposerFocus.setState({ request: null });
     useCommitDraft.setState({ drafts: {}, mergePrefilled: {}, mergePrefill: {} });
+  });
+
+  describe("height reports", () => {
+    const original = globalThis.ResizeObserver;
+    const rect = Element.prototype.getBoundingClientRect;
+    beforeEach(() => {
+      observed.length = 0;
+      box.height = 0;
+      globalThis.ResizeObserver = CapturingObserver;
+      Element.prototype.getBoundingClientRect = function () {
+        return { ...rect.call(this), height: this.classList.length > 0 ? box.height : 0 };
+      };
+    });
+    afterEach(() => {
+      globalThis.ResizeObserver = original;
+      Element.prototype.getBoundingClientRect = rect;
+      vi.unstubAllGlobals();
+    });
+
+    function renderWithHost(onHeightChange: (h: number) => void) {
+      const insetHost = createRef<HTMLDivElement>();
+      render(
+        <QueryClientProvider client={createQueryClient()}>
+          <TooltipProvider>
+            <div ref={insetHost} />
+            <MergeBanner tab={TAB} onHeightChange={onHeightChange} insetHost={insetHost} />
+          </TooltipProvider>
+        </QueryClientProvider>,
+      );
+      return insetHost;
+    }
+
+    it("hears only the settled height, while the in-flight one goes to the host", async () => {
+      const onHeightChange = vi.fn();
+      const host = renderWithHost(onHeightChange);
+      await screen.findByRole("button", { name: "Abort Merge" });
+      // Ten frames of the unfold: the host follows, the callback stays quiet.
+      for (let h = 4; h <= 40; h += 4) {
+        box.height = h;
+        act(() => observed.forEach((fire) => fire()));
+        expect(host.current?.style.getPropertyValue("--banner-live-inset")).toBe(`${h}px`);
+      }
+      expect(onHeightChange).not.toHaveBeenCalled();
+      // The animation completes: one settled height.
+      await waitFor(() => expect(onHeightChange).toHaveBeenCalledTimes(1));
+      expect(onHeightChange).toHaveBeenCalledWith(40);
+    });
+
+    it("reports once with reduced motion", async () => {
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches: query.includes("reduce"),
+        media: query,
+        addEventListener() {},
+        removeEventListener() {},
+        addListener() {},
+        removeListener() {},
+        onchange: null,
+        dispatchEvent: () => false,
+      }));
+      box.height = 40;
+      const onHeightChange = vi.fn();
+      renderWithHost(onHeightChange);
+      await screen.findByRole("button", { name: "Abort Merge" });
+      act(() => observed.forEach((fire) => fire()));
+      await waitFor(() => expect(onHeightChange).toHaveBeenCalledWith(40));
+      expect(onHeightChange).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("says a merge is in progress with the conflicted count, and where to resolve it", async () => {
