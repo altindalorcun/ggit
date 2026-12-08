@@ -1,0 +1,180 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  # Packaging changes run the build-and-smoke jobs; only a v* tag push releases.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - src-tauri/tauri.conf.json
+      - src-tauri/icons/**
+      - scripts/linux/**
+      - scripts/linux-package.sh
+      - scripts/check-release-version.mjs
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Same toolchain as ci.yml, local development and scripts/linux/Dockerfile.package.
+  RUST_VERSION: 1.100.1
+
+jobs:
+  macos:
+    name: macOS universal (.dmg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Tag matches tauri.conf.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/check-release-version.mjs "$GITHUB_REF_NAME"
+
+      - name: Install Rust ${{ env.RUST_VERSION }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal \
+            --target aarch64-apple-darwin --target x86_64-apple-darwin
+          rustup default "$RUST_VERSION"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: npm ci
+
+      - name: Build universal app and dmg
+        run: npm run tauri build -- --target universal-apple-darwin --bundles app,dmg
+
+      - name: Verify the bundle
+        run: |
+          bundle=target/universal-apple-darwin/release/bundle
+          app="$bundle/macos/ggit.app"
+          archs="$(lipo -archs "$app/Contents/MacOS/ggit")"
+          echo "archs: $archs"
+          [ "$archs" = "x86_64 arm64" ] || { echo "expected 'x86_64 arm64'" >&2; exit 1; }
+          min="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")"
+          echo "LSMinimumSystemVersion: $min"
+          [ "$min" = "12.0" ] || { echo "expected 12.0" >&2; exit 1; }
+          ls "$bundle"/dmg/*.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ggit-macos-universal
+          path: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  linux:
+    name: Linux ${{ matrix.arch }} (.deb, .AppImage)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            arch: amd64
+          - os: ubuntu-22.04-arm
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Tag matches tauri.conf.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/check-release-version.mjs "$GITHUB_REF_NAME"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev pkg-config
+
+      - name: Install Rust ${{ env.RUST_VERSION }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: npm ci
+
+      - name: Build .deb and AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npm run tauri build -- --bundles deb,appimage
+
+      - name: Smoke-test the packages
+        env:
+          # Environment workarounds for WebKitGTK under Xvfb (smoke only).
+          WEBKIT_DISABLE_COMPOSITING_MODE: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          bundle=target/release/bundle
+          sudo apt-get install -y ./"$bundle"/deb/*.deb xvfb xauth dbus-x11
+
+          ver="$(dpkg-query -W -f='${Version}' git)"
+          dpkg --compare-versions "$ver" ge 1:2.30 || { echo "git $ver is older than 2.30"; exit 1; }
+          test -x /usr/bin/ggit
+          grep -q '^Categories=.*Development' /usr/share/applications/ggit.desktop
+          test -n "$(find /usr/share/icons/hicolor -name 'ggit*' -print -quit)"
+
+          # timeout exits 124 when the app is still alive after 15 s.
+          check_alive() {
+            local label="$1"; shift
+            local code=0
+            "$@" || code=$?
+            if [ "$code" -ne 124 ]; then
+              echo "$label exited with $code (expected 124, still alive)" >&2
+              exit 1
+            fi
+            echo "SMOKE PASS: $label stayed alive for 15s"
+          }
+          check_alive deb xvfb-run -a timeout 15 ggit
+          appimage="$(ls "$PWD"/"$bundle"/appimage/*.AppImage)"
+          chmod +x "$appimage"
+          check_alive AppImage xvfb-run -a timeout 15 "$appimage" --appimage-extract-and-run
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ggit-linux-${{ matrix.arch }}
+          path: |
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+
+  release:
+    name: Draft GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Tag matches tauri.conf.json
+        run: node scripts/check-release-version.mjs "$GITHUB_REF_NAME"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          gh release create "$GITHUB_REF_NAME" --draft --generate-notes \
+            dist/*.dmg dist/*.deb dist/*.AppImage
