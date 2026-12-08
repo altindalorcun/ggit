@@ -30,7 +30,7 @@
   align-self: stretch;
 }
 
-.action[aria-pressed="true"] {
+.toggle[aria-pressed="true"] {
   background-color: var(--bg-selected);
   color: var(--accent);
 }

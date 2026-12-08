@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { DropdownMenu, MenuItem, Tooltip } from "../design/primitives";
+import { DropdownMenu, IconButton, MenuItem, Tooltip } from "../design/primitives";
 import { isMac } from "../design/platform";
 import type { ActionId, RepoAction } from "../features/actions/registry";
 import { actionTooltip } from "../features/actions/actionTooltip";
@@ -95,6 +95,7 @@ function ToolbarAction({
   label,
   icon: Icon,
   target,
+  iconOnly,
   pressed,
   controls,
 }: {
@@ -102,17 +103,30 @@ function ToolbarAction({
   label: string;
   icon: LucideIcon;
   target?: TutorialTarget;
+  /** Icon only, as the Command Log toggle: the label is just the accessible name. */
+  iconOnly?: boolean;
   pressed?: boolean;
   controls?: string;
 }) {
+  if (iconOnly) {
+    return (
+      <IconButton
+        icon={Icon}
+        label={label}
+        tooltip={actionTooltip(action)}
+        aria-pressed={pressed}
+        aria-controls={controls}
+        className={styles.toggle}
+        onClick={() => action.perform()}
+      />
+    );
+  }
   return (
     <Tooltip {...actionTooltip(action)}>
       <button
         type="button"
         className={styles.action}
         aria-disabled={action.disabled || undefined}
-        aria-pressed={pressed}
-        aria-controls={controls}
         onClick={() => action.perform()}
         {...(target ? tutorialTarget(target) : {})}
       >
@@ -183,6 +197,7 @@ export function Toolbar({ scrolled = false }: ToolbarProps) {
         action={commandLog}
         label={t("toolbar.commandLog")}
         icon={SquareTerminal}
+        iconOnly
         pressed={open}
         controls={open ? COMMAND_LOG_REGION_ID : undefined}
       />
