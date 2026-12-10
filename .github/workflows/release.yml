@@ -184,7 +184,16 @@ jobs:
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
+        # upload-artifact keeps each Linux artifact's deb/ and appimage/
+        # folders, so collect the packages wherever they landed.
         run: |
-          ls -l dist
-          gh release create "$GITHUB_REF_NAME" --draft --generate-notes \
-            dist/*.dmg dist/*.deb dist/*.AppImage
+          files=$(find dist -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' \) | sort)
+          echo "$files"
+          count() { echo "$files" | grep -c "\\.$1\$" || true; }
+          if [ "$(count dmg)" != 1 ] || [ "$(count deb)" != 2 ] || [ "$(count AppImage)" != 2 ]; then
+            echo "expected 1 .dmg, 2 .deb and 2 .AppImage" >&2
+            exit 1
+          fi
+          # Package names contain no spaces, so word splitting is safe here.
+          # shellcheck disable=SC2086
+          gh release create "$GITHUB_REF_NAME" --draft --generate-notes $files
